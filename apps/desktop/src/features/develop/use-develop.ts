@@ -168,6 +168,13 @@ export interface Develop {
    */
   refresh: () => Promise<void>;
   /**
+   * Reads the frame again after an import gave the roll a better film base: the saved black and
+   * white points moved with it, so the recipe being edited and its undo steps are behind. The edit
+   * waiting to be saved is saved first (the backend moves it too), then the saved recipe is taken
+   * over and the history starts again.
+   */
+  reload: () => Promise<void>;
+  /**
    * Saves the edit that is waiting to be saved, now. Resolves true when nothing is left waiting
    * (it was saved, or there was nothing), false when the save failed.
    */
@@ -210,6 +217,10 @@ export function useDevelop(frameId: string | null): Develop {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingSave = useRef<{ id: string; recipe: Recipe } | null>(null);
+  /** The frame whose answer to `developOpen` is on screen, if any. */
+  const opened = useRef<string | null>(null);
+  /** Settles when every save that was sent has been answered. */
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const latestRecipe = useRef<Recipe | null>(null);
   latestRecipe.current = state.recipe;
   const { canUndo, canRedo, record, undo: undoStep, redo: redoStep, clear } = useHistory<Recipe>();
@@ -259,7 +270,9 @@ export function useDevelop(frameId: string | null): Develop {
       setState((s) => ({ ...s, saveStatus: 'saving', saveError: null }));
     }
     try {
-      await recipeSave(job.id, job.recipe);
+      const sent = recipeSave(job.id, job.recipe);
+      saving.current = Promise.allSettled([saving.current, sent]);
+      await sent;
       if (report && gen === generation.current && !pendingSave.current) {
         setState((s) => ({ ...s, saveStatus: 'saved' }));
       }
@@ -285,6 +298,7 @@ export function useDevelop(frameId: string | null): Develop {
     clearTimeout(timer.current);
     accepted.current = { after: -1, before: -1, pick: -1 };
     frame.current = frameId;
+    opened.current = null;
     // The history belongs to the frame that was open.
     clear();
     if (!frameId) {
@@ -297,6 +311,7 @@ export function useDevelop(frameId: string | null): Develop {
         const info = await developOpen(frameId);
         if (gen !== generation.current) return;
         latestRecipe.current = info.recipe;
+        opened.current = frameId;
         setState((s) => ({ ...s, status: 'ready', info, recipe: info.recipe }));
         void send(frameId, info.recipe, RELEASE_EDGE, 'after', gen);
         developAnalyze(frameId, null, null).then(
@@ -426,24 +441,20 @@ export function useDevelop(frameId: string | null): Develop {
     setState((s) => ({ ...s, pickView: view, pick: null }));
   }, []);
 
-  const refresh = useCallback(async () => {
-    const id = frame.current;
-    if (!id) return;
-    const gen = generation.current;
-    try {
-      const info = await developOpen(id);
-      if (gen !== generation.current) return;
+  /** Draws the frame as `info` now describes it, and finds its automatic recipe again. */
+  const show = useCallback(
+    (id: string, info: DevelopInfo, recipe: Recipe, gen: number) => {
       // "Before" depends on the roll's base too: forget it, and ask the analysis again.
       accepted.current.before = -1;
       setState((s) => ({
         ...s,
         info,
+        recipe,
         before: null,
         auto: null,
         autoFailed: false,
         detected: null,
       }));
-      const recipe = latestRecipe.current ?? info.recipe;
       void send(id, recipe, RELEASE_EDGE, 'after', gen);
       developAnalyze(id, null, null).then(
         (analysis) => {
@@ -459,12 +470,54 @@ export function useDevelop(frameId: string | null): Develop {
           if (gen === generation.current) setState((s) => ({ ...s, autoFailed: true }));
         },
       );
+    },
+    [send],
+  );
+
+  const refresh = useCallback(async () => {
+    const id = frame.current;
+    if (!id) return;
+    const gen = generation.current;
+    try {
+      const info = await developOpen(id);
+      if (gen !== generation.current) return;
+      show(id, info, latestRecipe.current ?? info.recipe, gen);
     } catch (error) {
       if (gen === generation.current) {
         setState((s) => ({ ...s, renderError: messageOf(error) }));
       }
     }
-  }, [send]);
+  }, [show]);
+
+  const reload = useCallback(async () => {
+    const id = frame.current;
+    // While another frame is still being opened, its own answer is the news.
+    if (!id || opened.current !== id) return;
+    const gen = generation.current;
+    try {
+      // Again when the recipe changed while it was read. Given up after a few times (a save that
+      // keeps failing): the backend still moves whatever is saved or drawn later.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await flushSave(true, gen);
+        await saving.current;
+        const info = await developOpen(id);
+        if (gen !== generation.current) return;
+        if (pendingSave.current) continue;
+        clearTimeout(timer.current);
+        clear();
+        latestRecipe.current = info.recipe;
+        // The picking picture is drawn again from the new recipe.
+        accepted.current.pick = -1;
+        setState((s) => ({ ...s, pick: null, dragging: false }));
+        show(id, info, info.recipe, gen);
+        return;
+      }
+    } catch (error) {
+      if (gen === generation.current) {
+        setState((s) => ({ ...s, renderError: messageOf(error) }));
+      }
+    }
+  }, [flushSave, clear, show]);
 
   const flush = useCallback(async () => {
     await flushSave(true, generation.current);
@@ -510,6 +563,7 @@ export function useDevelop(frameId: string | null): Develop {
     canUndo,
     canRedo,
     refresh,
+    reload,
     flush,
     nextSeq,
   };

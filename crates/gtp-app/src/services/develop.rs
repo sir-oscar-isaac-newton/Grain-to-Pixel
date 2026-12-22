@@ -25,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use gtp_core::recipe::{Base, Color, Crop, Dust, Invert, Noise, BASE_MAX, BASE_MIN};
+use gtp_core::recipe::{Base, BaseSource, Color, Crop, Dust, Invert, Noise, BASE_MAX, BASE_MIN};
 use gtp_core::{
     AppError, ErrorCode, FlatField, Frame, FrameId, ImageF32, Look, Recipe, RecipeField,
     SourceFile, SourceRole,
@@ -139,8 +139,9 @@ pub struct DevelopAnalysis {
 }
 
 /// Saves a frame's recipe, clamped into range, and stamps the frame as edited. Returns the recipe
-/// as stored. A recipe the pipeline could not render is refused instead: a tone curve with a single
-/// point (no curve at all means "no change").
+/// as stored. An edit still fitted to a film base the roll has since replaced is moved to the new
+/// one first (ADR 0024). A recipe the pipeline could not render is refused instead: a tone curve
+/// with a single point (no curve at all means "no change").
 pub fn save_recipe(library: &Library, frame: FrameId, recipe: Recipe) -> Result<Recipe, AppError> {
     let recipe = recipe.clamped();
     for curve in [
@@ -151,9 +152,52 @@ pub fn save_recipe(library: &Library, frame: FrameId, recipe: Recipe) -> Result<
     ] {
         gtp_edit::Curve::new(curve)?;
     }
-    library.write(|c| c.save_recipe(frame, &recipe))?;
+    let recipe = library.write(|c| {
+        let mut recipe = recipe;
+        c.follow_replaced_base(c.get_frame(frame)?.roll_id, &mut recipe);
+        c.save_recipe(frame, &recipe)?;
+        Ok(recipe)
+    })?;
     counters::count_convert(library);
     Ok(recipe)
+}
+
+/// Runs `read` so that no import can change the catalog in between its queries: on the writer, or on
+/// the reader for a read-only library, where nothing changes.
+fn together<T>(
+    library: &Library,
+    read: impl FnOnce(&gtp_catalog::Catalog) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    if library.is_read_only() {
+        library.read(read)
+    } else {
+        library.write(|c| read(c))
+    }
+}
+
+/// An edit held by the screen, made ready to work with.
+struct CurrentEdit {
+    /// The recipe, moved to the roll's film base if it was fitted to one the roll has replaced.
+    recipe: Recipe,
+    /// True when it was moved.
+    moved: bool,
+    /// The roll's film base now.
+    film_base: Option<[f32; 3]>,
+}
+
+/// The roll's film base as it is now, and `recipe` as it would be saved: an import may have
+/// replaced the base under the open view (ADR 0024).
+fn current(library: &Library, frame: FrameId, recipe: &Recipe) -> Result<CurrentEdit, AppError> {
+    together(library, |c| {
+        let roll = c.get_roll(c.get_frame(frame)?.roll_id)?;
+        let mut recipe = recipe.clone();
+        let moved = c.follow_replaced_base(roll.id, &mut recipe);
+        Ok(CurrentEdit {
+            recipe,
+            moved,
+            film_base: roll.film_base_rgb,
+        })
+    })
 }
 
 /// Refuses an empty list of frames or of groups of settings.
@@ -173,6 +217,21 @@ fn check_apply_request(frames: &[FrameId], fields: &[RecipeField]) -> Result<(),
     Ok(())
 }
 
+/// Copies the chosen groups of `from` onto `target`. The `base.rgb` of a recipe that takes its base
+/// from the roll is not a setting: it is the base its black and white points were fitted to (ADR
+/// 0024), so it goes with the levels and not with the film base group.
+fn copy_settings(target: &mut Recipe, from: &Recipe, fields: &[RecipeField]) {
+    let fitted = target.base.rgb;
+    target.copy_fields_from(from, fields);
+    if target.base.source == BaseSource::Roll {
+        target.base.rgb = if fields.contains(&RecipeField::Invert) {
+            from.base.rgb
+        } else {
+            fitted
+        };
+    }
+}
+
 /// Copies the chosen groups of `from` onto each of `frames` (except `skip`, and repeated ones)
 /// and saves them in one go; a frame without a saved recipe starts from the default.
 fn copy_fields_onto(
@@ -188,8 +247,11 @@ fn copy_fields_onto(
         if Some(*frame) == skip || !seen.insert(*frame) {
             continue;
         }
+        // The values of a preset may be older than the roll's film base.
+        let mut from = from.clone();
+        c.follow_replaced_base(c.get_frame(*frame)?.roll_id, &mut from);
         let mut recipe = c.load_recipe(*frame)?.unwrap_or_default();
-        recipe.copy_fields_from(from, fields);
+        copy_settings(&mut recipe, &from, fields);
         updated.push((*frame, recipe));
     }
     c.save_recipes(&updated)
@@ -232,7 +294,7 @@ pub fn apply_recipe_values_to(
 /// nothing is read or saved (the Develop view applies a preset to the open edit with it).
 pub fn merge_recipe_fields(target: Recipe, source: &Recipe, fields: &[RecipeField]) -> Recipe {
     let mut merged = target;
-    merged.copy_fields_from(source, fields);
+    copy_settings(&mut merged, source, fields);
     merged.clamped()
 }
 
@@ -285,8 +347,6 @@ struct Entry {
     has_ir: bool,
     /// The long edge of the full scan the proxy was made from, so a render knows its scale.
     full_long_edge: u32,
-    /// The roll's base as of the last open (the roll can get one after the proxy was built).
-    film_base: Mutex<Option<[f32; 3]>>,
     /// The highest sequence number seen for this frame.
     latest: AtomicU64,
     /// One render at a time per frame, so a queue of superseded renders costs nothing.
@@ -294,24 +354,24 @@ struct Entry {
 }
 
 impl Entry {
-    /// What a render starts from; the infrared plane only when `dust` (the `dust_removal` flag).
+    /// What a render starts from, without a film base of the roll; the infrared plane only when
+    /// `dust` (the `dust_removal` flag).
     fn input(&self, dust: bool) -> PipelineInput {
         PipelineInput {
             rgb: Arc::clone(&self.rgb),
             ir: self.ir.clone().filter(|_| dust),
-            film_base: *self
-                .film_base
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
+            film_base: None,
             full_long_edge: Some(self.full_long_edge),
         }
     }
 
-    fn set_base(&self, base: Option<[f32; 3]>) {
-        *self
-            .film_base
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = base;
+    /// [`Self::input`] with `film_base`, the roll's base as read for this request: the roll can get
+    /// one, or a better one, after the proxy was built.
+    fn input_on(&self, dust: bool, film_base: Option<[f32; 3]>) -> PipelineInput {
+        PipelineInput {
+            film_base,
+            ..self.input(dust)
+        }
     }
 
     fn bytes(&self) -> usize {
@@ -661,7 +721,6 @@ fn load(library: &Library, sources: &[SourceFile], frame: &Frame) -> Result<Entr
         ir,
         has_ir: frame.has_ir,
         full_long_edge: full.width.max(full.height),
-        film_base: Mutex::new(None),
         latest: AtomicU64::new(0),
         render_lock: Mutex::new(()),
     })
@@ -712,14 +771,8 @@ impl DevelopService {
         if let Some(entry) = self.get(id) {
             return Ok(entry);
         }
-        let (frame, sources, base) = library.read(|c| {
-            let frame = c.get_frame(id)?;
-            let sources = c.sources_of(id)?;
-            let base = c.get_roll(frame.roll_id)?.film_base_rgb;
-            Ok((frame, sources, base))
-        })?;
+        let (frame, sources) = library.read(|c| Ok((c.get_frame(id)?, c.sources_of(id)?)))?;
         let entry = load(library, &sources, &frame)?;
-        entry.set_base(base);
         Ok(self.put(id, entry))
     }
 
@@ -746,34 +799,28 @@ impl DevelopService {
             Some(entry) => entry,
             None => Arc::new(load(library, &sources, &frame)?),
         };
-        let mut input = entry.input(self.dust_removal());
-        input.film_base = base;
-        Ok(input)
+        Ok(entry.input_on(self.dust_removal(), base))
     }
 
     /// Opens a frame for editing: decodes the original into the cache (when it is not there) and
-    /// returns what the view needs. The roll's film base and the saved recipe are read fresh.
+    /// returns what the view needs. The roll's film base and the saved recipe are read fresh, and
+    /// together, so that no import replaces the base between the two.
     pub fn open(&self, library: &Library, id: FrameId) -> Result<DevelopInfo, AppError> {
         self.release_idle_detail();
         let entry = self.ensure(library, id)?;
-        let (frame, recipe, roll) = library.read(|c| {
+        let (frame, recipe, roll) = together(library, |c| {
             let frame = c.get_frame(id)?;
             let recipe = c.load_recipe(id)?;
             let roll = c.get_roll(frame.roll_id)?;
             Ok((frame, recipe, roll))
         })?;
         let base = roll.film_base_rgb;
-        entry.set_base(base);
         // A saved recipe that disagrees with the roll's film type is fitted to it (ADR 0017).
         let recipe = recipe
             .map(|saved| {
-                film_recipe::fit(
-                    library,
-                    id,
-                    saved,
-                    roll.film_type,
-                    || Ok(entry.input(false)),
-                )
+                film_recipe::fit(library, id, saved, roll.film_type, || {
+                    Ok(entry.input_on(false, base))
+                })
             })
             .transpose()?;
         Ok(DevelopInfo {
@@ -807,12 +854,12 @@ impl DevelopService {
         look: Look,
     ) -> Result<DevelopAnalysis, AppError> {
         let entry = self.ensure(library, id)?;
-        let mut input = entry.input(self.dust_removal());
+        let (roll, hint) = hint_for_frame(library, id)?;
+        let mut input = entry.input_on(self.dust_removal(), roll.film_base_rgb);
         if let Some(base) = base {
             check_base(base)?;
             input.film_base = Some(base);
         }
-        let (roll, hint) = hint_for_frame(library, id)?;
         // A scanner frame takes its roll's stored colour balance, so running auto again keeps it.
         let balance = roll_balance::frame_balance(library, id)?;
         // A frame of a black-and-white roll gets the combined inversion (ADR 0017).
@@ -866,7 +913,15 @@ impl DevelopService {
         point: LevelsPoint,
     ) -> Result<Invert, AppError> {
         let entry = self.ensure(library, id)?;
-        let frame = normalized_frame(&entry.input(self.dust_removal()), recipe)?;
+        let now = current(library, id, recipe)?;
+        // For an edit that is behind, the point is read against the base the edit was fitted to,
+        // so it goes with its other points; saving moves them all together.
+        let base = if now.moved {
+            Some(recipe.base.rgb)
+        } else {
+            now.film_base
+        };
+        let frame = normalized_frame(&entry.input_on(self.dust_removal(), base), recipe)?;
         let area = pixel_area(region, &frame)?;
         levels_from_sample(&frame, area, point.into(), &recipe.clone().clamped().invert)
     }
@@ -884,7 +939,9 @@ impl DevelopService {
         region: Crop,
     ) -> Result<Color, AppError> {
         let entry = self.ensure(library, id)?;
-        let frame = inverted_frame(&entry.input(self.dust_removal()), recipe)?;
+        let now = current(library, id, recipe)?;
+        let input = entry.input_on(self.dust_removal(), now.film_base);
+        let frame = inverted_frame(&input, &now.recipe)?;
         let Rect { x, y, w, h } = pixel_area(region, &frame)?;
         neutral_balance(&frame, Area { x, y, w, h }, &recipe.clone().clamped().color)
     }
@@ -917,9 +974,10 @@ impl DevelopService {
         if entry.latest.load(Ordering::SeqCst) > seq {
             return Err(superseded());
         }
+        let now = current(library, id, recipe)?;
         let image = crate::pipeline::render(
-            &entry.input(self.dust_removal()),
-            recipe,
+            &entry.input_on(self.dust_removal(), now.film_base),
+            &now.recipe,
             RenderTarget::Preview { max_edge },
         )?;
         let rgba = to_rgba8_srgb(&image)?;
@@ -974,7 +1032,7 @@ impl DevelopService {
     ) -> Result<Vec<u8>, AppError> {
         // Refused before anything is rendered; the size in pixels is checked once it is known.
         detail_pixels(region, 1, 1)?;
-        let recipe = recipe.clone().clamped();
+        let recipe = current(library, id, &recipe.clone().clamped())?.recipe;
         let detail = &self.detail;
         let generation = detail.generation.load(Ordering::SeqCst);
         {
@@ -3718,6 +3776,220 @@ mod tests {
                 "{label}: develop_render at 1600 px {:?} per render",
                 start.elapsed() / runs
             );
+        }
+    }
+
+    /// A frame fitted to a guessed roll base ten times too dark, with what the Develop view holds of
+    /// it, and the base that is about to replace the guess.
+    struct Behind {
+        t: Fixture,
+        frame: FrameId,
+        held: Recipe,
+        better: [f32; 3],
+    }
+
+    fn behind(label: &str) -> Behind {
+        let t = Fixture::new(label);
+        let frame = t.frame(1, 600, 420);
+        let better = t.service.analyze(&t.library, frame, None).unwrap().base_rgb;
+        ensure_guess(&t, better.map(|v| v * 0.1), 0.1);
+        let auto = t.service.analyze(&t.library, frame, None).unwrap();
+        save_recipe(&t.library, frame, auto.auto_recipe).unwrap();
+        let held = t.service.open(&t.library, frame).unwrap().recipe;
+        Behind {
+            t,
+            frame,
+            held,
+            better,
+        }
+    }
+
+    fn ensure_guess(t: &Fixture, rgb: [f32; 3], confidence: f32) {
+        let estimate = gtp_negative::BaseEstimate { rgb, confidence };
+        crate::services::roll_frame::ensure_roll_base(&t.library, t.roll, estimate).unwrap();
+    }
+
+    impl Behind {
+        fn replace(&self) {
+            ensure_guess(&self.t, self.better, 0.9);
+        }
+
+        fn picture(&self, recipe: &Recipe) -> Vec<u8> {
+            let bytes = self
+                .t
+                .service
+                .render(&self.t.library, self.frame, recipe, 512, 1)
+                .unwrap();
+            bytes[HEADER_BYTES..].to_vec()
+        }
+    }
+
+    fn assert_same_picture(got: &[u8], want: &[u8], label: &str) {
+        assert_eq!(got.len(), want.len(), "{label}");
+        let worst = got.iter().zip(want).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(worst <= Some(1), "{label}: {worst:?}");
+    }
+
+    /// `got`'s black and white points are those of `held` moved up by 1 (a base ten times as large).
+    fn assert_moved(got: &Invert, held: &Invert) {
+        for c in 0..3 {
+            assert!((got.black[c] - held.black[c] - 1.0).abs() < 1e-3, "{got:?}");
+            assert!((got.white[c] - held.white[c] - 1.0).abs() < 1e-3, "{got:?}");
+        }
+    }
+
+    #[test]
+    fn an_edit_held_over_a_base_replacement_shows_and_saves_the_same_picture() {
+        let b = behind("behind");
+        let picture = b.picture(&b.held);
+        let region = crop(0.2, 0.2, 0.6, 0.6);
+        let detail =
+            b.t.service
+                .render_detail(&b.t.library, b.frame, &b.held, region, 1)
+                .unwrap();
+        b.replace();
+
+        let stored = b.t.stored(b.frame).unwrap();
+        assert_moved(&stored.invert, &b.held.invert);
+        assert_eq!(stored.base.rgb, b.better);
+        assert_same_picture(&b.picture(&stored), &picture, "the stored recipe");
+        assert_same_picture(&b.picture(&b.held), &picture, "the held edit");
+        let held_detail =
+            b.t.service
+                .render_detail(&b.t.library, b.frame, &b.held, region, 2)
+                .unwrap();
+        assert_same_picture(
+            detail_pixels_of(&held_detail),
+            detail_pixels_of(&detail),
+            "the detail view",
+        );
+
+        // An autosave or an undo step of the held edit is moved as it is saved, and so is the
+        // change the user made in it.
+        let mut edit = b.held.clone();
+        edit.invert.white[0] += 0.25;
+        let saved = save_recipe(&b.t.library, b.frame, edit.clone()).unwrap();
+        assert_moved(&saved.invert, &edit.invert);
+        assert_eq!(b.t.stored(b.frame), Some(saved.clone()));
+        assert_same_picture(&b.picture(&saved), &b.picture(&edit), "the saved edit");
+        // Saving what was saved moves nothing more.
+        assert_eq!(
+            save_recipe(&b.t.library, b.frame, saved.clone()).unwrap(),
+            saved
+        );
+        let undone = save_recipe(&b.t.library, b.frame, b.held.clone()).unwrap();
+        assert_eq!(undone.base.rgb, b.better);
+        assert_same_picture(&b.picture(&undone), &picture, "the undone edit");
+
+        // Running auto again uses the roll's new base.
+        let auto = b.t.service.analyze(&b.t.library, b.frame, None).unwrap();
+        assert_eq!(auto.base_rgb, b.better);
+        assert_eq!(auto.auto_recipe.base.rgb, b.better);
+        assert_eq!(
+            b.t.service.open(&b.t.library, b.frame).unwrap().roll_base,
+            Some(b.better)
+        );
+    }
+
+    #[test]
+    fn picking_on_an_edit_that_is_behind_gives_what_it_gives_on_the_current_one() {
+        let b = behind("behind-pick");
+        b.replace();
+        let stored = b.t.stored(b.frame).unwrap();
+        let area = crop(0.3, 0.3, 0.1, 0.1);
+        let pick = |recipe: &Recipe, point| {
+            b.t.service
+                .sample_levels(&b.t.library, b.frame, recipe, area, point)
+                .unwrap()
+        };
+        for point in [LevelsPoint::White, LevelsPoint::Black] {
+            // In the held edit's own numbers, so it goes with the edit's other points.
+            assert_moved(&pick(&stored, point), &pick(&b.held, point));
+        }
+        let grey = |recipe: &Recipe| {
+            b.t.service
+                .sample_neutral(&b.t.library, b.frame, recipe, area)
+                .unwrap()
+        };
+        let (held, current) = (grey(&b.held), grey(&stored));
+        for (a, c) in [
+            (held.red_cyan, current.red_cyan),
+            (held.green_magenta, current.green_magenta),
+            (held.blue_yellow, current.blue_yellow),
+        ] {
+            assert!((a - c).abs() < 0.5, "{held:?} {current:?}");
+        }
+    }
+
+    #[test]
+    fn a_base_set_by_hand_moves_no_points() {
+        let b = behind("behind-hand");
+        let hand = b.better.map(|v| v * 0.5);
+        // With nothing replaced, an edit saved after a hand-set base is stored as it is.
+        roll_set_film_base(&b.t.library, b.t.roll, Some(hand)).unwrap();
+        assert_eq!(b.t.stored(b.frame), Some(b.held.clone()));
+        assert_eq!(
+            save_recipe(&b.t.library, b.frame, b.held.clone()).unwrap(),
+            b.held
+        );
+        // A base picked on the frame and then made the roll's default.
+        let mut picked = b.held.clone();
+        picked.base = Base {
+            source: BaseSource::Manual,
+            rgb: hand,
+        };
+        assert_eq!(
+            save_recipe(&b.t.library, b.frame, picked.clone()).unwrap(),
+            picked
+        );
+        picked.base.source = BaseSource::Roll;
+        assert_eq!(
+            save_recipe(&b.t.library, b.frame, picked.clone()).unwrap(),
+            picked
+        );
+    }
+
+    #[test]
+    fn a_frame_without_a_recipe_saves_its_first_one_as_it_is() {
+        let b = behind("behind-first");
+        b.replace();
+        let bare = b.t.bare(2);
+        let first = save_recipe(&b.t.library, bare, Recipe::default()).unwrap();
+        assert_eq!(first, Recipe::default());
+    }
+
+    #[test]
+    fn a_preset_saved_before_a_replacement_is_applied_as_it_looked() {
+        let b = behind("behind-preset");
+        b.replace();
+        let current = b.t.stored(b.frame).unwrap();
+        let apply = |fields: &[RecipeField]| {
+            let target = b.t.bare(3);
+            save_recipe(&b.t.library, target, current.clone()).unwrap();
+            apply_recipe_values_to(&b.t.library, &[target], &b.held, fields).unwrap();
+            b.t.stored(target).unwrap()
+        };
+        for fields in [
+            &[RecipeField::Invert][..],
+            &[RecipeField::Invert, RecipeField::Base],
+            &[RecipeField::Base],
+        ] {
+            let got = apply(fields);
+            assert_eq!(got.base.rgb, b.better, "{fields:?}");
+            assert_same_picture(&b.picture(&got), &b.picture(&current), "applied");
+        }
+
+        // Applied to the open edit: the screen merges, then saves.
+        for fields in [
+            &[RecipeField::Invert][..],
+            &[RecipeField::Invert, RecipeField::Base],
+            &[RecipeField::Base],
+        ] {
+            let merged = merge_recipe_fields(current.clone(), &b.held, fields);
+            assert_same_picture(&b.picture(&merged), &b.picture(&current), "merged");
+            let saved = save_recipe(&b.t.library, b.frame, merged).unwrap();
+            assert_eq!(saved.base.rgb, b.better, "{fields:?}");
+            assert_same_picture(&b.picture(&saved), &b.picture(&current), "saved");
         }
     }
 }

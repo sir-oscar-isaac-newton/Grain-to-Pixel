@@ -2,9 +2,10 @@
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use gtp_core::{migrate, AppError, ErrorCode, FrameId, Recipe};
+use gtp_core::recipe::BaseSource;
+use gtp_core::{migrate, AppError, ErrorCode, FrameId, Recipe, RollId};
 
-use super::{not_found, NOW};
+use super::{not_found, parse_col, NOW};
 use crate::db::db_error;
 use crate::Catalog;
 
@@ -35,7 +36,79 @@ fn save_in(tx: &Transaction<'_>, frame: FrameId, recipe: &Recipe) -> Result<(), 
     Ok(())
 }
 
+/// Replaces the stored recipe of a frame that has one, leaving `edited_at` alone.
+fn update_in(tx: &Transaction<'_>, frame: FrameId, recipe: &Recipe) -> Result<(), AppError> {
+    let json = serde_json::to_string(recipe).map_err(|err| {
+        AppError::new(ErrorCode::Internal, "The recipe could not be saved.")
+            .with_details(err.to_string())
+    })?;
+    tx.execute(
+        &format!(
+            "UPDATE recipe SET schema_v = ?2, json = ?3, updated_at = {NOW} WHERE frame_id = ?1"
+        ),
+        params![frame.to_string(), recipe.v, json],
+    )
+    .map_err(db_error)?;
+    Ok(())
+}
+
+/// Moves the black and white points of every frame of `roll` that takes its base from the roll, as
+/// the roll's base goes from `from` to `to` (ADR 0024), inside the caller's transaction. A recipe
+/// that cannot be read (made by a newer version) is left as it is and returned with the reason.
+pub(super) fn move_recipes_to_base(
+    tx: &Transaction<'_>,
+    roll: RollId,
+    from: [f32; 3],
+    to: [f32; 3],
+) -> Result<Vec<(FrameId, AppError)>, AppError> {
+    let stored: Vec<(FrameId, String)> = tx
+        .prepare(
+            "SELECT recipe.frame_id, recipe.json FROM recipe
+             JOIN frame ON frame.id = recipe.frame_id WHERE frame.roll_id = ?1",
+        )
+        .map_err(db_error)?
+        .query_map([roll.to_string()], |row| {
+            Ok((parse_col(row, 0)?, row.get(1)?))
+        })
+        .map_err(db_error)?
+        .collect::<Result<_, _>>()
+        .map_err(db_error)?;
+    let mut skipped = Vec::new();
+    for (frame, json) in stored {
+        match migrate(&json) {
+            Ok(mut recipe) if recipe.base.source == BaseSource::Roll => {
+                recipe.move_to_base(from, to);
+                update_in(tx, frame, &recipe)?;
+            }
+            // A base sampled for the frame itself does not change with the roll's.
+            Ok(_) => {}
+            Err(err) => skipped.push((frame, err)),
+        }
+    }
+    Ok(skipped)
+}
+
 impl Catalog {
+    /// Moves a recipe that is still fitted to a film base the roll has since replaced, as the
+    /// stored recipes of the roll were moved; true when it did. For a recipe that comes from
+    /// outside the catalog: an open edit, an undo step or a preset. A recipe with a base of its
+    /// own, or fitted to any other base, is left alone, and so is one with the default base and
+    /// points, which were never fitted (an all-black frame can give the roll that same base as a
+    /// guess). Only the writer knows what was replaced.
+    pub fn follow_replaced_base(&self, roll: RollId, recipe: &mut Recipe) -> bool {
+        let never_fitted = Recipe::default();
+        if recipe.base.source != BaseSource::Roll
+            || (recipe.base == never_fitted.base && recipe.invert == never_fitted.invert)
+        {
+            return false;
+        }
+        let Some((from, to)) = self.replaced_bases.replacement(roll, recipe.base.rgb) else {
+            return false;
+        };
+        recipe.move_to_base(from, to);
+        true
+    }
+
     /// Saves a frame's recipe and stamps the frame's `edited_at`.
     pub fn save_recipe(&mut self, frame: FrameId, recipe: &Recipe) -> Result<(), AppError> {
         let tx = self.conn.transaction().map_err(db_error)?;

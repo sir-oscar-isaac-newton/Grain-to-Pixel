@@ -34,6 +34,7 @@ pub use display::{histogram, to_rgba8_srgb, Histogram};
 pub use proxy::{
     build_plane_proxy, build_proxy, resize_plane, resize_to_long_edge, PREVIEW_EDGE, PROXY_EDGE,
 };
+pub(crate) use stages::resolve_base;
 pub use stages::{Stage, STAGE_ORDER};
 /// What a render starts from.
 #[derive(Debug, Clone)]

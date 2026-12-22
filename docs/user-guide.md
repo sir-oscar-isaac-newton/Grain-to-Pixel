@@ -151,6 +151,12 @@ Camera capture is **not part of version 0.1.0 on Windows**. The Scanlight did no
 
 What you can do on Windows: if you can take three pictures of a frame lit red, green and blue by some other means, you can import them. In **Import** choose **Files**, then **Camera files (RGB triplets)** and **Choose camera files…**. The app groups files by capture time into triplets. Check the order of each one (red, green, blue) with **Earlier** and **Later**, confirm the ones to import, and start the import on the **Import** page. The import of camera files was tried on macOS; it has not been tried on Windows, and the author has no working way yet to light the film on Windows.
 
+## The film base
+
+The app measures the film base, the colour of clear film, at the edge of the picture. When it finds no clear film it guesses, and the roll shows that its base is a guess. Frames are still imported. A later frame of the same roll with a better edge replaces the guess by itself, and the other frames keep their look. You can also pick the base yourself: open a frame, choose **Pick film base** in Develop, click clear film, then press **Use as the roll's default**.
+
+If a frame from an earlier version is black, open it in Develop and press **Re-run auto levels**.
+
 ## 6. Known limitations
 
 - The installers are not signed. Expect the warnings in [section 1](#1-install).

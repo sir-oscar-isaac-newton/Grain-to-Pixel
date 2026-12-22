@@ -15,8 +15,9 @@ import {
 import { resetBaseInvert } from '../recipe-reset';
 import { ResetPanelButton } from './ResetPanelButton';
 
-/** The levels sliders run from 0 to at least this, and to the value if it is higher. */
-const LEVEL_SLIDER_MAX = 4;
+/** The range of the black and white points, as the recipe's: densities below 0 included. */
+const LEVEL_MIN = -10;
+const LEVEL_MAX = 10;
 const LEVEL_STEP = 0.005;
 const KINDS: readonly LevelKind[] = ['black', 'white'];
 const POINTS: readonly LevelsPoint[] = ['white', 'black'];
@@ -193,8 +194,8 @@ export function BaseInvertPanel({
                     channel: t(`develop.levels.${name}`),
                   })}
                   value={value}
-                  min={0}
-                  max={Math.max(LEVEL_SLIDER_MAX, Math.ceil(value))}
+                  min={LEVEL_MIN}
+                  max={LEVEL_MAX}
                   step={LEVEL_STEP}
                   format={number}
                   disabled={locked}

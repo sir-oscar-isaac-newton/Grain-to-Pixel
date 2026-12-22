@@ -1057,4 +1057,43 @@ mod tests {
             .files
             .is_empty());
     }
+
+    #[test]
+    fn a_black_triplet_and_one_of_carrier_only_are_imported_all_the_same() {
+        let mut s = Setup::new("no-base", 2);
+        for (frame, value) in [0.0, 0.012].into_iter().enumerate() {
+            let negative = ImageF32::new(W, H, 3, vec![value; (W * H * 3) as usize]).unwrap();
+            for lit in 0..3 {
+                let path = s.files[frame * 3 + lit].clone();
+                s.fake.0.insert(path, Ok(exposure(&negative, lit)));
+            }
+        }
+        let result = run(&s, &s.files).unwrap();
+        assert_eq!(result.frames.len(), 2);
+        assert!(result.skipped.is_empty());
+        assert!(result.base_is_guess);
+        for id in result.frames {
+            assert!(s.lib().read(|c| c.load_recipe(id)).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn a_base_that_cannot_be_measured_again_is_kept() {
+        let s = Setup::new("flat-fail", 1);
+        let result = run(&s, &s.files).unwrap();
+        let before = s.lib().read(|c| c.get_roll(s.roll)).unwrap();
+        assert!(before.film_base_confidence.is_some());
+        // The first frame's red original goes missing.
+        let sources = s.lib().read(|c| c.sources_of(result.frames[0])).unwrap();
+        let red = sources.iter().find(|f| f.role == SourceRole::R).unwrap();
+        let red = s.lib().resolve(Path::new(&red.rel_path)).unwrap();
+        std::fs::rename(&red, red.with_extension("gone")).unwrap();
+
+        assert!(crate::services::flat_field::remeasure_roll_base(s.lib(), s.roll).is_err());
+        let after = s.lib().read(|c| c.get_roll(s.roll)).unwrap();
+        assert_eq!(
+            (after.film_base_rgb, after.film_base_confidence),
+            (before.film_base_rgb, before.film_base_confidence)
+        );
+    }
 }

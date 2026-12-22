@@ -142,16 +142,26 @@ describe('BaseInvertPanel', () => {
       expect(levelsOf(props.recipe).white[1]).toBe(0.8);
     });
 
-    it('lets a slider run past 4 when the value is higher', () => {
-      setup({ recipe: makeRecipe('x', { invert: { black: [0, 0, 0], white: [6.2, 1, 1] } }) });
-      expect(screen.getByRole('slider', { name: 'White point, red' })).toHaveAttribute(
-        'aria-valuemax',
-        '7',
-      );
-      expect(screen.getByRole('slider', { name: 'White point, green' })).toHaveAttribute(
-        'aria-valuemax',
-        '4',
-      );
+    it('runs every level slider from -10 to 10 and shows a point below 0', () => {
+      setup({ recipe: makeRecipe('x', { invert: { black: [-3.5, 0, 0], white: [-1.2, 1, 1] } }) });
+      for (const slider of screen.getAllByRole('slider')) {
+        expect(slider).toHaveAttribute('aria-valuemin', '-10');
+        expect(slider).toHaveAttribute('aria-valuemax', '10');
+      }
+      const black = screen.getByRole('slider', { name: 'Black point, red' });
+      expect(black).toHaveAttribute('aria-valuenow', '-3.5');
+      expect(black).toHaveAttribute('aria-valuetext', '-3.500');
+    });
+
+    it('steps a point by 0.005, also below 0', async () => {
+      const user = userEvent.setup();
+      const { mocks } = setup({
+        recipe: makeRecipe('x', { invert: { black: [-3.5, 0, 0], white: [1, 1, 1] } }),
+      });
+      screen.getByRole('slider', { name: 'Black point, red' }).focus();
+      await user.keyboard('{ArrowLeft}');
+      const [recipe] = mocks.onChange.mock.calls[0] ?? [];
+      expect(levelsOf(recipe).black[0]).toBeCloseTo(-3.505, 6);
     });
 
     it.each([

@@ -17,6 +17,12 @@
 //! plain `Invert` that can be stored in the Recipe; values the user set are used as they are
 //! ([`levels_or_auto`]).
 //!
+//! The points run from `INVERT_MIN` (-10) to `INVERT_MAX` (10), with white at least `INVERT_GAP`
+//! above black. A density is negative when a sample is brighter than the film base in use. A base
+//! that is wrong by a factor moves all densities of a channel by the same amount, so points that
+//! follow them give the same picture (ADR 0024). The exception is a sample that is exactly 0,
+//! which the floor keeps at density 6 whatever the base.
+//!
 //! A frame of a black-and-white roll carries one picture in three channels, so its `Invert` may
 //! carry `combine` weights (ADR 0017). The three densities are then combined into one,
 //! `D = sum(w_c * D_c) / sum(w_c)`, and one pair of points (the mean of the three `black` values
@@ -30,7 +36,7 @@
 //! least noisy channels count most), [`auto_levels_combined`] finds the weights and the points.
 //! Without `combine` nothing here changes: each channel is inverted on its own.
 
-use gtp_core::recipe::{Invert, INVERT_GAP, INVERT_MAX};
+use gtp_core::recipe::{Invert, INVERT_GAP, INVERT_MAX, INVERT_MIN};
 use gtp_core::{AppError, ErrorCode, ImageF32};
 use rayon::prelude::*;
 
@@ -204,8 +210,8 @@ pub fn auto_levels(
                 format!("channel {c}"),
             ));
         }
-        let black = percentile(samples, low_percent).clamp(0.0, INVERT_MAX - INVERT_GAP);
-        let white = percentile(samples, high_percent).clamp(0.0, INVERT_MAX);
+        let black = percentile(samples, low_percent).clamp(INVERT_MIN, INVERT_MAX - INVERT_GAP);
+        let white = percentile(samples, high_percent).clamp(INVERT_MIN, INVERT_MAX);
         levels.black[c] = black;
         levels.white[c] = white.max(black + INVERT_GAP);
     }
@@ -320,8 +326,8 @@ pub fn auto_levels_combined(
             "combined density".to_string(),
         ));
     }
-    let black = percentile(&mut combined, low_percent).clamp(0.0, INVERT_MAX - INVERT_GAP);
-    let white = percentile(&mut combined, high_percent).clamp(0.0, INVERT_MAX);
+    let black = percentile(&mut combined, low_percent).clamp(INVERT_MIN, INVERT_MAX - INVERT_GAP);
+    let white = percentile(&mut combined, high_percent).clamp(INVERT_MIN, INVERT_MAX);
     Ok(Invert {
         black: [black; 3],
         white: [white.max(black + INVERT_GAP); 3],
@@ -377,11 +383,13 @@ pub fn levels_from_sample(
     for (c, d) in medians.into_iter().enumerate() {
         match point {
             LevelPoint::White => {
-                levels.white[c] = d.clamp(0.0, INVERT_MAX).max(levels.black[c] + INVERT_GAP);
+                levels.white[c] = d
+                    .clamp(INVERT_MIN, INVERT_MAX)
+                    .max(levels.black[c] + INVERT_GAP);
             }
             LevelPoint::Black => {
-                let top = (levels.white[c] - INVERT_GAP).clamp(0.0, INVERT_MAX - INVERT_GAP);
-                levels.black[c] = d.clamp(0.0, top);
+                let top = (levels.white[c] - INVERT_GAP).clamp(INVERT_MIN, INVERT_MAX - INVERT_GAP);
+                levels.black[c] = d.clamp(INVERT_MIN, top);
                 levels.white[c] = levels.white[c].max(levels.black[c] + INVERT_GAP);
             }
         }
@@ -430,10 +438,13 @@ fn combined_levels_from_sample(
     let black = current.black.iter().sum::<f32>() / 3.0;
     let white = current.white.iter().sum::<f32>() / 3.0;
     let (black, white) = match point {
-        LevelPoint::White => (black, d.clamp(0.0, INVERT_MAX).max(black + INVERT_GAP)),
+        LevelPoint::White => (
+            black,
+            d.clamp(INVERT_MIN, INVERT_MAX).max(black + INVERT_GAP),
+        ),
         LevelPoint::Black => {
-            let top = (white - INVERT_GAP).clamp(0.0, INVERT_MAX - INVERT_GAP);
-            let black = d.clamp(0.0, top);
+            let top = (white - INVERT_GAP).clamp(INVERT_MIN, INVERT_MAX - INVERT_GAP);
+            let black = d.clamp(INVERT_MIN, top);
             (black, white.max(black + INVERT_GAP))
         }
     };
@@ -627,6 +638,73 @@ mod tests {
                 assert!(auto.white[c] >= auto.black[c] + INVERT_GAP);
             }
         }
+    }
+
+    /// The cropped frame of `s` divided by `factor` times its true base, inverted with the points
+    /// `auto` finds for it: the positive and the points.
+    fn refitted(
+        s: &Synthetic,
+        factor: f32,
+        auto: fn(&ImageF32, f32, f32) -> Result<Invert, AppError>,
+    ) -> (ImageF32, Invert) {
+        let mut image = s.image.clone();
+        normalize(&mut image, s.truth.base.map(|b| b * factor)).unwrap();
+        let mut frame = crop_to_frame(s, &image);
+        let levels = auto(&frame, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap();
+        invert(&mut frame, &levels).unwrap();
+        (frame, levels)
+    }
+
+    #[test]
+    fn levels_fitted_to_a_wrong_base_give_the_same_picture() {
+        let colour = scan(Pattern::Blobs, 0.02);
+        let grey = bw_scan(0.02);
+        type Auto = fn(&ImageF32, f32, f32) -> Result<Invert, AppError>;
+        let cases: [(&Synthetic, Auto); 3] = [
+            (&colour, auto_levels),
+            (&colour, auto_levels_combined),
+            (&grey, auto_levels_combined),
+        ];
+        for (s, auto) in cases {
+            let (want, truth) = refitted(s, 1.0, auto);
+            for factor in [0.5, 0.1, 0.01, 0.001, 0.0001] {
+                let (got, levels) = refitted(s, factor, auto);
+                // Every density moved by log10(factor), and the points with it.
+                for c in 0..3 {
+                    let shift = factor.log10();
+                    assert!((levels.black[c] - truth.black[c] - shift).abs() < 1e-3);
+                    assert!((levels.white[c] - truth.white[c] - shift).abs() < 1e-3);
+                }
+                let worst = got
+                    .data
+                    .iter()
+                    .zip(&want.data)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0, f32::max);
+                assert!(worst < 1e-3, "base x{factor}: {worst}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_base_that_is_too_dark_gives_negative_points_and_picked_ones_too() {
+        // Transmittances above 1: the film is brighter than the base in use.
+        let image = halves([10.0, 100.0, 1000.0], [1.0; 3]);
+        let black = levels_from_sample(&image, LEFT, LevelPoint::Black, &levels(0.0, 2.0)).unwrap();
+        for (got, want) in black.black.iter().zip([-1.0, -2.0, -3.0]) {
+            assert!((got - want).abs() < 1e-4, "{:?}", black.black);
+        }
+        let white = levels_from_sample(&image, LEFT, LevelPoint::White, &black).unwrap();
+        for c in 0..3 {
+            assert!(white.white[c] >= white.black[c] + INVERT_GAP * 0.99);
+        }
+        let low = levels(-3.5, -0.5);
+        let white = levels_from_sample(&image, LEFT, LevelPoint::White, &low).unwrap();
+        assert!((white.white[1] - -2.0).abs() < 1e-4, "{:?}", white.white);
+        let joint =
+            levels_from_sample(&image, LEFT, LevelPoint::Black, &combined(0.0, 1.0)).unwrap();
+        assert!((joint.black[0] - -2.0).abs() < 1e-4, "{:?}", joint.black);
+        assert!(joint.black[0] == joint.black[1] && joint.black[1] == joint.black[2]);
     }
 
     #[test]
@@ -1129,7 +1207,7 @@ mod tests {
             let image = ImageF32::new(8, 8, 3, data).unwrap();
             let auto = auto_levels_combined(&image, 0.5, 99.5).unwrap();
             assert!(auto.white[0] >= auto.black[0] + INVERT_GAP);
-            assert!(auto.white[0] <= INVERT_MAX && auto.black[0] >= 0.0);
+            assert!(auto.white[0] <= INVERT_MAX && auto.black[0] >= INVERT_MIN);
         }
         let nan = ImageF32::new(2, 2, 3, vec![f32::NAN; 12]).unwrap();
         assert_eq!(
@@ -1211,6 +1289,30 @@ mod tests {
 
     proptest! {
         #[test]
+        fn automatic_levels_are_in_range_and_ordered(
+            data in proptest::collection::vec(prop_oneof![
+                -1.0f32..2.0, 1.0f32..1.0e12, proptest::num::f32::ANY,
+            ], 3..60),
+        ) {
+            let pixels = data.len() / 3;
+            let mut data = data;
+            data.truncate(pixels * 3);
+            let image = ImageF32::new(pixels as u32, 1, 3, data).unwrap();
+            let both = [
+                auto_levels(&image, 0.5, 99.5),
+                auto_levels_combined(&image, 0.5, 99.5),
+            ];
+            for levels in both.into_iter().flatten() {
+                for c in 0..3 {
+                    prop_assert!(levels.black[c] >= INVERT_MIN && levels.white[c] <= INVERT_MAX);
+                    prop_assert!(levels.white[c] - levels.black[c] >= INVERT_GAP * 0.99);
+                }
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
         fn picked_levels_are_in_range_and_ordered(
             t in proptest::array::uniform3(1e-7f32..4.0),
             black in 0.0f32..9.9, white in 0.0f32..10.0, set_white: bool,
@@ -1221,8 +1323,44 @@ mod tests {
             let current = Invert { black: [black; 3], white: [white.max(black + INVERT_GAP); 3], combine: None };
             let set = levels_from_sample(&image, area, point, &current).unwrap();
             for c in 0..3 {
-                prop_assert!(set.black[c] >= 0.0 && set.white[c] <= INVERT_MAX);
+                prop_assert!(set.black[c] >= INVERT_MIN && set.white[c] <= INVERT_MAX);
                 prop_assert!(set.white[c] - set.black[c] >= INVERT_GAP * 0.99);
+            }
+        }
+    }
+
+    proptest! {
+        /// A recipe moved to another film base gives the picture it gave on the first one (ADR
+        /// 0024). Samples stay above the floor of the density: an exact zero is floored, and so
+        /// does not move with the base.
+        #[test]
+        fn a_recipe_moved_to_another_base_gives_the_same_picture(
+            samples in uniform3(0.001f32..1.0),
+            from in uniform3(0.05f32..1.0),
+            factor in uniform3(1e-4f32..1.0),
+            black in uniform3(-1.0f32..1.0),
+            span in uniform3(0.5f32..3.0),
+            weights in uniform3(0.1f32..1.0),
+            combined: bool,
+        ) {
+            let to = [0, 1, 2].map(|c| from[c] * factor[c]);
+            let mut recipe = Recipe::default();
+            recipe.base.rgb = from;
+            recipe.invert = Invert {
+                black,
+                white: [0, 1, 2].map(|c| black[c] + span[c]),
+                combine: combined.then_some(weights),
+            };
+            let mut moved = recipe.clone();
+            moved.move_to_base(from, to);
+            let picture = |recipe: &Recipe, base| {
+                let mut image = ImageF32::new(1, 1, 3, samples.to_vec()).unwrap();
+                normalize(&mut image, base).unwrap();
+                invert(&mut image, &recipe.invert).unwrap();
+                image.data
+            };
+            for (a, b) in picture(&recipe, from).iter().zip(picture(&moved, to)) {
+                prop_assert!((a - b).abs() < 1e-4 * a.abs().max(1.0), "{a} {b}");
             }
         }
     }

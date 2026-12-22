@@ -1289,6 +1289,15 @@
       "number": 423,
       "title": "Switchable interface styles: classic dark, classic grey and minilab",
       "branch": "feat/issue-423-interface-styles",
+      "status": "completed",
+      "pr": 428,
+      "commit": "fe6f9d0"
+    },
+    {
+      "id": "P-39",
+      "number": 425,
+      "title": "No black pictures from a wrong film base",
+      "branch": "feat/issue-425-wrong-film-base",
       "status": "in_progress",
       "pr": null,
       "commit": null

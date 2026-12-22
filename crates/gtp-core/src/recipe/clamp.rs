@@ -17,7 +17,9 @@ pub const ANGLE_DEG_MAX: f32 = 45.0;
 /// Film base values are linear scan values; the upper limit is the 16-bit maximum.
 pub const BASE_MIN: f32 = 1e-6;
 pub const BASE_MAX: f32 = 65535.0;
-/// Black and white points are densities.
+/// Black and white points are densities. They go below 0 so that the points can follow a film base
+/// that was measured too dark (ADR 0024).
+pub const INVERT_MIN: f32 = -10.0;
 pub const INVERT_MAX: f32 = 10.0;
 /// White stays at least this far above black.
 pub const INVERT_GAP: f32 = 1e-3;
@@ -70,8 +72,8 @@ fn clamp_geometry(geometry: &mut Geometry) {
 
 fn clamp_invert(invert: &mut Invert) {
     for i in 0..3 {
-        invert.black[i] = fin(invert.black[i], 0.0, INVERT_MAX - INVERT_GAP, 0.0);
-        let white = fin(invert.white[i], 0.0, INVERT_MAX, 1.0);
+        invert.black[i] = fin(invert.black[i], INVERT_MIN, INVERT_MAX - INVERT_GAP, 0.0);
+        let white = fin(invert.white[i], INVERT_MIN, INVERT_MAX, 1.0);
         invert.white[i] = white.max(invert.black[i] + INVERT_GAP);
     }
     invert.combine = invert.combine.map(combine_weights);
@@ -344,8 +346,8 @@ mod tests {
             assert!(in_range(v, BASE_MIN, BASE_MAX));
         }
         for i in 0..3 {
-            assert!(in_range(r.invert.black[i], 0.0, INVERT_MAX));
-            assert!(in_range(r.invert.white[i], 0.0, INVERT_MAX));
+            assert!(in_range(r.invert.black[i], INVERT_MIN, INVERT_MAX));
+            assert!(in_range(r.invert.white[i], INVERT_MIN, INVERT_MAX));
             assert!(r.invert.white[i] >= r.invert.black[i] + INVERT_GAP);
         }
         let k = r.color;
@@ -698,6 +700,46 @@ mod tests {
         let inv = r.clamped().invert;
         for i in 0..3 {
             assert!(inv.white[i] > inv.black[i]);
+        }
+    }
+
+    #[test]
+    fn the_black_and_white_points_run_from_minus_10_to_10() {
+        let clamp = |black: f32, white: f32| {
+            let mut r = Recipe::default();
+            r.invert = Invert {
+                black: [black; 3],
+                white: [white; 3],
+                combine: None,
+            };
+            let inv = r.clamped().invert;
+            (inv.black[0], inv.white[0])
+        };
+        assert_eq!(
+            clamp(-3.5, -1.25),
+            (-3.5, -1.25),
+            "negative points are kept"
+        );
+        assert_eq!(clamp(-10.0, 10.0), (-10.0, 10.0));
+        assert_eq!(clamp(-11.0, 12.0), (-10.0, 10.0));
+        assert_eq!(clamp(-2.0, -5.0), (-2.0, -2.0 + INVERT_GAP));
+        assert_eq!(
+            clamp(f32::NAN, f32::INFINITY),
+            (0.0, 1.0),
+            "the defaults stay"
+        );
+    }
+
+    #[test]
+    fn a_saved_recipe_with_points_from_0_to_10_is_unchanged() {
+        for (black, white) in [(0.0, 1.0), (0.1, 2.4), (0.0, 10.0), (9.5, 10.0)] {
+            let mut r = Recipe::default();
+            r.invert = Invert {
+                black: [black; 3],
+                white: [white; 3],
+                combine: None,
+            };
+            assert_eq!(r.clone().clamped(), r, "{black} {white}");
         }
     }
 

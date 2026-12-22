@@ -722,4 +722,56 @@ mod tests {
         assert_eq!(safe_name(""), "picture.nef");
         assert_eq!(safe_name(".."), "picture.nef");
     }
+
+    /// Captures `negative` into a new roll and returns the mean of the thumbnail's 8-bit values.
+    fn capture_of(label: &str, negative: &ImageF32) -> f32 {
+        let mut s = Setup::new(label);
+        s.decoder = Decoder(
+            [('r', 0), ('g', 1), ('b', 2)]
+                .into_iter()
+                .map(|(c, lit)| (c, exposure(negative, lit)))
+                .collect(),
+        );
+        let mut camera = s.camera(Setup::files([60, 60, 60]));
+        let result = s.run(&mut camera, None).unwrap();
+        assert_eq!(result.frames.len(), 1, "{label}: the frame is stored");
+        assert_eq!(s.frames(), 1, "{label}");
+        let thumb = s
+            .lib()
+            .resolve(&crate::library_fs::thumb_rel(result.frames[0]))
+            .unwrap();
+        let bytes = std::fs::read(thumb).unwrap();
+        let pixels = jpeg_decoder::Decoder::new(bytes.as_slice())
+            .decode()
+            .unwrap();
+        pixels.iter().map(|v| f32::from(*v)).sum::<f32>() / pixels.len() as f32
+    }
+
+    #[test]
+    fn a_capture_of_no_film_is_stored_all_the_same() {
+        let flat = |value: f32| ImageF32::new(W, H, 3, vec![value; (W * H * 3) as usize]).unwrap();
+        capture_of("black", &flat(0.0));
+        capture_of("carrier", &flat(0.012));
+    }
+
+    #[test]
+    fn a_dim_capture_that_fills_the_picture_does_not_come_out_black() {
+        for level in [1.0, 0.05, 0.01] {
+            let mut negative = synthetic::negative(
+                3,
+                &Params {
+                    width: W,
+                    height: H,
+                    rebate: [0; 4],
+                    pattern: Pattern::Blobs,
+                    ..Params::default()
+                },
+            )
+            .unwrap()
+            .image;
+            negative.data.iter_mut().for_each(|v| *v *= level);
+            let mean = capture_of("dim", &negative);
+            assert!(mean > 20.0, "level {level}: {mean}");
+        }
+    }
 }

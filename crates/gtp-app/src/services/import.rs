@@ -1307,4 +1307,170 @@ mod tests {
             result.frame_ms[0]
         );
     }
+
+    /// Writes a 200 x 140 picture whose every sample is `pixel(channel, index)`.
+    fn write_picture(s: &Setup, name: &str, pixel: impl Fn(usize, usize) -> f32) -> PathBuf {
+        let data = (0..200 * 140 * 3).map(|i| pixel(i % 3, i / 3)).collect();
+        let image = gtp_core::ImageF32::new(200, 140, 3, data).unwrap();
+        let path = s.incoming.join(name);
+        write_tiff16(&path, &from_f32_linear(&image), Compression::None).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_black_frame_and_one_of_carrier_only_are_imported_all_the_same() {
+        for film_type in [
+            gtp_core::FilmType::ColorNegative,
+            gtp_core::FilmType::BwSilver,
+        ] {
+            let s = Setup::new("no-base");
+            let mut roll = s.lib().read(|c| c.get_roll(s.roll)).unwrap();
+            roll.film_type = film_type;
+            s.lib().write(|c| c.update_roll(&roll)).unwrap();
+            let paths = [
+                write_picture(&s, "black.tif", |_, _| 0.0),
+                // The carrier's stray light: dim, a little uneven, and no film in it.
+                write_picture(&s, "carrier.tif", |c, i| {
+                    [0.012, 0.009, 0.006][c] * (1.0 + (i % 7) as f32 * 0.02)
+                }),
+            ];
+            let (ctx, _) = JobCtx::standalone();
+            let result = import_tiffs(s.lib(), s.roll, &paths, &ctx, &Events::default()).unwrap();
+            assert_eq!(result.frames.len(), 2, "{film_type:?}");
+            assert!(result.skipped.is_empty());
+            assert!(result.base_is_guess);
+            for id in result.frames {
+                assert!(s.lib().read(|c| c.load_recipe(id)).unwrap().is_some());
+            }
+        }
+    }
+
+    fn tight_scan(s: &Setup) -> PathBuf {
+        let tight = synthetic::negative(
+            4,
+            &Params {
+                width: 200,
+                height: 140,
+                rebate: [0; 4],
+                pattern: Pattern::Gradient,
+                ..Params::default()
+            },
+        )
+        .unwrap();
+        write_picture(s, "tight.tif", |c, i| tight.image.data[i * 3 + c])
+    }
+
+    /// The frame's stored recipe rendered on its scan with the roll's base of now.
+    fn picture(s: &Setup, frame: FrameId) -> gtp_core::ImageF32 {
+        let (recipe, sources, base) = s
+            .lib()
+            .read(|c| {
+                Ok((
+                    c.load_recipe(frame)?.unwrap(),
+                    c.sources_of(frame)?,
+                    c.get_roll(s.roll)?.film_base_rgb,
+                ))
+            })
+            .unwrap();
+        let rgb = crate::services::develop::read_scan(s.lib(), &sources, None).unwrap();
+        let input = PipelineInput {
+            rgb: Arc::new(rgb),
+            ir: None,
+            film_base: base,
+            full_long_edge: None,
+        };
+        render(&input, &recipe, RenderTarget::Full).unwrap()
+    }
+
+    fn assert_same(got: &gtp_core::ImageF32, want: &gtp_core::ImageF32) {
+        let worst = got
+            .data
+            .iter()
+            .zip(&want.data)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1e-4, "{worst}");
+    }
+
+    #[test]
+    fn the_frames_before_a_better_base_keep_their_pictures() {
+        for film_type in [
+            gtp_core::FilmType::ColorNegative,
+            gtp_core::FilmType::BwSilver,
+        ] {
+            let s = Setup::new("keep-picture");
+            let mut roll = s.lib().read(|c| c.get_roll(s.roll)).unwrap();
+            roll.film_type = film_type;
+            s.lib().write(|c| c.update_roll(&roll)).unwrap();
+            let (ctx, _) = JobCtx::standalone();
+            let tight = tight_scan(&s);
+            let first = import_tiffs(s.lib(), s.roll, &[tight], &ctx, &Events::default()).unwrap();
+            let frame = first.frames[0];
+            let guess = s.lib().read(|c| c.get_roll(s.roll)).unwrap().film_base_rgb;
+            let before = picture(&s, frame);
+            let levels = s
+                .lib()
+                .read(|c| c.load_recipe(frame))
+                .unwrap()
+                .unwrap()
+                .invert;
+
+            let good = s.scan("good.tif", 1, false);
+            let second = import_tiffs(s.lib(), s.roll, &[good], &ctx, &Events::default()).unwrap();
+            assert!(second.base_replaced, "{film_type:?}");
+            let after = s.lib().read(|c| c.get_roll(s.roll)).unwrap().film_base_rgb;
+            assert_ne!(after, guess);
+            let moved = s.lib().read(|c| c.load_recipe(frame)).unwrap().unwrap();
+            assert_ne!(moved.invert, levels, "the points followed the base");
+            assert_eq!(Some(moved.base.rgb), after);
+            assert_same(&picture(&s, frame), &before);
+            let stored = s.lib().read(|c| c.get_frame(frame)).unwrap();
+            assert_eq!(stored.edited_at, None);
+        }
+    }
+
+    #[test]
+    fn a_frame_analyzed_before_another_job_replaced_the_base_is_stored_fitted_to_the_new_one() {
+        let s = Setup::new("two-jobs");
+        let guess = [0.2, 0.12, 0.08];
+        let estimate = |rgb, confidence| gtp_negative::BaseEstimate { rgb, confidence };
+        ensure_roll_base(s.lib(), s.roll, estimate(guess, 0.1)).unwrap();
+        // This job analyzes its frame on the guess (the frame has no rebate to improve on it) ...
+        let path = tight_scan(&s);
+        let rgb = to_f32_linear(&read_tiff16(&path, &Limits::default()).unwrap()).unwrap();
+        let (recipe, input, _) =
+            analyse_for_import(s.lib(), s.roll, rgb, Look::Neutral, FrameKind::ScanRgbIr).unwrap();
+        assert_eq!(recipe.base.rgb, guess);
+        // ... and another one stores a better base before the frame is inserted.
+        let better = [0.8, 0.55, 0.4];
+        ensure_roll_base(s.lib(), s.roll, estimate(better, 0.9)).unwrap();
+        let frame = Frame {
+            id: FrameId::new(),
+            roll_id: s.roll,
+            index_in_roll: 0,
+            kind: FrameKind::ScanRgbIr,
+            width: 200,
+            height: 140,
+            has_ir: false,
+            note: String::new(),
+            flag: gtp_core::FrameFlag::None,
+            created_at: String::new(),
+            edited_at: None,
+        };
+        let stored = s
+            .lib()
+            .write(|c| {
+                c.insert_imported_frame(&frame, &[], &recipe)?;
+                Ok(c.load_recipe(frame.id)?.unwrap())
+            })
+            .unwrap();
+        assert_eq!(stored.base.rgb, better);
+        let analyzed = render(&input, &recipe, RenderTarget::Full).unwrap();
+        let on_new = PipelineInput {
+            film_base: Some(better),
+            ..input
+        };
+        let shown = render(&on_new, &stored, RenderTarget::Full).unwrap();
+        assert_same(&shown, &analyzed);
+    }
 }

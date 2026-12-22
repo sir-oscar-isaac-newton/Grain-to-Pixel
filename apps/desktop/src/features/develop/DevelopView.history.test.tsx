@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
@@ -445,5 +445,59 @@ describe('Develop undo, redo and reset', () => {
   it('has no accessibility violations with the new buttons', async () => {
     const { container } = await openFrame();
     await expectNoA11yViolations(container);
+  });
+
+  describe('a film base that an import replaces', () => {
+    /** What the backend and the library store hold after the roll got `base`. */
+    function rollGets(base: [number, number, number], confidence: number | null) {
+      state.rollBase = base;
+      state.rollBaseConfidence = confidence;
+      state.rolls = state.rolls.map((r) => ({
+        ...r,
+        film_base_rgb: base,
+        film_base_confidence: confidence,
+      }));
+      act(() => useLibraryStore.setState({ rolls: state.rolls }));
+    }
+
+    async function openOnGuess() {
+      state.rollBase = [0.1, 0.1, 0.1];
+      state.rollBaseConfidence = 0.2;
+      const opened = await openFrame();
+      expect(ipc.developOpen).toHaveBeenCalledTimes(1);
+      return opened;
+    }
+
+    it('saves the waiting edit, takes over the moved recipe and starts the history again', async () => {
+      const { user } = await openOnGuess();
+      await nudgeContrast(user);
+      expect(button('Undo')).toBeEnabled();
+      const moved = makeRecipe('saved', {
+        base: { source: 'roll', rgb: [0.5, 0.5, 0.5] },
+        invert: { black: [0.8, 0.9, 1], white: [1.6, 1.5, 1.4] },
+      });
+      state.recipes['summer-f00001'] = moved;
+      rollGets([0.5, 0.5, 0.5], 0.9);
+
+      await waitFor(() => expect(ipc.developOpen).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(lastRender()).toEqual(moved));
+      expect(savedRecipe()).toMatchObject({ tone: { contrast: 10 } });
+      const [saveOrder] = ipc.recipeSave.mock.invocationCallOrder.slice(-1);
+      expect(saveOrder).toBeLessThan(ipc.developOpen.mock.invocationCallOrder[1] as number);
+      expect(button('Undo')).toBeDisabled();
+      // Nothing of the old points is saved afterwards.
+      const saves = state.saved.length;
+      await new Promise((resolve) => setTimeout(resolve, SAVE_DELAY_MS * 2));
+      expect(state.saved).toHaveLength(saves);
+    });
+
+    it('leaves the edit and its history alone when the base is set by hand', async () => {
+      const { user } = await openOnGuess();
+      await nudgeContrast(user);
+      rollGets([0.5, 0.5, 0.5], null);
+      await new Promise((resolve) => setTimeout(resolve, SAVE_DELAY_MS * 2));
+      expect(ipc.developOpen).toHaveBeenCalledTimes(1);
+      expect(button('Undo')).toBeEnabled();
+    });
   });
 });

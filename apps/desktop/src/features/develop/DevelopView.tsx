@@ -281,6 +281,18 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   const lock = scan && lockedTo !== null ? fractionRatio(ratioInScan(lockedTo, turns), scan) : null;
 
   const summary = frames.frameAt(frame.index);
+  // An import may give the roll a better film base while this frame is open. Its saved points are
+  // then moved with the base (ADR 0024), so the frame is read again. The store's rolls follow the
+  // library's changes; a base picked by hand moves nothing.
+  const rollId = summary?.id === frame.id ? summary.roll_id : null;
+  const roll = useLibraryStore((s) => s.rolls.find((r) => r.id === rollId));
+  const measuredBase =
+    roll?.film_base_rgb && roll.film_base_confidence !== null ? String(roll.film_base_rgb) : null;
+  const heldBase = info?.roll_base ? String(info.roll_base) : null;
+  const { reload } = develop;
+  useEffect(() => {
+    if (measuredBase && heldBase && heldBase !== measuredBase) void reload();
+  }, [measuredBase, heldBase, reload]);
   const label = t('library.frameLabel', {
     n: summary?.id === frame.id ? summary.index_in_roll : frame.index + 1,
   });

@@ -5,6 +5,7 @@
 
 mod db;
 mod fts;
+mod replaced;
 mod repo;
 
 pub use db::{backup_path, Catalog, SCHEMA_VERSION};

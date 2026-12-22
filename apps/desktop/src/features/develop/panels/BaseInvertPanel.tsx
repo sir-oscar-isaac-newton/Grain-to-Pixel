@@ -6,7 +6,6 @@ import styles from '../develop.module.css';
 import {
   baseOf,
   levelsOf,
-  withBase,
   withFittedBase,
   withLevel,
   type Channel,
@@ -46,9 +45,16 @@ interface BaseInvertPanelProps {
    * known; the resets are then off.
    */
   auto?: Recipe | null;
+  /**
+   * The automatic recipe on the film base of this frame, which the reset of a single level goes
+   * back to; `auto` when not given. Null until it is known: that reset is then off.
+   */
+  levelAuto?: Recipe | null;
   /** The recipe changed; `dragging` while a slider's thumb is being moved. */
   onChange: (recipe: Recipe, options: { dragging: boolean; merge?: boolean }) => void;
   onAutoLevels: () => void;
+  /** The frame is to follow the roll's base again. */
+  onUseRollBase: () => void;
   onUseAsRollDefault: () => void;
   /** Something is being done (finding auto levels, setting the roll's base). */
   working: boolean;
@@ -69,9 +75,11 @@ export function BaseInvertPanel({
   onPickChange,
   onChange,
   onAutoLevels,
+  onUseRollBase,
   onUseAsRollDefault,
   working,
   auto = null,
+  levelAuto = auto,
 }: BaseInvertPanelProps) {
   const { t, i18n } = useTranslation();
   const base = baseOf(recipe);
@@ -84,7 +92,7 @@ export function BaseInvertPanel({
   const shown = base.source === 'manual' ? base.rgb : (rollBase ?? base.rgb);
   const locked = readOnly || working;
   const picking = pick === 'base';
-  const autoLevels = auto ? levelsOf(auto) : undefined;
+  const autoLevels = levelAuto ? levelsOf(levelAuto) : undefined;
   const resetTo = (next: Recipe) => onChange(next, { dragging: false });
   const resetSlider = (next: Recipe) => onChange(next, { dragging: false, merge: true });
 
@@ -127,16 +135,7 @@ export function BaseInvertPanel({
           >
             {t('develop.base.pick')}
           </button>
-          <button
-            type="button"
-            disabled={locked || base.source === 'roll'}
-            // With the roll's base beside them, the points say what they are shown on (ADR 0024).
-            onClick={() =>
-              onChange(withBase(recipe, { source: 'roll', rgb: rollBase ?? base.rgb }), {
-                dragging: false,
-              })
-            }
-          >
+          <button type="button" disabled={locked || base.source === 'roll'} onClick={onUseRollBase}>
             {t('develop.base.useRoll')}
           </button>
           <button

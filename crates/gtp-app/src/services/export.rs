@@ -459,6 +459,7 @@ fn export_one(
             film_base_trusted: roll.film_base_trusted(),
             light: light.clone(),
             full_long_edge: None,
+            kind: frame.kind,
         })
     };
     let recipe: Recipe = match saved {
@@ -485,6 +486,7 @@ fn export_one(
         film_base_trusted: roll.film_base_trusted(),
         light,
         full_long_edge: None,
+        kind: frame.kind,
     };
     let image = render_full(input, &recipe, options.long_edge)?;
     progress(2.0);
@@ -590,7 +592,7 @@ mod tests {
     use std::sync::Mutex;
 
     use gtp_core::testing::synthetic::{Params, Pattern};
-    use gtp_core::{JobId, JobResult, SourceRole};
+    use gtp_core::{FrameKind, JobId, JobResult, SourceRole};
     use gtp_io::{icc_profile, read_tiff16, Limits, Tiff16};
 
     use super::*;
@@ -1538,6 +1540,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         let shared = render_full(input, &recipe, None).unwrap();
         assert_eq!(pixels, crate::pipeline::to_rgba8_srgb(&shared).unwrap());
@@ -1618,6 +1621,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         for long_edge in [None, Some(200)] {
             let whole = render_full(input.clone(), &recipe, long_edge).unwrap();

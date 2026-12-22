@@ -1,5 +1,6 @@
-//! The automatic film bases that were replaced since the catalog was opened, so that a recipe still
-//! fitted to one of them can be moved as the stored ones were (ADR 0024).
+//! The film bases of rolls that were replaced since the catalog was opened, by a surer measurement
+//! or by hand, so that a recipe still fitted to one of them can be moved as the stored ones were
+//! (ADR 0024, ADR 0026).
 //!
 //! Kept in memory only: what can still hold such a recipe (the open edit, its undo steps) does not
 //! outlive the open library either.

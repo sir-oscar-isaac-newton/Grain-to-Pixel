@@ -3397,7 +3397,7 @@ ac:
 - A camera frame without carrier in its crop, and every scanner frame, keeps exactly the levels it has now
 - "Pick film base" and "Use the roll's base" move the black and white points with the base, so the picture stays the same; undo restores both in one step
 - "Use as the roll's default" does the same for the other frames that follow the roll, which are not marked as edited
-- Levels copied without the film base, from or onto a frame with a base of its own, are moved to the base of the target
+- Levels copied without the film base between two frames of one roll, from or onto a frame with a base of its own, are moved to the base of the target; from another roll or a preset they are copied as they are
 - After a pick, the message says that the levels were kept and that "Re-run auto levels" fits them again
 - Tests: carrier on two and four sides with 0 to 5 percent stray light, with and without rebate, with and without a frame size hint; a dense sky touching the film edge; pictures equal before and after each of the three base changes, in colour and in black and white; an import running at the same time, and a frame open in Develop; the golden images do not change
 - Two ADRs: levels measured on film only for camera captures, and bases set by hand now move the points (this changes ADR 0024)

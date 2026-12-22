@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gtp_app::{analyze, render, PipelineInput, RenderTarget};
 use gtp_core::recipe::{BaseSource, Crop, CurvePoint};
 use gtp_core::testing::synthetic::{self, Params, Pattern, Synthetic};
-use gtp_core::{AppError, ImageF32, Recipe};
+use gtp_core::{AppError, FrameKind, ImageF32, Recipe};
 use gtp_io::{from_f32_linear, read_tiff16, to_f32_linear, write_tiff16, Compression, Limits};
 
 use crate::diff::{delta_e_map, ImageDiff};
@@ -231,6 +231,7 @@ fn render_full(s: &Synthetic, recipe: &Recipe) -> Result<ImageF32, AppError> {
         film_base_trusted: false,
         light: None,
         full_long_edge: None,
+        kind: FrameKind::ScanRgbIr,
     };
     render(&input, recipe, RenderTarget::Full)
 }
@@ -295,6 +296,7 @@ fn auto() -> Result<ImageF32, AppError> {
         film_base_trusted: false,
         light: None,
         full_long_edge: None,
+        kind: FrameKind::ScanRgbIr,
     };
     let analysis = analyze(&input)?;
     render(&input, &analysis.auto_recipe, RenderTarget::Full)

@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use gtp_core::recipe::Geometry;
-use gtp_core::{AppError, FilmFormat, FilmType, ImageF32, Look, Recipe, Roll};
+use gtp_core::recipe::{Crop, Geometry, Invert};
+use gtp_core::{AppError, FilmFormat, FilmType, FrameKind, ImageF32, Look, Recipe, Roll};
 use gtp_negative::{
     auto_film_base_lit, auto_levels, auto_levels_combined, detect_frame_with, normalize,
-    BaseEstimate, FrameDetection, FrameHint, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE,
-    MIN_CONFIDENCE, REBATE_TOLERANCE,
+    unlit_edges, BaseEstimate, FrameDetection, FrameHint, UnlitMask, DEFAULT_HIGH_PERCENTILE,
+    DEFAULT_LOW_PERCENTILE, MIN_CONFIDENCE, REBATE_TOLERANCE,
 };
 
 use gtp_edit::BalanceMethod;
@@ -230,6 +230,46 @@ fn find_frame(
     }
 }
 
+/// The unlit carrier the automatic values of a frame leave out, if any. Only a camera capture is
+/// searched: a scanner's frames are measured as they are (ADR 0025). `cropped` is what `crop` cuts
+/// out of `whole`, both normalized by the film base.
+pub(crate) fn unlit_mask(
+    kind: FrameKind,
+    cropped: &ImageF32,
+    whole: &ImageF32,
+    crop: &Crop,
+) -> Option<UnlitMask> {
+    match kind {
+        FrameKind::RgbTriplet => {
+            let [left, top, ..] = gtp_edit::crop_edges(whole.width, whole.height, crop);
+            unlit_edges(cropped, whole, [left as u32, top as u32])
+        }
+        FrameKind::ScanRgbIr => None,
+    }
+}
+
+/// The automatic black and white points of `cropped` without `unlit`: per channel, or from the
+/// combined density for a black-and-white film.
+pub(crate) fn frame_levels(
+    cropped: &ImageF32,
+    unlit: Option<&UnlitMask>,
+    film_type: FilmType,
+    percentiles: LevelsPercentiles,
+) -> Result<Invert, AppError> {
+    let lit = unlit.map(|mask| {
+        let mut lit = cropped.clone();
+        mask.apply(&mut lit);
+        lit
+    });
+    let frame = lit.as_ref().unwrap_or(cropped);
+    let measure = if film_type.is_black_and_white() {
+        auto_levels_combined
+    } else {
+        auto_levels
+    };
+    measure(frame, percentiles.low, percentiles.high)
+}
+
 fn analyze_inner(
     input: &PipelineInput,
     hint: Option<FrameHint>,
@@ -261,11 +301,8 @@ fn analyze_inner(
         ..Geometry::default()
     };
     let cropped = gtp_edit::apply_geometry(&normalized, &crop_only)?;
-    let levels = if black_and_white {
-        auto_levels_combined(&cropped, percentiles.low, percentiles.high)?
-    } else {
-        auto_levels(&cropped, percentiles.low, percentiles.high)?
-    };
+    let unlit = unlit_mask(input.kind, &cropped, &normalized, &frame.rect);
+    let levels = frame_levels(&cropped, unlit.as_ref(), film_type, percentiles)?;
 
     let mut auto_recipe = Recipe::default();
     auto_recipe.geometry.crop = frame.rect;
@@ -281,6 +318,10 @@ fn analyze_inner(
     if balance != BalanceMethod::Off && !black_and_white {
         let mut inverted = cropped.clone();
         gtp_negative::invert(&mut inverted, &auto_recipe.invert)?;
+        // The inversion makes a number of every sample, so the carrier is left out again.
+        if let Some(unlit) = &unlit {
+            unlit.apply(&mut inverted);
+        }
         if let Some(color) = gtp_edit::balance_color(&inverted, balance, &auto_recipe.color) {
             found = Some([color.red_cyan, color.green_magenta, color.blue_yellow]);
             auto_recipe.color = color;
@@ -302,6 +343,7 @@ fn analyze_inner(
         film_base_trusted: input.film_base_trusted,
         light: None,
         full_long_edge: None,
+        kind: input.kind,
     };
     let preview = render(&proxy_input, &auto_recipe, RenderTarget::Full)?;
     let histogram = histogram(&to_rgba8_srgb(&preview)?);
@@ -318,7 +360,7 @@ fn analyze_inner(
 
 #[cfg(test)]
 mod tests {
-    use gtp_core::recipe::{Mixer, Noise, SplitTone, Vignette};
+    use gtp_core::recipe::{Invert, Mixer, Noise, SplitTone, Vignette};
     use gtp_core::testing::synthetic::{self, Params, Pattern, Synthetic};
     use gtp_core::ErrorCode;
 
@@ -347,6 +389,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         }
     }
 
@@ -432,6 +475,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::RgbTriplet,
         };
         let plain = analyze(&input).unwrap();
         assert!(plain.frame.confidence < gtp_negative::MIN_CONFIDENCE);
@@ -728,34 +772,13 @@ mod tests {
         );
     }
 
+    /// The width of a test carrier, in pixels.
+    const MARGIN: usize = 60;
+
     /// A camera capture of a negative: `s` inside an opaque carrier 60 pixels wide on all four
     /// sides that lets the share `stray` of the film base through, with a few hot pixels.
     fn in_carrier(s: &Synthetic, stray: f32) -> PipelineInput {
-        const MARGIN: usize = 60;
-        let (w, h) = (s.image.width as usize, s.image.height as usize);
-        let (width, height) = (w + 2 * MARGIN, h + 2 * MARGIN);
-        let mut data = Vec::with_capacity(width * height * 3);
-        for y in 0..height {
-            for x in 0..width {
-                let film = (MARGIN..MARGIN + w).contains(&x) && (MARGIN..MARGIN + h).contains(&y);
-                if (y * width + x) % 997 == 0 {
-                    data.extend([1.0; 3]);
-                } else if film {
-                    let at = ((y - MARGIN) * w + x - MARGIN) * 3;
-                    data.extend_from_slice(&s.image.data[at..at + 3]);
-                } else {
-                    data.extend(s.truth.base.map(|b| b * stray));
-                }
-            }
-        }
-        PipelineInput {
-            rgb: Arc::new(ImageF32::new(width as u32, height as u32, 3, data).unwrap()),
-            ir: None,
-            film_base: None,
-            film_base_trusted: false,
-            light: None,
-            full_long_edge: None,
-        }
+        carried(s, ALL_SIDES, stray, Edge::default()).input
     }
 
     fn blobs(rebate: u32) -> Synthetic {
@@ -873,6 +896,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::RgbTriplet,
         }
     }
 
@@ -976,6 +1000,7 @@ mod tests {
                 film_base_trusted: false,
                 light: None,
                 full_long_edge: None,
+                kind: FrameKind::ScanRgbIr,
             };
             for film_type in [FilmType::ColorNegative, FilmType::BwSilver] {
                 let a = analyze_for_film(
@@ -1002,6 +1027,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         assert_eq!(analyze(&gray).unwrap_err().code, ErrorCode::InvalidInput);
     }
@@ -1030,6 +1056,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         let start = std::time::Instant::now();
         let a = analyze(&input).unwrap();
@@ -1038,5 +1065,432 @@ mod tests {
             start.elapsed(),
             a.frame.confidence
         );
+    }
+
+    /// Which sides of a capture a carrier covers: left, top, right, bottom.
+    type Sides = [bool; 4];
+    const LEFT_RIGHT: Sides = [true, false, true, false];
+    const TOP_BOTTOM: Sides = [false, true, false, true];
+    const ALL_SIDES: Sides = [true; 4];
+
+    /// A capture with a carrier and what is known about where the film is.
+    struct Carried {
+        input: PipelineInput,
+        /// 1 where the film is, 0 where the carrier is.
+        film: ImageF32,
+    }
+
+    /// How a carrier's edge looks: tilted against the film, and fading over some pixels.
+    #[derive(Debug, Clone, Copy, Default)]
+    struct Edge {
+        tilt_deg: f32,
+        fade_px: f32,
+    }
+
+    /// `s` inside an opaque carrier [`MARGIN`] pixels wide on `sides`, that lets the share `stray`
+    /// of the film base through, with a few hot pixels. A tilted or soft edge eats into the film.
+    fn carried(s: &Synthetic, sides: Sides, stray: f32, edge: Edge) -> Carried {
+        let (w, h) = (s.image.width as usize, s.image.height as usize);
+        let [left, top, right, bottom] = sides.map(|on| if on { MARGIN } else { 0 });
+        let (width, height) = (w + left + right, h + top + bottom);
+        let (sin, cos) = edge.tilt_deg.to_radians().sin_cos();
+        let mut data = Vec::with_capacity(width * height * 3);
+        let mut film = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                // How far inside the carrier's opening the pixel is, negative on the carrier.
+                let dx = x as f32 + 0.5 - (left as f32 + w as f32 / 2.0);
+                let dy = y as f32 + 0.5 - (top as f32 + h as f32 / 2.0);
+                let (u, v) = (dx * cos + dy * sin, dy * cos - dx * sin);
+                let eat = (sin.abs() * w.max(h) as f32 / 2.0).ceil();
+                let (half_w, half_h) = (w as f32 / 2.0 - eat, h as f32 / 2.0 - eat);
+                let mut inside = f32::MAX;
+                for (on, distance) in
+                    sides
+                        .iter()
+                        .zip([u + half_w, v + half_h, half_w - u, half_h - v])
+                {
+                    if *on {
+                        inside = inside.min(distance);
+                    }
+                }
+                let share = if edge.fade_px > 0.0 {
+                    (inside / edge.fade_px + 0.5).clamp(0.0, 1.0)
+                } else if inside > 0.0 {
+                    1.0
+                } else {
+                    0.0
+                };
+                film.extend([if share >= 1.0 { 1.0 } else { 0.0 }; 3]);
+                if (y * width + x) % 997 == 0 {
+                    data.extend([1.0; 3]);
+                    continue;
+                }
+                let on_film = (left..left + w).contains(&x) && (top..top + h).contains(&y);
+                let at = if on_film {
+                    Some(((y - top) * w + x - left) * 3)
+                } else {
+                    None
+                };
+                for c in 0..3 {
+                    let dark = s.truth.base[c] * stray;
+                    let lit = at.map_or(dark, |at| s.image.data[at + c]);
+                    data.push(lit * share + dark * (1.0 - share));
+                }
+            }
+        }
+        let image = |data| ImageF32::new(width as u32, height as u32, 3, data).unwrap();
+        Carried {
+            input: PipelineInput {
+                rgb: Arc::new(image(data)),
+                ir: None,
+                film_base: None,
+                film_base_trusted: false,
+                light: None,
+                full_long_edge: None,
+                kind: FrameKind::RgbTriplet,
+            },
+            film: image(film),
+        }
+    }
+
+    fn as_scan(input: &PipelineInput) -> PipelineInput {
+        PipelineInput {
+            kind: FrameKind::ScanRgbIr,
+            ..input.clone()
+        }
+    }
+
+    /// The normalized crop of an analysis, as the levels see it without a mask. The test captures
+    /// are smaller than the proxy, so it is the capture itself.
+    fn levels_crop(input: &PipelineInput, a: &Analysis) -> ImageF32 {
+        assert!(input.rgb.width.max(input.rgb.height) <= PREVIEW_EDGE);
+        let mut normalized = (*input.rgb).clone();
+        normalize(&mut normalized, a.base.rgb).unwrap();
+        crop_of(&normalized, a)
+    }
+
+    fn crop_of(image: &ImageF32, a: &Analysis) -> ImageF32 {
+        let crop_only = Geometry {
+            crop: a.frame.rect,
+            ..Geometry::default()
+        };
+        gtp_edit::apply_geometry(image, &crop_only).unwrap()
+    }
+
+    /// [`levels_crop`] with everything that is not film left out: the perfect mask.
+    fn film_crop(c: &Carried, a: &Analysis) -> ImageF32 {
+        let mut frame = levels_crop(&c.input, a);
+        for (sample, film) in frame.data.iter_mut().zip(&crop_of(&c.film, a).data) {
+            if *film < 0.5 {
+                *sample = f32::NAN;
+            }
+        }
+        frame
+    }
+
+    fn film_levels(c: &Carried, a: &Analysis) -> Invert {
+        auto_levels(
+            &film_crop(c, a),
+            DEFAULT_LOW_PERCENTILE,
+            DEFAULT_HIGH_PERCENTILE,
+        )
+        .unwrap()
+    }
+
+    /// The largest difference between two pairs of points, in density.
+    fn apart(a: &Invert, b: &Invert) -> f32 {
+        (0..3)
+            .map(|c| {
+                let black = (a.black[c] - b.black[c]).abs();
+                black.max((a.white[c] - b.white[c]).abs())
+            })
+            .fold(0.0, f32::max)
+    }
+
+    fn picture(pattern: Pattern, rebate: u32) -> Synthetic {
+        synthetic::negative(
+            8,
+            &Params {
+                width: 480,
+                height: 360,
+                rebate: [rebate; 4],
+                pattern,
+                noise: 0.01,
+                ..Params::default()
+            },
+        )
+        .unwrap()
+    }
+
+    /// The levels of a carried capture are those of its film alone, for every side, stray light and
+    /// with and without a hint.
+    fn assert_levels_of_the_film(pattern: Pattern, rebate: u32) {
+        let s = picture(pattern, rebate);
+        let hint = FrameHint {
+            aspect: 4.0 / 3.0,
+            size: None,
+        };
+        let mut wrong = Vec::new();
+        for sides in [LEFT_RIGHT, TOP_BOTTOM, ALL_SIDES] {
+            for stray in [0.0, 0.01, 0.02, 0.05] {
+                let c = carried(&s, sides, stray, Edge::default());
+                for hint in [None, Some(hint)] {
+                    let a = analyze_with(&c.input, hint).unwrap();
+                    let off = apart(&a.auto_recipe.invert, &film_levels(&c, &a));
+                    if off > 0.05 {
+                        wrong.push((sides, stray, hint.is_some(), off));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{pattern:?}, rebate {rebate}: {wrong:?}");
+    }
+
+    #[test]
+    fn a_wedge_in_a_carrier_gets_the_levels_of_its_film() {
+        assert_levels_of_the_film(Pattern::Wedge, 16);
+    }
+
+    #[test]
+    fn a_gradient_in_a_carrier_gets_the_levels_of_its_film() {
+        assert_levels_of_the_film(Pattern::Gradient, 16);
+    }
+
+    #[test]
+    fn a_picture_in_a_carrier_gets_the_levels_of_its_film() {
+        assert_levels_of_the_film(Pattern::Blobs, 16);
+    }
+
+    #[test]
+    fn a_picture_without_a_rebate_in_a_carrier_gets_the_levels_of_its_film() {
+        assert_levels_of_the_film(Pattern::Blobs, 0);
+    }
+
+    #[test]
+    fn a_slightly_tilted_or_soft_carrier_edge_is_left_out_too() {
+        let s = picture(Pattern::Blobs, 16);
+        for edge in [
+            Edge {
+                tilt_deg: 0.5,
+                fade_px: 0.0,
+            },
+            Edge {
+                tilt_deg: 0.0,
+                fade_px: 6.0,
+            },
+        ] {
+            let c = carried(&s, ALL_SIDES, 0.0, edge);
+            let a = analyze(&c.input).unwrap();
+            let off = apart(&a.auto_recipe.invert, &film_levels(&c, &a));
+            assert!(off <= 0.05, "{edge:?}: {off}");
+            let scanned = analyze(&as_scan(&c.input)).unwrap();
+            assert!(
+                apart(&scanned.auto_recipe.invert, &film_levels(&c, &scanned)) > 0.3,
+                "{edge:?}: the carrier would set the levels"
+            );
+        }
+    }
+
+    #[test]
+    fn the_preview_and_histogram_show_the_carrier_and_no_masked_value() {
+        let c = carried(
+            &picture(Pattern::Blobs, 16),
+            ALL_SIDES,
+            0.01,
+            Edge::default(),
+        );
+        let a = analyze(&c.input).unwrap();
+        let image = rendered(&c.input, &a);
+        assert!(image.data.iter().all(|v| v.is_finite()));
+        assert_eq!(
+            a.histogram,
+            histogram(&to_rgba8_srgb(&image).unwrap()),
+            "the histogram of the plain render"
+        );
+    }
+
+    /// A picture whose top `share` is a sky of one dense tone, reaching the sides of the film.
+    fn with_sky(mut s: Synthetic, density: f32, share: f32) -> Synthetic {
+        let f = s.truth.frame;
+        let width = s.image.width as usize;
+        let sky = (f.h as f32 * share) as u32;
+        for y in f.y..f.y + sky {
+            for x in f.x..f.x + f.w {
+                let at = (y as usize * width + x as usize) * 3;
+                let grain = 1.0 + 0.01 * (((x * 7 + y * 13) % 11) as f32 / 5.0 - 1.0);
+                let tone = [density, density + 0.12, density + 0.25];
+                let samples = &mut s.image.data[at..at + 3];
+                for ((sample, base), tone) in samples.iter_mut().zip(s.truth.base).zip(tone) {
+                    *sample = base * 10f32.powf(-tone) * grain;
+                }
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn a_dense_sky_up_to_the_film_edge_is_kept_beside_a_carrier() {
+        for density in [1.2, 1.7, 2.3] {
+            let s = with_sky(picture(Pattern::Blobs, 16), density, 0.3);
+            for sides in [LEFT_RIGHT, TOP_BOTTOM, ALL_SIDES] {
+                for stray in [0.0, 0.01, 0.05] {
+                    let c = carried(&s, sides, stray, Edge::default());
+                    let a = analyze(&c.input).unwrap();
+                    let off = apart(&a.auto_recipe.invert, &film_levels(&c, &a));
+                    assert!(
+                        off <= 0.05,
+                        "sky {density}, {sides:?}, stray {stray}: {off}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_capture_without_a_carrier_is_analyzed_bit_for_bit_as_a_scan() {
+        let hint = FrameHint {
+            aspect: 4.0 / 3.0,
+            size: None,
+        };
+        let mut pictures = Vec::new();
+        for rebate in [16, 0] {
+            for pattern in [Pattern::Wedge, Pattern::Gradient, Pattern::Blobs] {
+                pictures.push(picture(pattern, rebate));
+            }
+            for density in [1.2, 1.7, 2.3] {
+                pictures.push(with_sky(picture(Pattern::Blobs, rebate), density, 0.3));
+            }
+        }
+        for (n, s) in pictures.iter().enumerate() {
+            let input = PipelineInput {
+                kind: FrameKind::RgbTriplet,
+                ..input_of(s, None)
+            };
+            for hint in [None, Some(hint)] {
+                let camera = analyze_with(&input, hint).unwrap();
+                let scanned = analyze_with(&as_scan(&input), hint).unwrap();
+                assert_eq!(camera, scanned, "picture {n}, hint {}", hint.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn a_scan_with_dark_holder_strips_keeps_the_levels_of_the_whole_crop() {
+        // The LS-50 holder: an unlit strip down both long sides of the scan.
+        let s = picture(Pattern::Blobs, 0);
+        let mut image = s.image.clone();
+        let (w, h) = (image.width as usize, image.height as usize);
+        for y in (0..12).chain(h - 12..h) {
+            image.data[y * w * 3..(y + 1) * w * 3].fill(0.003);
+        }
+        let input = PipelineInput {
+            rgb: Arc::new(image),
+            film_base: Some(s.truth.base),
+            ..input_of(&s, None)
+        };
+        let a = analyze(&input).unwrap();
+        let today = auto_levels(
+            &levels_crop(&input, &a),
+            DEFAULT_LOW_PERCENTILE,
+            DEFAULT_HIGH_PERCENTILE,
+        )
+        .unwrap();
+        assert_eq!(a.auto_recipe.invert, today);
+        // The same strips on a camera capture would be left out, so the test can tell.
+        let camera = analyze(&PipelineInput {
+            kind: FrameKind::RgbTriplet,
+            ..input.clone()
+        })
+        .unwrap();
+        assert!(apart(&camera.auto_recipe.invert, &today) > 0.2);
+    }
+
+    #[test]
+    fn a_dense_side_of_a_picture_cut_out_of_its_rebate_is_not_taken_for_carrier() {
+        // The wedge ends in its densest step along the right, about as dense as the carrier at this
+        // stray light, and detection crops to the frame: the carrier is outside the crop, with lit
+        // rebate between.
+        let c = carried(&bw_scan(), LEFT_RIGHT, 0.01, Edge::default());
+        let camera = analyze(&c.input).unwrap();
+        assert_eq!(camera, analyze(&as_scan(&c.input)).unwrap());
+    }
+
+    #[test]
+    fn a_black_and_white_capture_gets_its_weights_and_levels_from_the_film() {
+        let s = picture(Pattern::Blobs, 16);
+        for sides in [LEFT_RIGHT, ALL_SIDES] {
+            let c = carried(&s, sides, 0.0, Edge::default());
+            let analyse = |input: &PipelineInput| {
+                analyze_for_film(
+                    input,
+                    None,
+                    Look::Neutral,
+                    BalanceMethod::Off,
+                    None,
+                    FilmType::BwSilver,
+                )
+                .unwrap()
+            };
+            let a = analyse(&c.input);
+            let want = auto_levels_combined(
+                &film_crop(&c, &a),
+                DEFAULT_LOW_PERCENTILE,
+                DEFAULT_HIGH_PERCENTILE,
+            )
+            .unwrap();
+            let got = a.auto_recipe.invert;
+            assert!(apart(&got, &want) <= 0.05, "{sides:?}: {got:?} vs {want:?}");
+            let (weights, wanted) = (got.combine.unwrap(), want.combine.unwrap());
+            for channel in 0..3 {
+                assert!(
+                    (weights[channel] - wanted[channel]).abs() <= 0.03,
+                    "{sides:?}: {weights:?} vs {wanted:?}"
+                );
+            }
+            // Read as a scan, the carrier sets the white point.
+            let scanned = analyse(&as_scan(&c.input));
+            assert!(apart(&scanned.auto_recipe.invert, &want) > 0.3);
+        }
+    }
+
+    #[test]
+    fn the_grey_world_balance_of_a_capture_is_that_of_its_film() {
+        let s = picture(Pattern::Blobs, 16);
+        // With no stray light the carrier stays in the crop and sets the levels; with a lot of it
+        // the carrier inverts to a mid-tone, which the balance would count.
+        for stray in [0.0, 0.1] {
+            let c = carried(&s, ALL_SIDES, stray, Edge::default());
+            let a = analyze_with_balance(
+                &c.input,
+                None,
+                Look::Neutral,
+                LevelsPercentiles::DEFAULT,
+                BalanceMethod::GreyWorld,
+            )
+            .unwrap();
+            let mut inverted = film_crop(&c, &a);
+            let film: Vec<bool> = inverted.data.iter().map(|v| v.is_finite()).collect();
+            gtp_negative::invert(&mut inverted, &film_levels(&c, &a)).unwrap();
+            for (sample, film) in inverted.data.iter_mut().zip(film) {
+                if !film {
+                    *sample = f32::NAN;
+                }
+            }
+            let want = gtp_edit::balance_color(
+                &inverted,
+                BalanceMethod::GreyWorld,
+                &Recipe::default().color,
+            )
+            .unwrap();
+            let got = a.balance.expect("a balance");
+            let want = [want.red_cyan, want.green_magenta, want.blue_yellow];
+            for axis in 0..3 {
+                assert!(
+                    (got[axis] - want[axis]).abs() <= 1.0,
+                    "stray {stray}: {got:?} vs {want:?}"
+                );
+            }
+        }
     }
 }

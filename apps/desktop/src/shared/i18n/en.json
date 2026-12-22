@@ -679,9 +679,11 @@
       "preparingScan": "Preparing the whole scan…",
       "useRoll": "Use the roll’s base",
       "makeRollDefault": "Use as the roll’s default",
-      "picked": "Film base picked from that area.",
+      "picked": "Film base picked from that area. The levels were kept; “Re-run auto levels” fits them again.",
       "pickFailed": "That area could not be used: {{message}}",
-      "rollDefaultSet": "This film base is now the roll’s default.",
+      "rollBaseUsed": "This frame follows the roll’s film base again. The levels were kept; “Re-run auto levels” fits them again.",
+      "useRollFailed": "The roll’s film base could not be used: {{message}}",
+      "rollDefaultSet": "This film base is now the roll’s default. The other frames that follow the roll keep their look; “Re-run auto levels” on a frame fits its levels again.",
       "rollDefaultFailed": "The roll’s film base could not be set: {{message}}",
       "scanLabel": "The whole scan, for picking the film base"
     },

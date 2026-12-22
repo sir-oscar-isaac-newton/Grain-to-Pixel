@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use gtp_app::{flat_field_from_exposures, RawlerDecoder};
-use gtp_core::{AppError, ErrorCode, FilmFormat, FlatField};
+use gtp_core::{AppError, ErrorCode, FilmFormat, FlatField, FrameKind};
 use serde::Deserialize;
 
 /// The roll the pairs belong to when the manifest names none.
@@ -33,6 +33,14 @@ pub struct Pair {
 }
 
 impl Pair {
+    /// How the frame was captured: a triplet by the camera, a scan by the scanner.
+    pub fn kind(&self) -> FrameKind {
+        match self.source {
+            Source::Triplet(_) => FrameKind::RgbTriplet,
+            Source::Scan(_) => FrameKind::ScanRgbIr,
+        }
+    }
+
     /// The files the pair is made of.
     pub fn files(&self) -> Vec<&Path> {
         let mut files: Vec<&Path> = match &self.source {
@@ -391,6 +399,19 @@ mod tests {
         // Without a format the roll is 645, and without a base it is measured.
         let plain = parse(&format!(r#"{{"pairs":[{}]}}"#, pair("01")), &dir).unwrap();
         assert_eq!((plain.format, plain.film_base), (FilmFormat::Mf645, None));
+    }
+
+    #[test]
+    fn a_triplet_is_a_camera_capture_and_a_scan_is_a_scanners() {
+        let dir = folder("kind");
+        let triplet = parse(&format!(r#"{{"pairs":[{}]}}"#, pair("01")), &dir).unwrap();
+        assert_eq!(triplet.pairs[0].kind(), FrameKind::RgbTriplet);
+        std::fs::write(dir.join("scan.tif"), b"x").unwrap();
+        let scan = r#"{"pairs":[{"name":"02","scan":"scan.tif","reference":"ref.tif"}]}"#;
+        assert_eq!(
+            parse(scan, &dir).unwrap().pairs[0].kind(),
+            FrameKind::ScanRgbIr
+        );
     }
 
     #[test]

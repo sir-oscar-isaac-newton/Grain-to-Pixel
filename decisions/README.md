@@ -27,6 +27,8 @@ Architecture Decision Records (ADRs), numbered, immutable once accepted (superse
 | [0021](0021-flat-field-ignores-the-carrier.md) | The flat field leaves the film carrier out of its cell means and fills covered cells from open ones; a rebuild action applies it to old flat fields | Accepted |
 | [0022](0022-own-cube-root.md) | The Oklab conversion uses our own cube root, the same on every platform | Accepted |
 | [0023](0023-tone-near-black.md) | The tone stage fades a pixel linearly to the mapped grey below a luma of 1e-4, so there is no jump near black | Accepted |
-| [0024](0024-film-base-and-negative-points.md) | Black and white points go from -10 to 10, and the film base is read from the border of the film area; a wrong base cannot move the crop, and a better base for a roll moves its points with it | Accepted |
+| [0024](0024-film-base-and-negative-points.md) | Black and white points go from -10 to 10, and the film base is read from the border of the film area; a wrong base cannot move the crop, and a better base for a roll moves its points with it | Accepted; hand-set bases moving no points superseded by 0026 |
+| [0025](0025-levels-on-film-only.md) | Camera captures leave the unlit carrier (straight dark bands on opposite sides) out of the automatic levels and balance; scanner frames are measured as before | Accepted |
+| [0026](0026-hand-set-bases-move-the-points.md) | A film base set by hand moves the black and white points, so the picture stays the same; only auto levels fit them again | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, add a row above.

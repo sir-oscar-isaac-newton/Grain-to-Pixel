@@ -13,7 +13,7 @@ use gtp_app::{
 };
 use gtp_core::testing::synthetic::{self, Params, Synthetic};
 use gtp_core::testing::TempDir;
-use gtp_core::{ImageF32, Recipe};
+use gtp_core::{FrameKind, ImageF32, Recipe};
 use gtp_io::{from_f32_linear, read_tiff16, to_f32_linear, write_tiff16, Compression, Limits};
 
 /// A 21 MP frame (a D600's 6016 x 4016) and the recipe the benchmarks render it with.
@@ -72,6 +72,7 @@ fn preview(c: &mut Criterion) {
         film_base_trusted: false,
         light: None,
         full_long_edge: None,
+        kind: FrameKind::ScanRgbIr,
     };
     let target = RenderTarget::Preview {
         max_edge: PREVIEW_EDGE,
@@ -93,6 +94,7 @@ fn analysis(c: &mut Criterion) {
         film_base_trusted: false,
         light: None,
         full_long_edge: None,
+        kind: FrameKind::ScanRgbIr,
     };
     c.bench_function("analyze a proxy", |b| {
         b.iter(|| black_box(analyze(black_box(&input))));
@@ -138,6 +140,7 @@ fn full_resolution(c: &mut Criterion) {
         film_base_trusted: false,
         light: None,
         full_long_edge: None,
+        kind: FrameKind::ScanRgbIr,
     };
     let mut group = c.benchmark_group("full resolution");
     group

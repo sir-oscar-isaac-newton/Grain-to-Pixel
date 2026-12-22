@@ -223,7 +223,7 @@ impl Catalog {
             .film_base_rgb
             .filter(|_| change == BaseChange::Replaced);
         let skipped = match replaced {
-            Some(old) => move_recipes_to_base(&tx, id, old, rgb)?,
+            Some(old) => move_recipes_to_base(&tx, id, Some(old), rgb)?.skipped,
             None => Vec::new(),
         };
         tx.commit().map_err(db_error)?;
@@ -352,6 +352,59 @@ impl Catalog {
             self.replaced_bases.in_use(r.id, rgb);
         }
         self.get_roll(r.id)
+    }
+
+    /// Sets the roll's film base by hand, or clears it with `None`; a base set by hand has no
+    /// confidence. Every frame of the roll whose recipe takes the base from the roll gets its black
+    /// and white points moved to the new one, in the same transaction, so it looks as before (ADR
+    /// 0026); those frames are not marked edited. They are moved from the base the roll had, or,
+    /// when it had none, each from the base its recipe carries. What was replaced is remembered,
+    /// so that held edits, undo steps and presets are moved too. Clearing moves nothing. Returns
+    /// the roll as stored and the frames whose recipe could not be read (made by a newer version),
+    /// with the reason.
+    pub fn set_roll_film_base_by_hand(
+        &mut self,
+        id: RollId,
+        rgb: Option<[f32; 3]>,
+    ) -> Result<(Roll, Vec<(FrameId, AppError)>), AppError> {
+        check_base(rgb, None)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let before = tx
+            .query_row(
+                &format!("SELECT {SELECT_COLUMNS} FROM roll WHERE id = ?1"),
+                [id.to_string()],
+                read,
+            )
+            .optional()
+            .map_err(db_error)?
+            .ok_or_else(|| not_found("roll", id))?;
+        let channels = rgb.map_or([None; 3], |b| b.map(Some));
+        tx.execute(
+            "UPDATE roll SET film_base_r = ?2, film_base_g = ?3, film_base_b = ?4,
+             film_base_confidence = NULL WHERE id = ?1",
+            params![id.to_string(), channels[0], channels[1], channels[2]],
+        )
+        .map_err(db_error)?;
+        let moved = match rgb {
+            Some(new) => move_recipes_to_base(&tx, id, before.film_base_rgb, new)?,
+            None => Default::default(),
+        };
+        tx.commit().map_err(db_error)?;
+        if let Some(new) = rgb {
+            match before.film_base_rgb {
+                Some(old) => self.replaced_bases.record(id, old, new),
+                None => {
+                    for old in moved.from {
+                        self.replaced_bases.record(id, old, new);
+                    }
+                    self.replaced_bases.in_use(id, new);
+                }
+            }
+        }
+        Ok((self.get_roll(id)?, moved.skipped))
     }
 
     pub fn get_roll(&self, id: RollId) -> Result<Roll, AppError> {

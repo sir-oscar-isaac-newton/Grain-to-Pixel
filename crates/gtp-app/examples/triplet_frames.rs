@@ -16,7 +16,7 @@ use std::sync::Arc;
 use gtp_app::services::triplets::triplet_group;
 use gtp_app::{analyze, analyze_with_look, render, PipelineInput, RenderTarget};
 use gtp_core::recipe::OutputSpace;
-use gtp_core::{FilmFormat, Look};
+use gtp_core::{FilmFormat, FrameKind, Look};
 use gtp_ingest::merge_triplet;
 use gtp_io::{encode_jpeg, Limits, RawlerDecoder};
 use gtp_negative::FrameHint;
@@ -75,6 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::RgbTriplet,
         };
         let plain = analyze(&input)?;
         let hinted = analyze_with_look(&input, Some(hint), look)?;

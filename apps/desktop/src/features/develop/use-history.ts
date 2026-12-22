@@ -10,6 +10,10 @@ export interface HistoryControls<T> {
   undo: (current: T) => T | null;
   /** The recipe one step forward, or null. */
   redo: (current: T) => T | null;
+  /** Every recipe undo and redo can go to (see {@link EditHistory.steps}). */
+  steps: () => T[];
+  /** See {@link EditHistory.replaceSteps}. */
+  replaceSteps: (next: (step: T) => T) => void;
   clear: () => void;
 }
 
@@ -48,5 +52,22 @@ export function useHistory<T>(
     h.clear();
     refresh();
   }, [h]);
-  return { canUndo: h.canUndo, canRedo: h.canRedo, record, undo, redo, clear };
+  const steps = useCallback(() => h.steps, [h]);
+  const replaceSteps = useCallback(
+    (next: (step: T) => T) => {
+      h.replaceSteps(next);
+      refresh();
+    },
+    [h],
+  );
+  return {
+    canUndo: h.canUndo,
+    canRedo: h.canRedo,
+    record,
+    undo,
+    redo,
+    steps,
+    replaceSteps,
+    clear,
+  };
 }

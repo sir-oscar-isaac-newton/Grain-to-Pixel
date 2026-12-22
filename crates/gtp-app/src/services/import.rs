@@ -212,6 +212,7 @@ pub(crate) fn analyse_for_import(
         film_base_trusted: current.film_base_trusted(),
         light: light.map(Arc::new),
         full_long_edge: None,
+        kind,
     };
     let method = match (kind, current.color_balance) {
         (FrameKind::ScanRgbIr, None) => BalanceMethod::GreyWorld,
@@ -1391,6 +1392,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         render(&input, &recipe, RenderTarget::Full).unwrap()
     }

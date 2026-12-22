@@ -17,11 +17,11 @@
 //! changes nothing.
 
 use gtp_core::{AppError, FilmType, FrameId, Recipe};
-use gtp_negative::{
-    auto_levels, auto_levels_combined, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE,
-};
+use gtp_negative::normalize;
 
-use crate::pipeline::{normalized_frame, resolve_base, PipelineInput};
+use crate::pipeline::{
+    frame_levels, normalized_frame, resolve_base, unlit_mask, LevelsPercentiles, PipelineInput,
+};
 use crate::services::library::Library;
 
 /// True when `recipe` is the kind `film_type` wants: combined for black and white, per channel for
@@ -49,14 +49,14 @@ pub(crate) fn adapt(
     let mut next = recipe.clone();
     // The new points are fitted to the base the frame was just normalized with (ADR 0024).
     next.base.rgb = resolve_base(&input, recipe);
-    if film_type.is_black_and_white() {
-        next.invert =
-            auto_levels_combined(&frame, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE)?;
-        next.mono.enabled = true;
-    } else {
-        next.invert = auto_levels(&frame, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE)?;
-        next.mono.enabled = false;
-    }
+    // The whole picture is where a carrier's side is looked for when the crop has cut it off.
+    let mut whole = (*input.rgb).clone();
+    normalize(&mut whole, next.base.rgb)?;
+    let crop = recipe.clone().clamped().geometry.crop;
+    let unlit = unlit_mask(input.kind, &frame, &whole, &crop);
+    let percentiles = LevelsPercentiles::DEFAULT;
+    next.invert = frame_levels(&frame, unlit.as_ref(), film_type, percentiles)?;
+    next.mono.enabled = film_type.is_black_and_white();
     Ok(Some(next.clamped()))
 }
 
@@ -99,6 +99,11 @@ pub(crate) fn fit(
 #[cfg(test)]
 mod tests {
     use gtp_core::testing::synthetic::{Params, Pattern};
+    use gtp_core::{FrameKind, ImageF32};
+
+    use gtp_negative::{
+        auto_levels, auto_levels_combined, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE,
+    };
 
     use super::*;
     use crate::services::roll_frame::{roll_update, RollInput};
@@ -236,6 +241,76 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
+        }
+    }
+
+    /// [`params`] with a carrier 50 pixels wide on the left and right that the light does not pass.
+    fn in_carrier(kind: FrameKind) -> (PipelineInput, ImageF32) {
+        const MARGIN: usize = 50;
+        let params = Params {
+            width: 480,
+            height: 360,
+            rebate: [16; 4],
+            pattern: Pattern::Blobs,
+            noise: 0.02,
+            ..Params::default()
+        };
+        let s = gtp_core::testing::synthetic::negative(7, &params).unwrap();
+        let (w, h) = (s.image.width as usize, s.image.height as usize);
+        let width = w + 2 * MARGIN;
+        let mut data = Vec::with_capacity(width * h * 3);
+        let carrier = s.truth.base.map(|b| b * 0.0003).repeat(MARGIN);
+        for y in 0..h {
+            data.extend_from_slice(&carrier);
+            data.extend_from_slice(&s.image.data[y * w * 3..(y + 1) * w * 3]);
+            data.extend_from_slice(&carrier);
+        }
+        // The film alone, normalized by its base: what the levels should be measured on.
+        let mut film = s.image.clone();
+        gtp_negative::normalize(&mut film, s.truth.base).unwrap();
+        let input = PipelineInput {
+            rgb: std::sync::Arc::new(ImageF32::new(width as u32, h as u32, 3, data).unwrap()),
+            film_base: Some(s.truth.base),
+            kind,
+            ..input_of(&params)
+        };
+        (input, film)
+    }
+
+    #[test]
+    fn a_camera_captures_levels_are_found_without_its_carrier_in_both_directions() {
+        let (camera, film) = in_carrier(FrameKind::RgbTriplet);
+        let (scanner, _) = in_carrier(FrameKind::ScanRgbIr);
+        // No crop, so the carrier is in the frame the recipe is fitted on.
+        let colour = Recipe::default();
+        let mut combined = Recipe::default();
+        combined.invert.combine = Some([0.2, 0.5, 0.3]);
+        for (saved, film_type) in [
+            (colour, FilmType::BwSilver),
+            (combined, FilmType::ColorNegative),
+        ] {
+            let measure = if film_type.is_black_and_white() {
+                auto_levels_combined
+            } else {
+                auto_levels
+            };
+            let want = measure(&film, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap();
+            let fitted = |input| adapt(&saved, film_type, input).unwrap().unwrap().invert;
+            let (got, scanned) = (fitted(&camera), fitted(&scanner));
+            for c in 0..3 {
+                assert!(
+                    (got.black[c] - want.black[c]).abs() <= 0.05
+                        && (got.white[c] - want.white[c]).abs() <= 0.05,
+                    "{film_type:?}: {got:?} vs {want:?}"
+                );
+                // A scan is measured as it is, carrier and all.
+                assert!(
+                    scanned.white[c] > want.white[c] + 0.3,
+                    "{film_type:?}: {scanned:?}"
+                );
+            }
+            assert_eq!(got.combine.is_some(), film_type.is_black_and_white());
         }
     }
 
@@ -279,6 +354,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         let mut no_crop = edited();
         no_crop.geometry = gtp_core::recipe::Geometry::default();

@@ -168,6 +168,12 @@ export interface Develop {
   canUndo: boolean;
   canRedo: boolean;
   /**
+   * Puts `move(step)` in the place of every undo and redo step, for a change that leaves the edit
+   * itself alone but moves what the steps were fitted to (the roll's film base set by hand). Given
+   * up if another frame is opened meanwhile.
+   */
+  moveHistory: (move: (step: Recipe) => Promise<Recipe>) => Promise<void>;
+  /**
    * Reads the frame's settings again (the roll's film base may have changed) and renders it
    * afresh. The recipe being edited is kept.
    */
@@ -228,7 +234,16 @@ export function useDevelop(frameId: string | null): Develop {
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const latestRecipe = useRef<Recipe | null>(null);
   latestRecipe.current = state.recipe;
-  const { canUndo, canRedo, record, undo: undoStep, redo: redoStep, clear } = useHistory<Recipe>();
+  const {
+    canUndo,
+    canRedo,
+    record,
+    undo: undoStep,
+    redo: redoStep,
+    steps,
+    replaceSteps,
+    clear,
+  } = useHistory<Recipe>();
 
   const send = useCallback(
     async (id: string, recipe: Recipe, edge: number, slot: Slot, gen: number) => {
@@ -433,6 +448,18 @@ export function useDevelop(frameId: string | null): Develop {
     if (next) apply(next);
   }, [redoStep, apply]);
 
+  const moveHistory = useCallback(
+    async (move: (step: Recipe) => Promise<Recipe>) => {
+      const gen = generation.current;
+      const held = steps();
+      const moved = await Promise.all(held.map(move));
+      if (gen !== generation.current) return;
+      const next = new Map(held.map((step, i) => [step, moved[i] as Recipe]));
+      replaceSteps((step) => next.get(step) ?? step);
+    },
+    [steps, replaceSteps],
+  );
+
   const rerender = useCallback(() => {
     const id = frame.current;
     const recipe = latestRecipe.current;
@@ -576,6 +603,7 @@ export function useDevelop(frameId: string | null): Develop {
     redo,
     canUndo,
     canRedo,
+    moveHistory,
     refresh,
     reload,
     flush,

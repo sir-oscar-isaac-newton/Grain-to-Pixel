@@ -133,6 +133,47 @@ export function makeRecipe(tag: string, over: Record<string, unknown> = {}): Rec
   } as unknown as Recipe;
 }
 
+interface BaseValues {
+  source: 'roll' | 'manual';
+  rgb: [number, number, number];
+}
+interface BasedRecipe {
+  base: BaseValues;
+  invert: { black: number[]; white: number[] };
+}
+
+/** The points moved by log10(to / from), so the move can be seen on the sliders. */
+function movedPoints(
+  held: BasedRecipe,
+  from: [number, number, number],
+  to: [number, number, number],
+): BasedRecipe {
+  const move = (v: number, c: number) => v + Math.log10((to[c] as number) / (from[c] as number));
+  return {
+    ...held,
+    base: { source: held.base.source, rgb: [...to] },
+    invert: {
+      ...held.invert,
+      black: held.invert.black.map(move),
+      white: held.invert.white.map(move),
+    },
+  };
+}
+
+/** `recipe` on another film base, as the backend answers `recipe_change_base`. */
+export function changeBase(recipe: Recipe, base: BaseValues): Recipe {
+  let held = recipe as unknown as BasedRecipe;
+  const replaced = state.replacedBases.find((r) => String(r.from) === String(held.base.rgb));
+  if (held.base.source === 'roll' && replaced) {
+    held = movedPoints(held, replaced.from, replaced.to);
+  }
+  const onRoll = state.rollBase ?? held.base.rgb;
+  const from = held.base.source === 'manual' ? held.base.rgb : onRoll;
+  const to = base.source === 'manual' ? base.rgb : onRoll;
+  const next = movedPoints(held, from, to);
+  return { ...next, base: { source: base.source, rgb: next.base.rgb } } as unknown as Recipe;
+}
+
 const tagOf = (recipe: Recipe) => (recipe as unknown as { tag?: string }).tag ?? 'none';
 /** The colour of every pixel of a preview, by the recipe that made it. */
 export const PIXELS: Record<string, [number, number, number]> = {
@@ -387,6 +428,11 @@ export const state = {
   saveFails: null as string | null,
   /** The roll bases set, in order. */
   rollBases: [] as Array<{ id: string; base: [number, number, number] | null }>,
+  /** The roll bases that were replaced by hand, as the backend remembers them. */
+  replacedBases: [] as Array<{
+    from: [number, number, number];
+    to: [number, number, number];
+  }>,
   /** Every tag of the library. */
   tags: [] as Tag[],
   /** Tag names put on a frame, by frame id. */
@@ -881,8 +927,12 @@ export const ipc = {
     state.saved.push({ id, recipe });
     return recipe;
   }),
+  recipeChangeBase: vi.fn(async (id: string, recipe: Recipe, base: Recipe['base']) =>
+    changeBase(recipe, base as BaseValues),
+  ),
   rollSetFilmBase: vi.fn(async (id: string, base: [number, number, number] | null) => {
     state.rollBases.push({ id, base });
+    if (state.rollBase && base) state.replacedBases.push({ from: state.rollBase, to: base });
     state.rollBase = base;
     state.rolls = state.rolls.map((r) => (r.id === id ? { ...r, film_base_rgb: base } : r));
     return state.rolls.find((r) => r.id === id) as Roll;
@@ -1208,6 +1258,7 @@ export function resetFake() {
   state.detailFail = null;
   state.detailCancel = false;
   state.sampledBase = [0.8, 0.5, 0.3];
+  state.replacedBases = [];
   state.rollBase = null;
   state.rollBaseConfidence = null;
   state.saved = [];

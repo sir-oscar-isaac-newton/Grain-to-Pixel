@@ -1,6 +1,6 @@
 # 0024. Black and white points below 0, the film base from the border of the film area, and a better base for a roll
 
-- Status: Accepted
+- Status: Accepted; hand-set bases moving no points superseded by 0026
 - Date: 2026-12-21
 
 ## Context

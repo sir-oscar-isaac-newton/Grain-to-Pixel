@@ -212,27 +212,24 @@ pub fn roll_list(library: &Library) -> Result<Vec<Roll>, AppError> {
 }
 
 /// Sets (or with `None` clears) the roll's film base by hand; every channel must be finite and above
-/// 0. A base set by hand has no confidence, so it is never flagged as uncertain.
+/// 0. A base set by hand has no confidence, so it is never flagged as uncertain. The frames that
+/// follow the roll's base are moved with it, so they look as before (ADR 0026).
 pub fn roll_set_film_base(
     library: &Library,
     id: RollId,
     base: Option<[f32; 3]>,
 ) -> Result<Roll, AppError> {
-    if let Some(rgb) = base {
-        if !rgb.iter().all(|v| v.is_finite() && *v > 0.0) {
-            return Err(AppError::new(
-                ErrorCode::InvalidInput,
-                "A film base needs three values above 0.",
-            )
-            .with_details(format!("{rgb:?}")));
-        }
+    let (roll, skipped) = library.write(|c| c.set_roll_film_base_by_hand(id, base))?;
+    log_unmoved(skipped);
+    Ok(roll)
+}
+
+/// Says which recipes a new roll base could not move.
+fn log_unmoved(skipped: Vec<(FrameId, AppError)>) {
+    for (frame, err) in skipped {
+        tracing::warn!(%frame, details = ?err.details,
+            "a recipe that cannot be read was not moved to the roll's new film base");
     }
-    library.write(|c| {
-        let mut roll = c.get_roll(id)?;
-        roll.film_base_rgb = base;
-        roll.film_base_confidence = None;
-        c.update_roll(&roll)
-    })
 }
 
 /// The frames of a roll that follow the roll's film base: those whose recipe takes the base from the
@@ -293,10 +290,7 @@ pub fn ensure_roll_base(
     let (stored, change, skipped) = library.write(|c| {
         c.improve_roll_film_base_reporting(roll, estimate.rgb, Some(estimate.confidence))
     })?;
-    for (frame, err) in skipped {
-        tracing::warn!(%frame, details = ?err.details,
-            "a recipe that cannot be read was not moved to the roll's new film base");
-    }
+    log_unmoved(skipped);
     let rgb = stored
         .film_base_rgb
         .ok_or_else(|| AppError::internal("the roll has no film base right after it was stored"))?;

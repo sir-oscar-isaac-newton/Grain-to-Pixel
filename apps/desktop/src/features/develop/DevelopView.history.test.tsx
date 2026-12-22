@@ -579,6 +579,18 @@ describe('Develop undo, redo and reset', () => {
       expect(baseOfLast()).toEqual(picked);
     });
 
+    it('reset one level of a picked frame to the automatic one on that base', async () => {
+      const picked = { source: 'manual', rgb: [0.5, 0.5, 0.5] };
+      state.recipes['summer-f00001'] = makeRecipe('saved', { base: picked });
+      await openFrame();
+      // The automatic recipe (on a base of 1) asked for on the picked one.
+      await waitFor(() => expect(ipc.recipeChangeBase).toHaveBeenCalledTimes(1));
+      await act(async () => {});
+      fireEvent.doubleClick(slider(BLACK_RED));
+      await waitFor(() => expect(value(BLACK_RED)).toBeCloseTo(0.05 + Math.log10(0.5), 6));
+      expect(baseOfLast()).toEqual(picked);
+    });
+
     it('take the base of the analysis when one level is reset', async () => {
       state.recipes['summer-f00001'] = makeRecipe('saved', {
         base: { source: 'roll', rgb: [0.2, 0.2, 0.2] },

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gtp_app::services::develop::{self, DevelopAnalysis, DevelopInfo, LevelsPoint};
 use gtp_app::AppContext;
-use gtp_core::recipe::{Color, Crop, Invert};
+use gtp_core::recipe::{Base, Color, Crop, Invert};
 use gtp_core::{FrameId, Look, Recipe, RecipeField};
 use tauri::State;
 
@@ -192,9 +192,24 @@ pub fn recipe_merge_fields(
     Ok(develop::merge_recipe_fields(target, &source, &fields))
 }
 
+/// `recipe` on the film base `base`, with its black and white points moved from the base the frame
+/// is shown on, so it looks the same. A base from the roll is the roll's of now. Saves nothing: the
+/// Develop view makes the change one step of the open edit with it.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn recipe_change_base(
+    ctx: State<'_, AppContext>,
+    frame_id: FrameId,
+    recipe: Recipe,
+    base: Base,
+) -> CmdResult<Recipe> {
+    develop::change_base(&*ctx.library()?, frame_id, &recipe, base)
+}
+
 #[cfg(test)]
 mod tests {
     use gtp_app::services::roll_frame::{roll_create, RollInput};
+    use gtp_core::recipe::BaseSource;
     use gtp_core::{ErrorCode, Frame, FrameKind};
     use tauri::Manager;
 
@@ -340,6 +355,24 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidInput);
+
+        // A change of base moves the points and saves nothing.
+        let mut held = Recipe::default();
+        held.invert.white = [2.0; 3];
+        let base = Base {
+            source: BaseSource::Manual,
+            rgb: [0.1; 3],
+        };
+        let on_base = recipe_change_base(app.state(), frames[0], held, base).unwrap();
+        assert_eq!(on_base.base, base);
+        // From the default base 1 to a tenth of it: every point moves down by 1.
+        assert!((on_base.invert.white[0] - 1.0).abs() < 1e-5);
+        assert!((on_base.invert.black[0] + 1.0).abs() < 1e-5);
+        let kept = library.read(|c| c.load_recipe(frames[0])).unwrap().unwrap();
+        assert_eq!(kept.base, stored.base);
+        let err =
+            recipe_change_base(app.state(), FrameId::new(), Recipe::default(), base).unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound);
 
         // Merging is pure.
         let merged =

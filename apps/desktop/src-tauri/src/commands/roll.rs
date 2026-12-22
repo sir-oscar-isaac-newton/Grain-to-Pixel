@@ -51,9 +51,10 @@ pub fn roll_list(ctx: State<'_, AppContext>) -> CmdResult<Vec<Roll>> {
     roll_frame::roll_list(&*ctx.library()?)
 }
 
-/// Sets the roll's film base (three linear values above 0), or clears it with `null`. The frames
-/// that follow the roll's base look different now, so their thumbnails are regenerated in the
-/// background (a frame with a base picked by hand does not change).
+/// Sets the roll's film base (three linear values above 0), or clears it with `null`. The black and
+/// white points of the frames that follow the roll's base move with it, so they look the same; their
+/// thumbnails are still regenerated in the background, which covers frames with no saved recipe
+/// (a frame with a base picked by hand does not change).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn roll_set_film_base(

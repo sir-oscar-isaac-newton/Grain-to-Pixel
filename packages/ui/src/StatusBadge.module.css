@@ -6,17 +6,16 @@
   color: var(--text);
   background: var(--surface-raised);
   border: 1px solid var(--border);
-  border-radius: 4px;
 }
 
 .ok {
-  border-color: #5a8a5a;
+  border-color: var(--ok);
 }
 
 .warn {
-  border-color: #b08a3c;
+  border-color: var(--warn);
 }
 
 .error {
-  border-color: #b05a5a;
+  border-color: var(--error);
 }

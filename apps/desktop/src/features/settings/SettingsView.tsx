@@ -9,10 +9,13 @@ import {
   settingsSet,
   type LibraryDetails,
   type Look,
+  type Style,
 } from '../../shared/ipc';
+import { adoptStyle, chooseStyle, shownStyle } from '../../shared/styles/style';
 import { messageOf, useLibraryStore } from '../library/library-store';
 import { useLibraryEvents } from '../library/use-library-events';
 import { AboutSection } from './AboutSection';
+import { AppearanceSection } from './AppearanceSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { FLAG_NAMES, flagsOf, type FlagName, type FlagValues } from './flags';
 import { KeyboardSettings } from './KeyboardSettings';
@@ -36,6 +39,8 @@ export function SettingsView() {
   const [flags, setFlags] = useState<FlagValues | null>(null);
   const [defaults, setDefaults] = useState<FlagValues | null>(null);
   const [keys, setKeys] = useState<Record<string, string>>({});
+  const [style, setStyle] = useState<Style>(shownStyle);
+  const [styleError, setStyleError] = useState<string | null>(null);
   const [look, setLook] = useState<Look>('neutral');
   const [savingLook, setSavingLook] = useState(false);
   const [savingKeys, setSavingKeys] = useState(false);
@@ -50,6 +55,7 @@ export function SettingsView() {
         setFlags(flagsOf(current));
         setDefaults(flagsOf(initial));
         setKeys(current.keys ?? {});
+        setStyle(adoptStyle(current.style));
         setLook(current.starting_look ?? 'neutral');
       },
       (e: unknown) => {
@@ -110,6 +116,18 @@ export function SettingsView() {
       setError(t('settings.saveFailed', { message: messageOf(e) }));
     } finally {
       setSavingKeys(false);
+    }
+  };
+
+  /** Shows the style at once and saves it; if saving fails the saved one comes back. */
+  const saveStyle = async (next: Style) => {
+    setStyleError(null);
+    setStyle(next);
+    try {
+      await chooseStyle(next);
+    } catch (e) {
+      setStyle(shownStyle());
+      setStyleError(t('settings.appearance.saveFailed', { message: messageOf(e) }));
     }
   };
 
@@ -194,6 +212,9 @@ export function SettingsView() {
       {library && <VerifySection onFinished={refreshLibrary} />}
 
       {flags && <UpdatesSection enabled={flags.update_check} />}
+
+      {flags && <AppearanceSection value={style} onChange={(s) => void saveStyle(s)} />}
+      {styleError && <p role="alert">{styleError}</p>}
 
       {flags && (
         <StartingLookSection value={look} busy={savingLook} onChange={(l) => void saveLook(l)} />

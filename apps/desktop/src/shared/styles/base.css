@@ -17,8 +17,101 @@ body {
     sans-serif;
 }
 
+/*
+ * The controls of every style (U-40). :where() has no specificity, so any module class wins. A
+ * button that must be flat (over a picture, or a plain tile) also needs `box-shadow: none`.
+ * appearance: none makes WebKit on macOS draw the edges.
+ */
+:where(button) {
+  appearance: none;
+  padding: 2px 7px;
+  font-family: inherit;
+  color: var(--text);
+  background: var(--control);
+  border: 1px solid var(--control-edge);
+  border-radius: 0;
+  box-shadow:
+    inset 1px 1px 0 var(--edge-light),
+    inset -1px -1px 0 var(--edge-dark);
+}
+
+:where(button:active:not(:disabled), button[aria-pressed='true']) {
+  background: var(--pressed);
+  box-shadow:
+    inset 1px 1px 0 var(--edge-dark),
+    inset -1px -1px 0 var(--edge-light);
+}
+
+:where(
+  select,
+  textarea,
+  input:not(
+    [type='button'],
+    [type='checkbox'],
+    [type='color'],
+    [type='file'],
+    [type='hidden'],
+    [type='image'],
+    [type='radio'],
+    [type='range'],
+    [type='reset'],
+    [type='submit']
+  )
+) {
+  padding: 2px 3px;
+  font-family: inherit;
+  color: var(--field-text);
+  background-color: var(--field);
+  border: 1px solid var(--control-edge);
+  border-radius: 0;
+  box-shadow:
+    inset 1px 1px 0 var(--edge-dark),
+    inset -1px -1px 0 var(--edge-light);
+}
+
+/* Without the native look a select needs its own arrow: two halves of a small triangle. */
+:where(select:not([multiple])) {
+  --arrow: var(--field-text);
+  appearance: none;
+  padding-right: 20px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--arrow) 50%),
+    linear-gradient(135deg, var(--arrow) 50%, transparent 50%);
+  background-position:
+    right 10px center,
+    right 6px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+
+:where(button, select, textarea, input):where(:disabled) {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+:where(select, textarea, input:not([type='checkbox'], [type='radio'], [type='range'])):where(
+  :disabled
+) {
+  --arrow: var(--text-muted);
+  background-color: var(--surface);
+}
+
+:where(input[type='checkbox'], input[type='radio'], input[type='range'], progress) {
+  accent-color: var(--selection);
+}
+
+/* A group box. No etched line: a shadow would run through the legend. */
+:where(fieldset) {
+  border: 1px solid var(--border);
+  border-radius: 0;
+}
+
+:where(legend) {
+  padding: 0 var(--space-1);
+}
+
 :focus-visible {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 

@@ -1,15 +1,127 @@
-/* Neutral dark surround for colour judgement (spec section 7). No coloured chrome. */
+/*
+ * Interface styles (U-40). The first block is the same in every style; after it comes one full set
+ * per style, chosen by data-style on <html>. Without the attribute it is Classic dark.
+ */
 :root {
-  --surface: #1c1c1e;
-  --surface-raised: #2a2a2d;
-  --border: #3a3a3e;
-  --text: #e6e6e8;
-  --text-muted: #a0a0a6;
-  /* The surround of an image under edit: neutral grey, so colours can be judged against it. */
-  --canvas: #2b2b2b;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
+
+  /* The surround of an image under edit: neutral grey, so colours can be judged against it. */
+  --canvas: #575757;
+  /* Text and marks on --canvas. Never --text there: it is black in Classic grey. */
+  --canvas-text: #f0f0f0;
+
+  /* Marks drawn over pictures. They must read on film, not match the interface. */
+  --mark-light: #e6e6e8;
+  --mark-dark: #1c1c1e;
+  --mark-handle-edge: #2b2b2b;
+  --mark-pick-fill: rgb(255 255 255 / 12%);
+  --mark-shade: rgb(0 0 0 / 55%);
+  --mark-thirds: rgb(255 255 255 / 55%);
+  --mark-pitch: rgb(255 255 255 / 70%);
+  --mark-guide-line: rgb(255 255 255 / 90%);
+  --mark-guide-edge: rgb(0 0 0 / 70%);
+  --mark-frame-line: rgb(255 255 255 / 95%);
+  --mark-frame-handle-edge: #000;
+  --mark-focus: #ff0;
+  --mark-area: #0ff;
+  --mark-area-edge: #000;
+  --mark-badge: rgb(0 0 0 / 60%);
+  --mark-badge-text: #e6e6e8;
+  --mark-thumb: #fff;
+  --mark-thumb-edge: #000;
+
+  /* The dim behind a dialog. */
+  --overlay: rgb(0 0 0 / 60%);
+  /* The focus map: hue and saturation of its cells (the value sets the lightness), and their text. */
+  --heat-tint: 120 45%;
+  --heat-text: #111;
+
+  /* Histogram and curve plots stay dark in every style, so the channel colours read. */
+  --plot: #1c1c1e;
+  --plot-grid: #3a3a3e;
+  --plot-line: #e6e6e8;
+  --channel-r: #c0392b;
+  --channel-g: #27ae60;
+  --channel-b: #2f6fdb;
+  --channel-luma: rgb(200 200 200 / 25%);
+  --curve-r: #e0675a;
+  --curve-g: #4cc27f;
+  --curve-b: #6b9bf0;
+}
+
+:root,
+:root[data-style='classic_dark'] {
+  --surface: #3c3c3c;
+  --surface-raised: #4a4a4a;
+  --control: #4a4a4a;
+  --border: #6e6e6e;
+  --edge-light: #8e8e8e;
+  --edge-dark: #1a1a1a;
+  --control-edge: #9a9a9a;
+  --field: #222222;
+  --field-text: #e6e6e6;
+  --text: #e6e6e6;
+  --text-muted: #c0c0c0;
+  --accent: #1e3a5f;
+  --accent-text: #ffffff;
+  --selection: #f0c040;
+  --focus: #f0c040;
+  --pressed: #333333;
+  --ok: #8bdc8b;
+  --warn: #f0c040;
+  --error: #ffa8a8;
+  /* The second line of a group box's edge, which makes it look etched. */
+  --etched: 1px 1px 0 var(--edge-dark), inset 1px 1px 0 var(--edge-dark);
+  color-scheme: dark;
+}
+
+:root[data-style='classic_grey'] {
+  --surface: #c0c0c0;
+  --surface-raised: #cacaca;
+  --control: #c0c0c0;
+  --border: #808080;
+  --edge-light: #ffffff;
+  --edge-dark: #404040;
+  --control-edge: #606060;
+  --field: #ffffff;
+  --field-text: #000000;
+  --text: #000000;
+  --text-muted: #404040;
+  --accent: #000080;
+  --accent-text: #ffffff;
+  --selection: #000080;
+  --focus: #000000;
+  --pressed: #d6d6d6;
+  --ok: #005000;
+  --warn: #5c3c00;
+  --error: #8b0000;
+  --etched: 1px 1px 0 var(--edge-light), inset 1px 1px 0 var(--edge-light);
+  color-scheme: light;
+}
+
+:root[data-style='minilab'] {
+  --surface: #2b2d30;
+  --surface-raised: #3a3d42;
+  --control: #3a3d42;
+  --border: #55595f;
+  --edge-light: #7c8086;
+  --edge-dark: #0c0c0c;
+  --control-edge: #8a8e94;
+  --field: #111111;
+  --field-text: #7fd17f;
+  --text: #d8d8d8;
+  --text-muted: #a8abb0;
+  --accent: #3a3d42;
+  --accent-text: #e6e6e6;
+  --selection: #f0c040;
+  --focus: #f0c040;
+  --pressed: #222427;
+  --ok: #7fd17f;
+  --warn: #f0c040;
+  --error: #ffa8a8;
+  --etched: 1px 1px 0 var(--edge-dark), inset 1px 1px 0 var(--edge-dark);
   color-scheme: dark;
 }

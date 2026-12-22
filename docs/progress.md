@@ -1280,6 +1280,15 @@
       "number": 412,
       "title": "Guided import: live view in Capture, camera settings in Flat field and Light levels",
       "branch": "feat/issue-412-camera-step-controls",
+      "status": "completed",
+      "pr": 414,
+      "commit": "32bc51b"
+    },
+    {
+      "id": "U-40",
+      "number": 423,
+      "title": "Switchable interface styles: classic dark, classic grey and minilab",
+      "branch": "feat/issue-423-interface-styles",
       "status": "in_progress",
       "pr": null,
       "commit": null

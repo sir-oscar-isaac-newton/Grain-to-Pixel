@@ -190,6 +190,7 @@ export const FRONTIER_CURVE: Array<[number, number]> = [
 
 /** What the fake accepts of a settings patch. */
 interface SettingsPatchShape {
+  style?: 'classic_dark' | 'classic_grey' | 'minilab';
   starting_look?: 'neutral' | 'film_log' | 'frontier';
   flags?: Partial<typeof DEFAULT_FLAGS>;
   keys?: Record<string, string>;
@@ -338,6 +339,8 @@ export const state = {
   importGuide: {} as Record<string, ImportGuideEntry>,
   /** The frame lines and grid choices kept in the settings. */
   liveViewGuides: { frame_lines: false, grid: 'off', adjusted: {} } as LiveViewGuides,
+  /** The interface style saved. */
+  style: 'classic_dark' as 'classic_dark' | 'classic_grey' | 'minilab',
   /** The Starting look setting now. */
   startingLook: 'neutral' as 'neutral' | 'film_log' | 'frontier',
   /** The keyboard shortcuts the user changed (action name to key). */
@@ -645,6 +648,7 @@ export const ipc = {
     }
     return {
       last_library: state.lastLibrary,
+      style: state.style,
       starting_look: state.startingLook,
       flags: { ...state.flags },
       keys: { ...state.keys },
@@ -664,6 +668,7 @@ export const ipc = {
     }
     state.flags = { ...state.flags, ...patch.flags };
     if (patch.keys) state.keys = { ...patch.keys };
+    if (patch.style) state.style = patch.style;
     if (patch.starting_look) state.startingLook = patch.starting_look;
     if (patch.focus_reference) state.focusReference = patch.focus_reference;
     if (patch.clear_focus_reference) state.focusReference = null;
@@ -678,6 +683,7 @@ export const ipc = {
     }
     return {
       last_library: state.lastLibrary,
+      style: state.style,
       starting_look: state.startingLook,
       flags: { ...state.flags },
       keys: { ...state.keys },
@@ -1224,6 +1230,7 @@ export function resetFake() {
   state.settingsPatches = [];
   state.importGuide = {};
   state.liveViewGuides = { frame_lines: false, grid: 'off', adjusted: {} };
+  state.style = 'classic_dark';
   state.startingLook = 'neutral';
   state.settingsUnreadable = null;
   state.settingsRefused = null;

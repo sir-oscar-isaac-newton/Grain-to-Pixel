@@ -2475,7 +2475,7 @@ export type SettingsPatch = SettingsPatch_Serialize | SettingsPatch_Deserialize;
 /**  Settings to change; fields left out keep their value. The last library is set by opening one. */
 export type SettingsPatch_Deserialize = {
 	window?: WindowSize | null,
-	theme?: Theme | null,
+	style?: Style | null,
 	starting_look?: Look | null,
 	flags?: FlagsPatch_Deserialize | null,
 	/**  Replaces all the key bindings (an empty map goes back to the defaults). */
@@ -2506,7 +2506,7 @@ export type SettingsPatch_Deserialize = {
 /**  Settings to change; fields left out keep their value. The last library is set by opening one. */
 export type SettingsPatch_Serialize = {
 	window: WindowSize | null,
-	theme: Theme | null,
+	style: Style | null,
 	starting_look: Look | null,
 	flags: FlagsPatch_Serialize | null,
 	/**  Replaces all the key bindings (an empty map goes back to the defaults). */
@@ -2538,7 +2538,8 @@ export type Settings_Deserialize = {
 	/**  The library opened last, reopened by the UI at start. */
 	last_library?: string | null,
 	window?: WindowSize | null,
-	theme?: Theme,
+	/**  The interface style. A value this version does not know is read as Classic dark. */
+	style?: Style,
 	/**  What the automatic conversion of frames imported from now on starts from. */
 	starting_look?: Look,
 	flags?: Flags_Deserialize,
@@ -2579,7 +2580,8 @@ export type Settings_Serialize = {
 	/**  The library opened last, reopened by the UI at start. */
 	last_library: string | null,
 	window: WindowSize | null,
-	theme: Theme,
+	/**  The interface style. A value this version does not know is read as Classic dark. */
+	style: Style,
 	/**  What the automatic conversion of frames imported from now on starts from. */
 	starting_look: Look,
 	flags: Flags_Serialize,
@@ -2758,6 +2760,9 @@ export type StepState =
 /**  The picture arrived. */
 "received";
 
+/**  The interface style (U-40). */
+export type Style = "classic_dark" | "classic_grey" | "minilab";
+
 /**
  *  A free-form label on frames and rolls. The name keeps the spelling it was first typed with;
  *  two names are the same tag when their [`Tag::key`]s are equal (case-insensitive across Unicode).
@@ -2804,8 +2809,6 @@ export type TestShot_Serialize = {
 	 */
 	exposure: ExposureInfo_Serialize,
 };
-
-export type Theme = "system" | "light" | "dark";
 
 /**  Which side or corner of the frame is softer. */
 export type TiltSide = 

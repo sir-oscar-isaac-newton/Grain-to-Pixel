@@ -13,15 +13,27 @@
   font-size: 1.1rem;
 }
 
+/* A step's section is a group box: a frame with the heading sitting on its top edge. */
 .section {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  min-width: 0;
+  padding: 0 var(--space-3) var(--space-3);
+  border: 1px solid var(--border);
+  box-shadow: var(--etched);
 }
 
 .heading {
   margin: 0;
   font-size: 0.95rem;
+}
+
+.section > .heading {
+  align-self: flex-start;
+  margin-top: calc(-0.6em - 1px);
+  padding: 0 var(--space-1);
+  background: var(--surface);
 }
 
 .muted {
@@ -62,7 +74,6 @@
   gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius, 4px);
 }
 
 .groupHead {
@@ -82,6 +93,15 @@
   padding: 0;
   margin: 0;
   list-style: none;
+}
+
+/* A list of files is sunken; inside a triplet's own box it is not framed again. */
+.section > .files {
+  padding: var(--space-2);
+  color: var(--field-text);
+  background: var(--field);
+  border: 1px solid;
+  border-color: var(--edge-dark) var(--edge-light) var(--edge-light) var(--edge-dark);
 }
 
 .file {
@@ -129,8 +149,8 @@
 .previewScroll {
   max-width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--border, #8884);
-  border-radius: 4px;
+  border: 1px solid;
+  border-color: var(--edge-dark) var(--edge-light) var(--edge-light) var(--edge-dark);
 }
 
 /* The strip at its own size, with a line where each frame starts if the frames are evenly spaced. */
@@ -149,8 +169,8 @@
     to right,
     transparent 0,
     transparent calc(var(--pitch) - 1px),
-    rgb(255 255 255 / 70%) calc(var(--pitch) - 1px),
-    rgb(255 255 255 / 70%) var(--pitch)
+    var(--mark-pitch) calc(var(--pitch) - 1px),
+    var(--mark-pitch) var(--pitch)
   );
 }
 
@@ -200,7 +220,7 @@
 }
 
 .captureNext {
-  padding: var(--space-3) var(--space-5, 1.5rem);
+  padding: var(--space-3) 1.5rem;
   font-size: 1.2rem;
   font-weight: 600;
 }
@@ -223,8 +243,7 @@
 .captureThumb {
   max-width: 12rem;
   max-height: 8rem;
-  border: 1px solid var(--border, #8884);
-  border-radius: 4px;
+  border: 1px solid var(--border);
 }
 
 .captureSettings {
@@ -270,9 +289,14 @@
   max-width: 32rem;
   aspect-ratio: 3 / 2;
   overflow: hidden;
-  background: var(--surface-2, #8882);
-  border: 1px solid var(--border, #8884);
-  border-radius: 4px;
+  background: var(--canvas);
+  border: 1px solid;
+  border-color: var(--edge-dark) var(--edge-light) var(--edge-light) var(--edge-dark);
+}
+
+/* The text shown before and between pictures sits on the canvas. */
+.captureLiveFrame > span {
+  color: var(--canvas-text);
 }
 
 .captureLiveFrame img {
@@ -327,6 +351,13 @@
   cursor: crosshair;
   background: transparent;
   border: 0;
+  box-shadow: none;
+}
+
+/* The frame clips what is outside it, so the ring is drawn inside the picture. */
+.captureLivePick:focus-visible {
+  outline: 2px solid var(--canvas-text);
+  outline-offset: -2px;
 }
 
 .captureLiveMarker {
@@ -335,7 +366,7 @@
   height: 14px;
   margin: -7px 0 0 -7px;
   pointer-events: none;
-  border: 2px solid #ff0;
+  border: 2px solid var(--mark-focus);
   border-radius: 50%;
 }
 
@@ -392,7 +423,7 @@
   min-width: 4rem;
   padding: var(--space-1) var(--space-2);
   text-align: center;
-  border: 1px solid var(--border, #8884);
+  border: 1px solid var(--border);
 }
 
 .captureLivePick {
@@ -402,8 +433,8 @@
 .captureLiveArea {
   position: absolute;
   pointer-events: none;
-  border: 2px dashed #0ff;
-  box-shadow: 0 0 0 1px #000;
+  border: 2px dashed var(--mark-area);
+  box-shadow: 0 0 0 1px var(--mark-area-edge);
 }
 
 .guide {
@@ -427,14 +458,17 @@
   gap: var(--space-1);
   align-items: start;
   text-align: left;
-  border: 1px solid var(--border);
-  border-radius: var(--radius, 4px);
   padding: var(--space-2) var(--space-3);
 }
 
+/* The current step: pressed in, bold and with a thicker edge. */
 .stepButton[aria-current='step'] {
   font-weight: 600;
   border-width: 2px;
+  background: var(--pressed);
+  box-shadow:
+    inset 1px 1px 0 var(--edge-dark),
+    inset -1px -1px 0 var(--edge-light);
 }
 
 .stepSummary {
@@ -448,14 +482,20 @@
   gap: var(--space-3);
 }
 
+/* Inside a step's group box, so the fieldset has no frame of its own. */
 .choices {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: 0;
   margin: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius, 4px);
+  border: 0;
+}
+
+.choices legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+  font-weight: 600;
 }
 
 .choice {
@@ -492,6 +532,13 @@
   overflow-x: auto;
 }
 
+.frameStrip {
+  padding: var(--space-1);
+  background: var(--field);
+  border: 1px solid;
+  border-color: var(--edge-dark) var(--edge-light) var(--edge-light) var(--edge-dark);
+}
+
 .stepMark {
   display: block;
   font-size: 0.85em;
@@ -523,13 +570,13 @@
 
 /* Light lines with a dark edge read on dark and on bright film. */
 .captureLiveGuideEdge {
-  stroke: rgb(0 0 0 / 70%);
+  stroke: var(--mark-guide-edge);
   stroke-width: 3;
   vector-effect: non-scaling-stroke;
 }
 
 .captureLiveGuideLine {
-  stroke: rgb(255 255 255 / 90%);
+  stroke: var(--mark-guide-line);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
@@ -537,11 +584,11 @@
 .captureLiveFrameLines {
   position: absolute;
   pointer-events: none;
-  outline: 1px solid rgb(255 255 255 / 95%);
+  outline: 1px solid var(--mark-frame-line);
   outline-offset: -1px;
   box-shadow:
-    0 0 0 1px rgb(0 0 0 / 70%),
-    inset 0 0 0 1px rgb(0 0 0 / 70%);
+    0 0 0 1px var(--mark-guide-edge),
+    inset 0 0 0 1px var(--mark-guide-edge);
 }
 
 .captureLiveFrameLinesAdjust {
@@ -551,15 +598,15 @@
 }
 
 .captureLiveFrameLinesAdjust:focus-visible {
-  outline: 2px solid #ff0;
+  outline: 2px solid var(--mark-focus);
 }
 
 .captureLiveHandle {
   position: absolute;
   width: 14px;
   height: 14px;
-  background: rgb(255 255 255 / 95%);
-  border: 1px solid #000;
+  background: var(--mark-frame-line);
+  border: 1px solid var(--mark-frame-handle-edge);
   pointer-events: auto;
   touch-action: none;
 }

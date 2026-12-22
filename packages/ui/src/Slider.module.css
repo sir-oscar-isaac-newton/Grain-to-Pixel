@@ -56,11 +56,6 @@
   border-radius: 50%;
 }
 
-.thumb:focus-visible {
-  outline: 2px solid var(--text);
-  outline-offset: 2px;
-}
-
 .root[data-disabled] {
   opacity: 0.5;
 }
@@ -99,7 +94,7 @@
  */
 .thumb[data-gradient] {
   box-sizing: border-box;
-  background: #fff;
-  border: 2px solid #000;
-  box-shadow: 0 0 0 1px #fff;
+  background: var(--mark-thumb);
+  border: 2px solid var(--mark-thumb-edge);
+  box-shadow: 0 0 0 1px var(--mark-thumb);
 }

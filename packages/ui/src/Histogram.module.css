@@ -6,13 +6,13 @@
   display: block;
   width: 100%;
   height: 96px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 2px;
+  background: var(--plot);
+  border: 1px solid;
+  border-color: var(--edge-dark) var(--edge-light) var(--edge-light) var(--edge-dark);
 }
 
 .luma {
-  fill: rgb(200 200 200 / 25%);
+  fill: var(--channel-luma);
 }
 
 .red,
@@ -23,15 +23,15 @@
 }
 
 .red {
-  fill: #c0392b;
+  fill: var(--channel-r);
 }
 
 .green {
-  fill: #27ae60;
+  fill: var(--channel-g);
 }
 
 .blue {
-  fill: #2f6fdb;
+  fill: var(--channel-b);
 }
 
 .caption {

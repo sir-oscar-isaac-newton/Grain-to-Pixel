@@ -12,7 +12,6 @@
 }
 
 .channels button[aria-pressed='true'] {
-  background: #4a4a50;
   border-color: var(--text);
 }
 
@@ -21,46 +20,49 @@
   width: 100%;
   max-width: 280px;
   aspect-ratio: 1;
+  background: var(--plot);
+  border: 1px solid;
+  border-color: var(--edge-dark) var(--edge-light) var(--edge-light) var(--edge-dark);
   touch-action: none;
   user-select: none;
 }
 
 .field {
-  fill: var(--surface);
-  stroke: var(--border);
+  fill: var(--plot);
+  stroke: var(--plot-grid);
 }
 
 .grid line {
-  stroke: var(--border);
+  stroke: var(--plot-grid);
   stroke-width: 0.5;
 }
 
 .diagonal {
-  stroke: var(--border);
+  stroke: var(--plot-grid);
   stroke-dasharray: 4 4;
 }
 
 .curve {
   fill: none;
-  stroke: var(--text);
+  stroke: var(--plot-line);
   stroke-width: 1.5;
 }
 
 .curve_r {
-  stroke: #e0675a;
+  stroke: var(--curve-r);
 }
 
 .curve_g {
-  stroke: #4cc27f;
+  stroke: var(--curve-g);
 }
 
 .curve_b {
-  stroke: #6b9bf0;
+  stroke: var(--curve-b);
 }
 
 .point {
-  fill: var(--surface);
-  stroke: var(--text);
+  fill: var(--plot);
+  stroke: var(--plot-line);
   stroke-width: 1.5;
   cursor: grab;
   outline: none;
@@ -68,7 +70,7 @@
 
 .point:focus-visible,
 .selected {
-  fill: var(--text);
+  fill: var(--plot-line);
 }
 
 .point:focus-visible {

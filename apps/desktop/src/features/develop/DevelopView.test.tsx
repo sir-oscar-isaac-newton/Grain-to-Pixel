@@ -1771,13 +1771,10 @@ describe('DevelopView', () => {
         render(<DevelopView />);
         await canvas();
         await user.click(screen.getByRole('button', { name: 'Re-run auto levels' }));
-        await waitFor(() =>
-          expect(ipc.developAnalyze).toHaveBeenLastCalledWith(
-            'summer-f00001',
-            [0.7, 0.5, 0.4],
-            null,
-          ),
-        );
+        // The backend takes the roll's base of this moment. Sending the one on screen would pass a
+        // guess that an import has just replaced off as a base the user picked (ADR 0024).
+        await screen.findByText('Levels set automatically for this film base.');
+        expect(ipc.developAnalyze.mock.calls.map((call) => call[1])).toEqual([null, null]);
 
         // Once a base has been picked, that is the one the levels are fitted to.
         await user.click(pickButton());

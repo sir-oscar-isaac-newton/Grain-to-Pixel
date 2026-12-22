@@ -901,8 +901,8 @@ impl DevelopService {
         if let Some(base) = base {
             check_base(base)?;
             input.film_base = Some(base);
-            // A base other than the roll's was picked by the user. The view also sends the roll's
-            // own, to fit the levels to it, which is then only as good as the roll's.
+            // The view sends a base only when the user picked it. One equal to the roll's is still
+            // only as good as the roll's.
             input.film_base_trusted |= roll.film_base_rgb != Some(base);
         }
         // A scanner frame takes its roll's stored colour balance, so running auto again keeps it.

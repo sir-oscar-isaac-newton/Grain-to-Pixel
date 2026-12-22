@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
@@ -333,6 +333,50 @@ describe('Develop presets', () => {
       expect(ipc.developRender.mock.calls.at(-1)?.[1]).toMatchObject({ tone: { contrast: 40 } });
       await user.click(button('Undo'));
       await waitFor(() => expect(value('Contrast')).toBe(0));
+    });
+
+    it('leaves a frame alone that was opened while the preset was being saved', async () => {
+      state.developPresets = [preset('Contrasty')];
+      let answer = () => {};
+      ipc.recipeSave.mockImplementationOnce(
+        (_id, recipe) =>
+          new Promise((resolve) => {
+            answer = () => resolve(recipe);
+          }),
+      );
+      const { user } = await openFrame();
+      await user.click(button('Presets…'));
+      await user.click(
+        await inDialog().findByRole('button', { name: 'Apply the preset Contrasty' }),
+      );
+      await waitFor(() => expect(ipc.recipeSave).toHaveBeenCalledTimes(1));
+      await user.click(inDialog().getByRole('button', { name: 'Close' }));
+      act(() => useUiStore.setState({ developFrame: { id: 'summer-f00002', index: 1 } }));
+      await waitFor(() => expect(ipc.developOpen).toHaveBeenLastCalledWith('summer-f00002'));
+      await waitFor(() => expect(button('Reset all')).toBeEnabled());
+
+      await act(async () => answer());
+      expect(value('Contrast')).toBe(0);
+      expect(button('Undo')).toBeDisabled();
+    });
+
+    it('saves a waiting edit first, so that it cannot land on top of the preset', async () => {
+      state.developPresets = [preset('Contrasty')];
+      const { user } = await openFrame();
+      await user.click(button('Presets…'));
+      const apply = await inDialog().findByRole('button', { name: 'Apply the preset Contrasty' });
+      await user.click(inDialog().getByRole('button', { name: 'Close' }));
+      expect(apply).not.toBeInTheDocument();
+      fireEvent.keyDown(slider('Exposure'), { key: 'ArrowRight' });
+      fireEvent.click(button('Presets…'));
+      fireEvent.click(
+        await inDialog().findByRole('button', { name: 'Apply the preset Contrasty' }),
+      );
+      await waitFor(() => expect(ipc.recipeMergeFields).toHaveBeenCalledTimes(1));
+      expect(
+        ipc.recipeSave.mock.invocationCallOrder[0],
+        'the edit is saved before the merge',
+      ).toBeLessThan(ipc.recipeMergeFields.mock.invocationCallOrder[0] as number);
     });
 
     it('says so when the preset could not be applied, and changes nothing', async () => {

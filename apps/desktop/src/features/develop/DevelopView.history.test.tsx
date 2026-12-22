@@ -566,7 +566,7 @@ describe('Develop undo, redo and reset', () => {
       state.rollBase = [0.5, 0.5, 0.5];
       const { user } = await openFrame();
       await user.click(button('Re-run auto levels'));
-      await waitFor(() => expect(levelsOf(lastRender()).black).toEqual([0.01, 0.02, 0.03]));
+      await waitFor(() => expect(levelsOf(lastRender()).black).toEqual([0.05, 0.06, 0.07]));
       expect(baseOfLast()).toEqual({ source: 'roll', rgb: [0.5, 0.5, 0.5] });
     });
 

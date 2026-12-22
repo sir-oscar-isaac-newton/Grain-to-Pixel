@@ -3551,3 +3551,30 @@ ROUTES: none expected.
 MIGRATIONS: none.
 TESTS: as in ac.
 NOTES: asked for by the owner on 2026-11-27. Out of scope: settings other than aperture, shutter speed and ISO; automatic exposure for the flat field; the H-24 falloff and colour cast found on 2026-11-27.
+
+## U-40
+title: Switchable interface styles: classic dark, classic grey and minilab
+milestone: M6
+type: feature
+size: M
+estimate: 1d
+deps:
+adr: no
+spec: specification section 7 (UI)
+desc: The app has one dark look, and its controls are flat. Offer three styles the user can switch between, each with its own colour set and with raised and sunken box edges in the manner of classic desktop and film scanner software: Classic dark (the default), Classic grey and Minilab. The layout, the sliders and every control stay as they are.
+ac:
+- Settings has an Appearance section with a Style choice: Classic dark, Classic grey or Minilab; the change applies at once, without a restart, and is saved in settings.json
+- The unused `theme` setting becomes `style`; a settings file with `system`, `light` or `dark` opens as Classic dark
+- Each style is one set of colour tokens in tokens.css, chosen by an attribute on the root element: surfaces, text, bevel highlight and shadow, accent and selection, field background and focus ring; no module CSS file keeps a literal colour
+- Box edges in every style: buttons are raised and sunken while pressed; text fields, the preview, the filmstrip and the histogram are sunken; panels are group boxes with their title on the border; corners are square
+- The sliders keep their shape and behaviour; only their colours follow the style
+- The surround of the picture stays a neutral mid grey in every style, so a style never changes how a picture is judged
+- Every style meets WCAG AA: 4.5:1 for text, 3:1 for large text and control edges, and a visible focus ring; a test checks each token set
+- The system interface font only; no bundled fonts
+- Tests: the style switch and its saving, old settings read as Classic dark (Rust), contrast of each token set; axe clean in each style
+tech:
+FILES: apps/desktop/src/shared/styles (tokens.css, base.css), the module CSS files that hold literal colours, packages/ui (Slider, StatusBadge and the other components read the tokens), a Settings section, crates/gtp-app/src/services/settings.rs (Theme becomes Style), en.json, docs/specification.md, docs/user-guide.md.
+ROUTES: none expected; the style goes through the existing settings commands.
+MIGRATIONS: none (settings.json only, read with a fallback).
+TESTS: as in ac.
+NOTES: asked for by the owner on 2026-12-21 after mockups of the three styles. Approved: changes to packages/ui and the settings field. Out of scope: layout changes, a custom title bar or menu bar, and the minilab C/M/Y/D keys and per-frame correction numbers (a separate feature issue).

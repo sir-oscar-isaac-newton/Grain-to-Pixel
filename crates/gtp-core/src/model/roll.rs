@@ -213,6 +213,12 @@ impl Roll {
                 .film_base_confidence
                 .is_some_and(|c| c < FILM_BASE_MIN_CONFIDENCE)
     }
+
+    /// True when the roll has a film base that can be relied on: set by hand, or measured with a
+    /// confidence of at least [`FILM_BASE_MIN_CONFIDENCE`].
+    pub fn film_base_trusted(&self) -> bool {
+        self.film_base_rgb.is_some() && !self.film_base_uncertain()
+    }
 }
 
 fn invalid_date(text: &str) -> AppError {
@@ -452,6 +458,20 @@ mod tests {
         roll.film_base_rgb = None;
         roll.film_base_confidence = Some(0.1);
         assert!(!roll.film_base_uncertain(), "no base, nothing to doubt");
+    }
+
+    #[test]
+    fn a_base_is_trusted_when_it_is_set_by_hand_or_measured_with_confidence() {
+        let id = RollId::new();
+        let json = format!(r#"{{"id":"{id}","name":"R","created_at":"x"}}"#);
+        let mut roll: Roll = serde_json::from_str(&json).unwrap();
+        assert!(!roll.film_base_trusted(), "no base");
+        roll.film_base_rgb = Some([0.8, 0.5, 0.3]);
+        assert!(roll.film_base_trusted(), "set by hand");
+        roll.film_base_confidence = Some(FILM_BASE_MIN_CONFIDENCE);
+        assert!(roll.film_base_trusted());
+        roll.film_base_confidence = Some(0.3);
+        assert!(!roll.film_base_trusted(), "a guess");
     }
 
     #[test]

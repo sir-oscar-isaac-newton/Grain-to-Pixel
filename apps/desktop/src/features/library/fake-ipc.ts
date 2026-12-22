@@ -797,7 +797,8 @@ export const ipc = {
         frame_rect: state.frameRect,
         frame_confidence: state.frameConfidence,
         auto_recipe: makeRecipe('auto', {
-          base: { source: 'roll', rgb: base ?? [1, 1, 1] },
+          // Without a base the backend takes the roll's.
+          base: { source: 'roll', rgb: base ?? state.rollBase ?? [1, 1, 1] },
           invert: base
             ? { black: [0.01, 0.02, 0.03], white: [0.5, 0.6, 0.7] }
             : { black: [0.05, 0.06, 0.07], white: [0.95, 0.85, 0.75] },

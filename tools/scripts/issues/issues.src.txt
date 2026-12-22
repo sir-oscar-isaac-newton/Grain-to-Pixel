@@ -3367,7 +3367,7 @@ ac:
 - Black and white points go from -10 to 10 in the automatic levels, the pickers, the recipe and the Develop sliders, for colour and for black and white; white stays at least 0.001 above black
 - The same negative, with its levels fitted to a base of 1 to 0.0001 times the true one, gives the same picture
 - Saved recipes stay valid, and a frame whose points were already above 0 does not change
-- The film area is found first and only its border is searched for the base; carrier, stray light, hot pixels and bare light past the film edge do not count as film
+- The film area is found first and only its border is searched for the base; carrier, stray light, hot pixels and clipped bare light past the film edge do not count as film (bare light that is not clipped can still be taken for the base; the levels make up for it)
 - Without a usable rebate the base is a safe estimate from the brightest part of the film, with confidence 0; an unknown base never stops an import or a capture
 - A more confident automatic measurement replaces a less confident one on the roll; a base set by hand is never replaced
 - When the roll's base is replaced, the points of the other frames that follow it move with it, so their pictures do not change

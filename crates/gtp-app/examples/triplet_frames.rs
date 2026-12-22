@@ -72,6 +72,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             rgb: Arc::new(merged.image),
             ir: None,
             film_base: base,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let plain = analyze(&input)?;

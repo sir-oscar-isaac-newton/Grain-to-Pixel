@@ -544,31 +544,28 @@ fn a_flat_field_keeps_a_given_date_and_the_list_has_them_newest_first() {
 }
 
 #[test]
-fn a_guess_is_replaced_by_a_confident_base_and_nothing_else_is() {
+fn a_more_confident_base_replaces_a_guess_and_nothing_replaces_a_confident_or_hand_set_one() {
     let dir = TempDir::new("base-replace");
     let mut cat = Catalog::open(&dir.db()).unwrap();
     let r = cat.insert_roll(&roll("R")).unwrap();
     let guess = [0.5, 0.4, 0.3];
     let good = [0.8, 0.5, 0.3];
-    cat.improve_roll_film_base(r.id, guess, Some(0.2)).unwrap();
-
-    // Another guess, even a better one, does not replace a guess; a confident base does.
-    let (roll, change) = cat
-        .improve_roll_film_base(r.id, [0.6, 0.4, 0.3], Some(0.4))
-        .unwrap();
-    assert_eq!(
-        (change, roll.film_base_rgb),
-        (BaseChange::Kept, Some(guess))
-    );
-    let (roll, change) = cat.improve_roll_film_base(r.id, good, Some(0.6)).unwrap();
-    assert_eq!(change, BaseChange::Replaced);
-    assert_eq!(
-        (roll.film_base_rgb, roll.film_base_confidence),
-        (Some(good), Some(0.6))
-    );
-    assert!(!roll.film_base_uncertain());
-    // Now it is confident, nothing replaces it.
-    let (_, change) = cat.improve_roll_film_base(r.id, guess, Some(0.9)).unwrap();
+    // Readings of confidence 0, 0.4, 0.3 and 0.9 leave 0, 0.4, 0.4 and 0.9.
+    for (base, confidence, change, stored) in [
+        ([0.3, 0.3, 0.2], 0.0, BaseChange::Set, 0.0),
+        (guess, 0.4, BaseChange::Replaced, 0.4),
+        ([0.6, 0.4, 0.3], 0.3, BaseChange::Kept, 0.4),
+        (good, 0.9, BaseChange::Replaced, 0.9),
+    ] {
+        let (roll, got) = cat
+            .improve_roll_film_base(r.id, base, Some(confidence))
+            .unwrap();
+        assert_eq!(got, change, "{confidence}");
+        assert_eq!(roll.film_base_confidence, Some(stored), "{confidence}");
+    }
+    assert_eq!(cat.get_roll(r.id).unwrap().film_base_rgb, Some(good));
+    // From 0.5 up it stays.
+    let (_, change) = cat.improve_roll_film_base(r.id, guess, Some(1.0)).unwrap();
     assert_eq!(change, BaseChange::Kept);
 
     // A base picked by hand (no confidence) is never replaced, whatever the confidence.
@@ -582,13 +579,231 @@ fn a_guess_is_replaced_by_a_confident_base_and_nothing_else_is() {
         (BaseChange::Kept, Some([0.7, 0.7, 0.7]))
     );
 
-    // A guess is not replaced by a measurement that is a guess too, or has no confidence.
-    by_hand.film_base_confidence = Some(0.1);
+    // A guess is not replaced by a reading that is no more confident, or has no confidence.
+    by_hand.film_base_confidence = Some(0.3);
     cat.update_roll(&by_hand).unwrap();
-    for confidence in [Some(0.3), None] {
+    for confidence in [Some(0.3), Some(0.1), None] {
         let (_, change) = cat.improve_roll_film_base(r.id, good, confidence).unwrap();
         assert_eq!(change, BaseChange::Kept, "{confidence:?}");
     }
+}
+
+/// A recipe that takes its base from the roll, fitted to `base`.
+fn fitted_to(base: [f32; 3]) -> Recipe {
+    let mut recipe = Recipe::default();
+    recipe.base.rgb = base;
+    recipe.invert.black = [0.1, 0.2, 0.3];
+    recipe.invert.white = [1.1, 1.2, 1.3];
+    recipe
+}
+
+/// Black, white and base of the frame's stored recipe.
+fn levels(cat: &Catalog, frame: FrameId) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    let recipe = cat.load_recipe(frame).unwrap().unwrap();
+    (recipe.invert.black, recipe.invert.white, recipe.base.rgb)
+}
+
+fn assert_moved_by_one(recipe: ([f32; 3], [f32; 3], [f32; 3]), base: [f32; 3], label: &str) {
+    for c in 0..3 {
+        let (black, white) = (1.1 + c as f32 * 0.1, 2.1 + c as f32 * 0.1);
+        assert!((recipe.0[c] - black).abs() < 1e-5, "{label} {recipe:?}");
+        assert!((recipe.1[c] - white).abs() < 1e-5, "{label} {recipe:?}");
+    }
+    assert_eq!(recipe.2, base, "{label}");
+}
+
+#[test]
+fn replacing_a_guess_moves_the_frames_that_follow_the_roll_and_marks_none_edited() {
+    use gtp_core::recipe::BaseSource;
+    let dir = TempDir::new("base-moves");
+    let mut cat = Catalog::open(&dir.db()).unwrap();
+    let r = cat.insert_roll(&roll("R")).unwrap();
+    let other = cat.insert_roll(&roll("Other")).unwrap();
+    let (old, new) = ([0.08, 0.05, 0.03], [0.8, 0.5, 0.3]);
+    for id in [r.id, other.id] {
+        cat.improve_roll_film_base(id, old, Some(0.1)).unwrap();
+    }
+    let add = |cat: &mut Catalog, roll: RollId, recipe: &Recipe| {
+        cat.insert_imported_frame(&frame(roll, 1), &[], recipe)
+            .unwrap()
+            .id
+    };
+    let plain = add(&mut cat, r.id, &fitted_to(old));
+    let edited = add(&mut cat, r.id, &fitted_to(old));
+    cat.save_recipe(edited, &fitted_to(old)).unwrap();
+    let mut own = fitted_to(old);
+    own.base.source = BaseSource::Manual;
+    let manual = add(&mut cat, r.id, &own);
+    let elsewhere = add(&mut cat, other.id, &fitted_to(old));
+    let newer = add(&mut cat, r.id, &fitted_to(old));
+    let unreadable = r#"{"v":99}"#;
+    let raw = Connection::open(dir.db()).unwrap();
+    raw.execute(
+        "UPDATE recipe SET schema_v = 99, json = ?2 WHERE frame_id = ?1",
+        [newer.to_string(), unreadable.to_owned()],
+    )
+    .unwrap();
+    let edited_at = cat.get_frame(edited).unwrap().edited_at;
+    assert!(edited_at.is_some());
+
+    let (_, change, skipped) = cat
+        .improve_roll_film_base_reporting(r.id, new, Some(0.9))
+        .unwrap();
+    assert_eq!(change, BaseChange::Replaced);
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].0, newer);
+    assert_eq!(skipped[0].1.code, ErrorCode::UnsupportedFormat);
+
+    // A base ten times as large moves every point up by 1.
+    assert_moved_by_one(levels(&cat, plain), new, "unedited");
+    assert_moved_by_one(levels(&cat, edited), new, "edited");
+    assert_eq!(cat.load_recipe(manual).unwrap(), Some(own));
+    assert_eq!(cat.load_recipe(elsewhere).unwrap(), Some(fitted_to(old)));
+    let left: String = raw
+        .query_row(
+            "SELECT json FROM recipe WHERE frame_id = ?1",
+            [newer.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, unreadable);
+    assert_eq!(cat.get_frame(plain).unwrap().edited_at, None);
+    assert_eq!(cat.get_frame(edited).unwrap().edited_at, edited_at);
+
+    // Setting the base by hand moves nothing.
+    let mut by_hand = cat.get_roll(r.id).unwrap();
+    by_hand.film_base_rgb = Some([0.4, 0.4, 0.4]);
+    by_hand.film_base_confidence = None;
+    cat.update_roll(&by_hand).unwrap();
+    assert_moved_by_one(levels(&cat, plain), new, "after a hand-set base");
+}
+
+#[test]
+fn a_frame_analyzed_before_the_base_changed_is_stored_fitted_to_the_base_of_now() {
+    use gtp_core::recipe::BaseSource;
+    let dir = TempDir::new("base-at-insert");
+    let mut cat = Catalog::open(&dir.db()).unwrap();
+    let r = cat.insert_roll(&roll("R")).unwrap();
+    let (old, new) = ([0.08, 0.05, 0.03], [0.8, 0.5, 0.3]);
+    let add = |cat: &mut Catalog, recipe: &Recipe| {
+        cat.insert_imported_frame(&frame(r.id, 1), &[], recipe)
+            .unwrap()
+            .id
+    };
+    // A roll without a base moves nothing.
+    let early = add(&mut cat, &fitted_to(old));
+    assert_eq!(cat.load_recipe(early).unwrap(), Some(fitted_to(old)));
+
+    cat.improve_roll_film_base(r.id, old, Some(0.1)).unwrap();
+    // The job that analyzed this frame read `old`; another replaces it before the insert.
+    cat.improve_roll_film_base(r.id, new, Some(0.9)).unwrap();
+    let late = add(&mut cat, &fitted_to(old));
+    assert_moved_by_one(levels(&cat, late), new, "inserted late");
+    assert_eq!(cat.get_frame(late).unwrap().edited_at, None);
+    let current = add(&mut cat, &fitted_to(new));
+    assert_eq!(cat.load_recipe(current).unwrap(), Some(fitted_to(new)));
+    let mut own = fitted_to(old);
+    own.base.source = BaseSource::Manual;
+    let manual = add(&mut cat, &own);
+    assert_eq!(cat.load_recipe(manual).unwrap(), Some(own));
+}
+
+#[test]
+fn a_recipe_that_follows_the_roll_is_moved_before_it_is_given_the_rolls_base() {
+    use gtp_core::recipe::BaseSource;
+    let dir = TempDir::new("base-label");
+    let mut cat = Catalog::open(&dir.db()).unwrap();
+    let r = cat.insert_roll(&roll("R")).unwrap();
+    let (old, new) = ([0.08, 0.05, 0.03], [0.8, 0.5, 0.3]);
+    let followed = |cat: &Catalog, recipe: &Recipe| {
+        let mut got = recipe.clone();
+        let moved = cat.follow_roll_base(r.id, &mut got).unwrap();
+        (moved, got)
+    };
+    // A roll without a base labels nothing.
+    assert_eq!(followed(&cat, &fitted_to(old)), (false, fitted_to(old)));
+    cat.improve_roll_film_base(r.id, old, Some(0.1)).unwrap();
+
+    // Fitted to another base: the points stay, only the label changes.
+    assert_eq!(
+        followed(&cat, &fitted_to([0.3; 3])),
+        (false, fitted_to(old))
+    );
+    let mut own = fitted_to([0.3; 3]);
+    own.base.source = BaseSource::Manual;
+    assert_eq!(followed(&cat, &own), (false, own));
+    assert_eq!(
+        followed(&cat, &Recipe::default()),
+        (false, Recipe::default())
+    );
+
+    cat.improve_roll_film_base(r.id, new, Some(0.9)).unwrap();
+    let (moved, got) = followed(&cat, &fitted_to(old));
+    assert!(moved, "labelling alone would hide that it was behind");
+    assert_moved_by_one(
+        (got.invert.black, got.invert.white, got.base.rgb),
+        new,
+        "behind",
+    );
+}
+
+#[test]
+fn only_a_recipe_fitted_to_a_replaced_base_follows_the_replacement() {
+    use gtp_core::recipe::BaseSource;
+    let dir = TempDir::new("base-follow");
+    let mut cat = Catalog::open(&dir.db()).unwrap();
+    let r = cat.insert_roll(&roll("R")).unwrap();
+    let (old, new) = ([0.08, 0.05, 0.03], [0.8, 0.5, 0.3]);
+    cat.improve_roll_film_base(r.id, old, Some(0.1)).unwrap();
+    let unchanged = |cat: &Catalog, recipe: Recipe| {
+        let mut got = recipe.clone();
+        assert!(!cat.follow_replaced_base(r.id, &mut got));
+        assert_eq!(got, recipe);
+    };
+    unchanged(&cat, fitted_to(old));
+    cat.improve_roll_film_base(r.id, new, Some(0.9)).unwrap();
+
+    let mut held = fitted_to(old);
+    assert!(cat.follow_replaced_base(r.id, &mut held));
+    assert_moved_by_one(
+        (held.invert.black, held.invert.white, held.base.rgb),
+        new,
+        "an edit held by the screen",
+    );
+    unchanged(&cat, held);
+    unchanged(&cat, fitted_to([0.3, 0.3, 0.3]));
+    let mut own = fitted_to(old);
+    own.base.source = BaseSource::Manual;
+    unchanged(&cat, own);
+    let mut elsewhere = fitted_to(old);
+    assert!(!cat.follow_replaced_base(RollId::new(), &mut elsewhere));
+
+    // A base set by hand afterwards: the old edit still moves as the stored frames did.
+    let mut by_hand = cat.get_roll(r.id).unwrap();
+    by_hand.film_base_rgb = Some([0.4, 0.4, 0.4]);
+    by_hand.film_base_confidence = None;
+    cat.update_roll(&by_hand).unwrap();
+    let mut late = fitted_to(old);
+    assert!(cat.follow_replaced_base(r.id, &mut late));
+    assert_eq!(late.base.rgb, new);
+    // Unless that base is the old one again.
+    by_hand.film_base_rgb = Some(old);
+    cat.update_roll(&by_hand).unwrap();
+    unchanged(&cat, fitted_to(old));
+
+    // An all-black frame makes the roll guess the default base: a recipe nothing was fitted to
+    // does not follow that replacement.
+    let black = cat.insert_roll(&roll("Black")).unwrap();
+    let default = Recipe::default();
+    cat.improve_roll_film_base(black.id, default.base.rgb, Some(0.0))
+        .unwrap();
+    cat.improve_roll_film_base(black.id, new, Some(0.9))
+        .unwrap();
+    let mut never_fitted = default.clone();
+    never_fitted.tone.contrast = 10.0;
+    let before = never_fitted.clone();
+    assert!(!cat.follow_replaced_base(black.id, &mut never_fitted));
+    assert_eq!(never_fitted, before);
 }
 
 #[test]

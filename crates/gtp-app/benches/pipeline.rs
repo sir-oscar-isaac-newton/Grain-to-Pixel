@@ -69,6 +69,8 @@ fn preview(c: &mut Criterion) {
         rgb: Arc::new(scan.image),
         ir: None,
         film_base: None,
+        film_base_trusted: false,
+        light: None,
         full_long_edge: None,
     };
     let target = RenderTarget::Preview {
@@ -88,6 +90,8 @@ fn analysis(c: &mut Criterion) {
         rgb: Arc::new(scan.image),
         ir: None,
         film_base: None,
+        film_base_trusted: false,
+        light: None,
         full_long_edge: None,
     };
     c.bench_function("analyze a proxy", |b| {
@@ -131,6 +135,8 @@ fn full_resolution(c: &mut Criterion) {
         rgb: Arc::new(scan.image),
         ir: None,
         film_base: None,
+        film_base_trusted: false,
+        light: None,
         full_long_edge: None,
     };
     let mut group = c.benchmark_group("full resolution");

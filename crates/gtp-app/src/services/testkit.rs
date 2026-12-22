@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gtp_core::testing::synthetic::{self, Params, Pattern};
 pub(crate) use gtp_core::testing::TempDir;
-use gtp_core::{Frame, FrameId, FrameKind, Recipe, RollId, SourceFile, SourceRole};
+use gtp_core::{Frame, FrameId, FrameKind, ImageF32, Recipe, RollId, SourceFile, SourceRole};
 use gtp_io::{from_f32_linear, write_tiff16, Compression};
 
 use crate::library_fs::originals_rel;
@@ -20,6 +20,32 @@ pub(crate) struct Fixture {
     pub(crate) service: Arc<DevelopService>,
     /// Last, so the folder goes after the library has closed its database.
     _temp: TempDir,
+}
+
+/// The film base of [`sprocket_scan`].
+pub(crate) const SPROCKET_BASE: [f32; 3] = [0.76, 0.475, 0.304];
+/// The edges of the picture of [`sprocket_scan`] (left, top, right, bottom as fractions).
+pub(crate) const SPROCKET_PICTURE: [f32; 4] = [0.0, 0.14, 1.0, 0.86];
+
+/// A 600 x 400 scan of a 35 mm frame with unclipped sprocket holes in the rebate above and below
+/// its picture. The holes read as brighter than any film, so the frame's own base is a guess that
+/// finds no frame.
+pub(crate) fn sprocket_scan() -> ImageF32 {
+    let mut data = Vec::with_capacity(600 * 400 * 3);
+    for y in 0..400usize {
+        for x in 0..600usize {
+            let row = (14..42).contains(&y) || (358..386).contains(&y);
+            if (56..344).contains(&y) {
+                let density = 0.2 + 0.1 * ((x / 12 * 7 + y / 12 * 3) % 14) as f32;
+                data.extend(SPROCKET_BASE.map(|b| b * 10f32.powf(-density)));
+            } else if row && (5..27).contains(&(x % 53)) {
+                data.extend([0.95; 3]);
+            } else {
+                data.extend(SPROCKET_BASE);
+            }
+        }
+    }
+    ImageF32::new(600, 400, 3, data).unwrap()
 }
 
 /// Adds a frame to a roll whose original is a synthetic negative of the given size.

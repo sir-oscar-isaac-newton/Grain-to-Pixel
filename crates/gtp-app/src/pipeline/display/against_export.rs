@@ -204,6 +204,8 @@ pub(super) fn strong_render(pattern: Pattern, seed: u64, exposure_ev: f32) -> Im
         rgb: Arc::new(scan.image),
         ir: None,
         film_base: None,
+        film_base_trusted: false,
+        light: None,
         full_long_edge: None,
     };
     let mut recipe = analyze(&input).unwrap().auto_recipe;
@@ -286,6 +288,8 @@ fn the_analysis_histogram_is_the_histogram_of_to_rgba8_srgb() {
         rgb: Arc::new(scan.image),
         ir: None,
         film_base: None,
+        film_base_trusted: false,
+        light: None,
         full_long_edge: None,
     };
     let analysis = analyze(&input).unwrap();

@@ -21,7 +21,7 @@ use gtp_negative::{
     auto_levels, auto_levels_combined, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE,
 };
 
-use crate::pipeline::{normalized_frame, PipelineInput};
+use crate::pipeline::{normalized_frame, resolve_base, PipelineInput};
 use crate::services::library::Library;
 
 /// True when `recipe` is the kind `film_type` wants: combined for black and white, per channel for
@@ -47,6 +47,8 @@ pub(crate) fn adapt(
     };
     let frame = normalized_frame(&input, recipe)?;
     let mut next = recipe.clone();
+    // The new points are fitted to the base the frame was just normalized with (ADR 0024).
+    next.base.rgb = resolve_base(&input, recipe);
     if film_type.is_black_and_white() {
         next.invert =
             auto_levels_combined(&frame, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE)?;
@@ -231,6 +233,8 @@ mod tests {
             rgb: std::sync::Arc::new(s.image),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         }
     }
@@ -272,6 +276,8 @@ mod tests {
             rgb: std::sync::Arc::new(image),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let mut no_crop = edited();

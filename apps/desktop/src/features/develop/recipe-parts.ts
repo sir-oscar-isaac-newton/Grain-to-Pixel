@@ -461,6 +461,16 @@ export function withAutoLevels(recipe: Recipe, auto: Recipe): Recipe {
   return { ...recipe, invert } as Recipe;
 }
 
+/**
+ * `recipe` with the base that the new points of `auto` (an automatic recipe) were fitted to, when it
+ * takes its base from the roll: a base replaced by an import is told apart by this (ADR 0024), so
+ * points and base go together. A base picked on the frame stays.
+ */
+export function withFittedBase(recipe: Recipe, auto: Recipe): Recipe {
+  if (baseOf(recipe).source === 'manual') return recipe;
+  return withBase(recipe, { source: 'roll', rgb: baseOf(auto).rgb });
+}
+
 /** The recipe with one channel of the black or white point set. */
 export function withLevel(
   recipe: Recipe,

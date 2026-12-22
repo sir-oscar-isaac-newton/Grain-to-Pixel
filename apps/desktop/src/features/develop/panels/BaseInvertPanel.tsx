@@ -7,6 +7,7 @@ import {
   baseOf,
   levelsOf,
   withBase,
+  withFittedBase,
   withLevel,
   type Channel,
   type LevelKind,
@@ -15,8 +16,9 @@ import {
 import { resetBaseInvert } from '../recipe-reset';
 import { ResetPanelButton } from './ResetPanelButton';
 
-/** The levels sliders run from 0 to at least this, and to the value if it is higher. */
-const LEVEL_SLIDER_MAX = 4;
+/** The range of the black and white points, as the recipe's: densities below 0 included. */
+const LEVEL_MIN = -10;
+const LEVEL_MAX = 10;
 const LEVEL_STEP = 0.005;
 const KINDS: readonly LevelKind[] = ['black', 'white'];
 const POINTS: readonly LevelsPoint[] = ['white', 'black'];
@@ -128,8 +130,11 @@ export function BaseInvertPanel({
           <button
             type="button"
             disabled={locked || base.source === 'roll'}
+            // With the roll's base beside them, the points say what they are shown on (ADR 0024).
             onClick={() =>
-              onChange(withBase(recipe, { ...base, source: 'roll' }), { dragging: false })
+              onChange(withBase(recipe, { source: 'roll', rgb: rollBase ?? base.rgb }), {
+                dragging: false,
+              })
             }
           >
             {t('develop.base.useRoll')}
@@ -193,14 +198,20 @@ export function BaseInvertPanel({
                     channel: t(`develop.levels.${name}`),
                   })}
                   value={value}
-                  min={0}
-                  max={Math.max(LEVEL_SLIDER_MAX, Math.ceil(value))}
+                  min={LEVEL_MIN}
+                  max={LEVEL_MAX}
                   step={LEVEL_STEP}
                   format={number}
                   disabled={locked}
                   onReset={
-                    autoLevels &&
-                    (() => resetSlider(withLevel(recipe, kind, channel, autoLevels[kind][channel])))
+                    auto && autoLevels
+                      ? () => {
+                          const level = autoLevels[kind][channel];
+                          resetSlider(
+                            withFittedBase(withLevel(recipe, kind, channel, level), auto),
+                          );
+                        }
+                      : undefined
                   }
                   onChange={(next, dragging) =>
                     onChange(withLevel(recipe, kind, channel, next), { dragging })

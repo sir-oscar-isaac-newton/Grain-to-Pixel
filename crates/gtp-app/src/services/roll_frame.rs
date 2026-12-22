@@ -13,7 +13,7 @@ use gtp_core::{
     AppError, BaseChange, ErrorCode, FilmFormat, FilmType, Frame, FrameFlag, FrameId, FrameKind,
     FrameSize, ImageF32, Roll, RollId,
 };
-use gtp_negative::{auto_film_base, BaseEstimate};
+use gtp_negative::{auto_film_base_lit, BaseEstimate};
 use serde::{Deserialize, Serialize};
 
 use crate::library_fs::{originals_rel, thumb_rel, ORIGINALS_DIR};
@@ -237,7 +237,7 @@ pub fn roll_set_film_base(
 
 /// The frames of a roll that follow the roll's film base: those whose recipe takes the base from the
 /// roll, or that were never edited. A frame with a base picked by hand does not change when the
-/// roll's base does.
+/// roll's base does, and one whose recipe cannot be read (made by a newer version) is left out.
 pub fn frames_following_roll_base(
     library: &Library,
     roll: RollId,
@@ -245,9 +245,15 @@ pub fn frames_following_roll_base(
     library.read(|c| {
         let mut following = Vec::new();
         for frame in c.list_frames(roll)? {
-            let takes_roll_base = c
-                .load_recipe(frame.id)?
-                .is_none_or(|recipe| recipe.base.source == BaseSource::Roll);
+            let takes_roll_base = match c.load_recipe(frame.id) {
+                Ok(recipe) => recipe.is_none_or(|r| r.base.source == BaseSource::Roll),
+                Err(err) if err.code == ErrorCode::UnsupportedFormat => {
+                    tracing::warn!(frame = %frame.id, details = ?err.details,
+                        "a recipe that cannot be read is left out of the roll base refresh");
+                    false
+                }
+                Err(err) => return Err(err),
+            };
             if takes_roll_base {
                 following.push(frame.id);
             }
@@ -273,9 +279,10 @@ pub struct EnsuredBase {
 /// Makes sure the roll has a film base. When it has none, `estimate` (measured on a frame of this
 /// roll) is stored with its confidence, so later frames share it; when it already has one, set by
 /// hand or by an earlier frame, that one is returned and never overwritten, except that a
-/// low-confidence automatic base (a guess) is replaced by a confident `estimate`. A low-confidence
-/// estimate is stored too when there is none, and flagged by [`Roll::film_base_uncertain`] for the
-/// UI.
+/// low-confidence automatic base (a guess) is replaced by a more confident `estimate`. The frames
+/// that follow the roll's base are then moved with it, so they look as before (ADR 0024). A
+/// low-confidence estimate is stored too when there is none, and flagged by
+/// [`Roll::film_base_uncertain`] for the UI.
 ///
 /// This is the one function import, scan and capture call after analyzing a roll's frame.
 pub fn ensure_roll_base(
@@ -283,8 +290,13 @@ pub fn ensure_roll_base(
     roll: RollId,
     estimate: BaseEstimate,
 ) -> Result<EnsuredBase, AppError> {
-    let (stored, change) = library
-        .write(|c| c.improve_roll_film_base(roll, estimate.rgb, Some(estimate.confidence)))?;
+    let (stored, change, skipped) = library.write(|c| {
+        c.improve_roll_film_base_reporting(roll, estimate.rgb, Some(estimate.confidence))
+    })?;
+    for (frame, err) in skipped {
+        tracing::warn!(%frame, details = ?err.details,
+            "a recipe that cannot be read was not moved to the roll's new film base");
+    }
     let rgb = stored
         .film_base_rgb
         .ok_or_else(|| AppError::internal("the roll has no film base right after it was stored"))?;
@@ -296,15 +308,23 @@ pub fn ensure_roll_base(
     })
 }
 
-/// [`ensure_roll_base`] for a frame that has not been analyzed: measures the film base on a
-/// preview-size copy of `image` (a full-frame scan, rebate included).
+/// The film base of `image` (a full-frame scan, rebate included), measured on a preview-size copy.
+/// `light` is the flat field `image` was divided by, if it was (see `auto_film_base_lit`).
+pub(crate) fn measure_film_base(
+    image: &ImageF32,
+    light: Option<&ImageF32>,
+) -> Result<BaseEstimate, AppError> {
+    auto_film_base_lit(&build_proxy(image, PREVIEW_EDGE)?, light)
+}
+
+/// [`ensure_roll_base`] for a frame that has not been analyzed, and that no flat field was applied
+/// to.
 pub fn ensure_roll_base_from_image(
     library: &Library,
     roll: RollId,
     image: &ImageF32,
 ) -> Result<EnsuredBase, AppError> {
-    let proxy = build_proxy(image, PREVIEW_EDGE)?;
-    ensure_roll_base(library, roll, auto_film_base(&proxy)?)
+    ensure_roll_base(library, roll, measure_film_base(image, None)?)
 }
 
 /// Deletes a roll with all its frames, then their files.
@@ -774,12 +794,12 @@ mod tests {
     }
 
     #[test]
-    fn a_guess_gives_way_to_a_confident_estimate_but_not_to_another_guess() {
+    fn a_guess_gives_way_to_a_more_confident_estimate_and_a_confident_base_to_none() {
         let t = TempLib::new("ensure-replace");
         let roll = roll_create(t.lib(), input("R")).unwrap();
-        ensure_roll_base(t.lib(), roll.id, estimate([0.5, 0.4, 0.3], 0.2)).unwrap();
+        ensure_roll_base(t.lib(), roll.id, estimate([0.5, 0.4, 0.3], 0.4)).unwrap();
 
-        let still = ensure_roll_base(t.lib(), roll.id, estimate([0.6, 0.4, 0.3], 0.4)).unwrap();
+        let still = ensure_roll_base(t.lib(), roll.id, estimate([0.6, 0.4, 0.3], 0.3)).unwrap();
         assert_eq!(still.rgb, [0.5, 0.4, 0.3]);
         assert!(!still.stored_now && !still.replaced);
 
@@ -796,6 +816,51 @@ mod tests {
             "a confident base is never replaced"
         );
         assert!(!after.replaced);
+    }
+
+    #[test]
+    fn a_guess_is_improved_step_by_step_until_the_base_is_confident() {
+        let t = TempLib::new("ensure-steps");
+        let roll = roll_create(t.lib(), input("R")).unwrap();
+        let confidences: Vec<_> = [0.0, 0.4, 0.3, 0.9]
+            .into_iter()
+            .map(|confidence| {
+                ensure_roll_base(t.lib(), roll.id, estimate([0.5, 0.4, 0.3], confidence))
+                    .unwrap()
+                    .confidence
+            })
+            .collect();
+        assert_eq!(confidences, [Some(0.0), Some(0.4), Some(0.4), Some(0.9)]);
+    }
+
+    #[test]
+    fn a_recipe_made_by_a_newer_version_does_not_stop_the_base_being_replaced() {
+        let t = TempLib::new("ensure-newer");
+        let roll = roll_create(t.lib(), input("R")).unwrap();
+        ensure_roll_base(t.lib(), roll.id, estimate([0.05, 0.04, 0.03], 0.1)).unwrap();
+        let readable = frame_with_files(t.lib(), roll.id, 1);
+        let newer = frame_with_files(t.lib(), roll.id, 2);
+        let mut recipe = Recipe::default();
+        recipe.base.rgb = [0.05, 0.04, 0.03];
+        t.lib()
+            .write(|c| {
+                c.save_recipe(readable.id, &recipe)?;
+                let future = Recipe {
+                    v: 99,
+                    ..recipe.clone()
+                };
+                c.save_recipe(newer.id, &future)
+            })
+            .unwrap();
+
+        let better = ensure_roll_base(t.lib(), roll.id, estimate([0.5, 0.4, 0.3], 0.9)).unwrap();
+        assert!(better.replaced);
+        assert_eq!(
+            frames_following_roll_base(t.lib(), roll.id).unwrap(),
+            [readable.id]
+        );
+        let moved = t.lib().read(|c| c.load_recipe(readable.id)).unwrap();
+        assert_eq!(moved.unwrap().base.rgb, [0.5, 0.4, 0.3]);
     }
 
     #[test]

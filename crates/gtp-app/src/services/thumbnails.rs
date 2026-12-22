@@ -23,7 +23,7 @@ use gtp_io::encode_jpeg;
 use crate::jobs::LibraryEvents;
 use crate::library_fs::thumb_rel;
 use crate::pipeline::{analyze_for_film, render, RenderTarget};
-use crate::services::develop::DevelopService;
+use crate::services::develop::{together, DevelopService};
 use crate::services::film_recipe;
 use crate::services::import::{THUMB_EDGE, THUMB_QUALITY};
 use crate::services::library::Library;
@@ -161,9 +161,17 @@ impl ThumbnailService {
             Err(err) if err.code == ErrorCode::NotFound => return Ok(false),
             Err(err) => return Err(err),
         }
-        let input = develop.thumbnail_input(library, frame)?;
-        let (roll, hint) = roll_frame::hint_for_frame(library, frame)?;
-        let recipe = match library.read(|c| c.load_recipe(frame))? {
+        let mut input = develop.thumbnail_input(library, frame)?;
+        let (_, hint) = roll_frame::hint_for_frame(library, frame)?;
+        // Read together, and after the decode: an import may have replaced the roll's base and
+        // moved the points meanwhile (ADR 0024).
+        let (roll, saved) = together(library, |c| {
+            let roll = c.get_roll(c.get_frame(frame)?.roll_id)?;
+            Ok((roll, c.load_recipe(frame)?))
+        })?;
+        input.film_base = roll.film_base_rgb;
+        input.film_base_trusted = roll.film_base_trusted();
+        let recipe = match saved {
             // Fitted to the roll's film type first (ADR 0017).
             Some(saved) => {
                 film_recipe::fit(library, frame, saved, roll.film_type, || Ok(input.clone()))?
@@ -337,6 +345,48 @@ mod tests {
         let mut r = Recipe::default();
         r.tone.exposure_ev = 1.0;
         r
+    }
+
+    /// The pixels of a thumbnail.
+    fn decoded(jpeg: &[u8]) -> Vec<u8> {
+        jpeg_decoder::Decoder::new(jpeg).decode().unwrap()
+    }
+
+    #[test]
+    fn a_base_replaced_while_a_thumbnail_is_decoded_does_not_mix_old_and_new() {
+        use crate::services::roll_frame::ensure_roll_base;
+        use gtp_negative::BaseEstimate;
+        let t = Fixture::new("thumb-replaced");
+        let id = t.frame(1, 600, 420);
+        let better = t.service.analyze(&t.library, id, None).unwrap().base_rgb;
+        let guess = BaseEstimate {
+            rgb: better.map(|v| v * 0.1),
+            confidence: 0.1,
+        };
+        ensure_roll_base(&t.library, t.roll, guess).unwrap();
+        let auto = t.service.analyze(&t.library, id, None).unwrap();
+        save_recipe(&t.library, id, auto.auto_recipe).unwrap();
+        let svc = ThumbnailService::new(QUICK);
+        let before = svc.thumbnail(&t.service, &t.library, id).unwrap();
+
+        std::fs::remove_file(t.library.resolve(&thumb_rel(id)).unwrap()).unwrap();
+        let (library, roll) = (Arc::clone(&t.library), t.roll);
+        *t.service.after_decode.lock().unwrap() = Some(Box::new(move || {
+            let estimate = BaseEstimate {
+                rgb: better,
+                confidence: 0.9,
+            };
+            ensure_roll_base(&library, roll, estimate).unwrap();
+        }));
+        let during = svc.thumbnail(&t.service, &t.library, id).unwrap();
+
+        // The base and the points moved together, so the picture is the same.
+        let worst = decoded(&before)
+            .iter()
+            .zip(decoded(&during))
+            .map(|(a, b)| a.abs_diff(b))
+            .max();
+        assert!(worst <= Some(3), "{worst:?}");
     }
 
     #[test]

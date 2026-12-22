@@ -37,7 +37,7 @@ use super::import::{
 use crate::jobs::{JobCtx, LibraryEvents};
 use crate::library_fs::originals_rel;
 use crate::services::counters;
-use crate::services::flat_field::{apply_flat_field, exposure_of_files};
+use crate::services::flat_field::{apply_flat_field, exposure_of_files, flat_field_light};
 use crate::services::library::Library;
 
 /// A triplet that was not imported, or a failure that stops the whole job.
@@ -219,13 +219,17 @@ pub(super) fn store_merged(
     // The roll's flat field takes the unevenness of the light out of the picture the analysis and the
     // thumbnail are made from; the originals stored above are the raw planes.
     let mut image = merged.image;
+    let mut light = None;
     if let Some(flat) = library.read(|c| c.get_flat_field(roll))? {
-        if !apply_flat_field(&mut image, &flat)? {
+        if apply_flat_field(&mut image, &flat)? {
+            light = flat_field_light(&flat);
+        } else {
             warnings.push(ImportWarningKind::FlatFieldSkipped);
         }
         warnings.extend(aperture_warning(&flat, picked));
     }
-    let (recipe, input, _) = analyse_for_import(library, roll, image, look, FrameKind::RgbTriplet)?;
+    let (recipe, input, _) =
+        analyse_for_import(library, roll, image, light, look, FrameKind::RgbTriplet)?;
     progress(4.0);
     ctx.check_cancelled()?;
 
@@ -616,6 +620,91 @@ mod tests {
         assert_eq!(kept.film_base_rgb, Some([0.7, 0.5, 0.3]));
         assert_eq!(kept.film_base_confidence, None);
     }
+    /// The share of the centre's light that reaches (`x`, `y`): all of it in the middle, 85 % at
+    /// the border, the same for every colour.
+    fn dim_border(x: u32, y: u32) -> f32 {
+        let u = ((x as f32 + 0.5) / W as f32 * 2.0 - 1.0).abs();
+        let v = ((y as f32 + 0.5) / H as f32 * 2.0 - 1.0).abs();
+        1.0 - 0.15 * ((u.max(v) - 0.4) / 0.35).clamp(0.0, 1.0)
+    }
+
+    /// A roll with a flat field and one triplet of calibrated film with a rebate all round, which
+    /// reads about 0.93 on the sensor where the light is dim and `clear` once divided by the flat
+    /// field, in every channel.
+    fn calibrated(label: &str, clear: f32) -> Setup {
+        let mut s = Setup::new(label, 1);
+        let data: Vec<f32> = (0..H)
+            .flat_map(|y| (0..W).flat_map(move |x| [dim_border(x, y); 3]))
+            .collect();
+        let paths = add_bare_light(&mut s, "a", &ImageF32::new(W, H, 3, data).unwrap());
+        attach(&s, &paths).unwrap();
+        let film = synthetic::negative(
+            1,
+            &Params {
+                width: W,
+                height: H,
+                base: [0.8; 3],
+                rebate: [10; 4],
+                pattern: Pattern::Blobs,
+                ..Params::default()
+            },
+        )
+        .unwrap()
+        .image;
+        // The fake camera records 0.9 of what it is given.
+        let data = film.data.iter().enumerate().map(|(i, value)| {
+            let pixel = (i / 3) as u32;
+            value / 0.8 * clear * dim_border(pixel % W, pixel / W) / 0.9
+        });
+        let seen = ImageF32::new(W, H, 3, data.collect()).unwrap();
+        for (lit, path) in s.files.clone().into_iter().enumerate() {
+            s.fake.0.insert(path, Ok(exposure(&seen, lit)));
+        }
+        s
+    }
+
+    fn assert_base_is(s: &Setup, clear: f32, context: &str) {
+        let roll = s.lib().read(|c| c.get_roll(s.roll)).unwrap();
+        let base = roll.film_base_rgb.unwrap();
+        for value in base {
+            assert!(
+                (value / clear - 1.0).abs() <= 0.01,
+                "{context} {clear}: {base:?}"
+            );
+        }
+        assert!(!roll.film_base_uncertain(), "{context} {clear}: {base:?}");
+    }
+
+    #[test]
+    fn calibrated_clear_film_behind_a_flat_field_is_the_base_of_an_imported_triplet() {
+        for clear in [1.03, 1.09] {
+            let s = calibrated("flat-clear", clear);
+
+            let id = run(&s, &s.files).unwrap().frames[0];
+            assert_base_is(&s, clear, "imported");
+
+            // Develop measures the same base on its own copy of the frame.
+            crate::services::roll_frame::roll_set_film_base(s.lib(), s.roll, None).unwrap();
+            let develop = DevelopService::default();
+            let found = develop.analyze(s.lib(), id, None).unwrap();
+            for value in found.base_rgb {
+                assert!((value / clear - 1.0).abs() <= 0.01, "{:?}", found.base_rgb);
+            }
+
+            // And so does measuring again after a flat field.
+            s.lib()
+                .write(|c| {
+                    let mut roll = c.get_roll(s.roll)?;
+                    roll.film_base_rgb = Some([0.5; 3]);
+                    roll.film_base_confidence = Some(0.9);
+                    c.update_roll(&roll)
+                })
+                .unwrap();
+            assert!(crate::services::flat_field::remeasure_roll_base(s.lib(), s.roll).unwrap());
+            assert_base_is(&s, clear, "measured again");
+        }
+    }
+
     #[test]
     fn three_triplets_become_three_frames_with_three_single_channel_originals_each() {
         let s = Setup::new("three", 3);
@@ -1056,5 +1145,44 @@ mod tests {
             .unwrap()
             .files
             .is_empty());
+    }
+
+    #[test]
+    fn a_black_triplet_and_one_of_carrier_only_are_imported_all_the_same() {
+        let mut s = Setup::new("no-base", 2);
+        for (frame, value) in [0.0, 0.012].into_iter().enumerate() {
+            let negative = ImageF32::new(W, H, 3, vec![value; (W * H * 3) as usize]).unwrap();
+            for lit in 0..3 {
+                let path = s.files[frame * 3 + lit].clone();
+                s.fake.0.insert(path, Ok(exposure(&negative, lit)));
+            }
+        }
+        let result = run(&s, &s.files).unwrap();
+        assert_eq!(result.frames.len(), 2);
+        assert!(result.skipped.is_empty());
+        assert!(result.base_is_guess);
+        for id in result.frames {
+            assert!(s.lib().read(|c| c.load_recipe(id)).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn a_base_that_cannot_be_measured_again_is_kept() {
+        let s = Setup::new("flat-fail", 1);
+        let result = run(&s, &s.files).unwrap();
+        let before = s.lib().read(|c| c.get_roll(s.roll)).unwrap();
+        assert!(before.film_base_confidence.is_some());
+        // The first frame's red original goes missing.
+        let sources = s.lib().read(|c| c.sources_of(result.frames[0])).unwrap();
+        let red = sources.iter().find(|f| f.role == SourceRole::R).unwrap();
+        let red = s.lib().resolve(Path::new(&red.rel_path)).unwrap();
+        std::fs::rename(&red, red.with_extension("gone")).unwrap();
+
+        assert!(crate::services::flat_field::remeasure_roll_base(s.lib(), s.roll).is_err());
+        let after = s.lib().read(|c| c.get_roll(s.roll)).unwrap();
+        assert_eq!(
+            (after.film_base_rgb, after.film_base_confidence),
+            (before.film_base_rgb, before.film_base_confidence)
+        );
     }
 }

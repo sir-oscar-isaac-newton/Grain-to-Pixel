@@ -458,6 +458,8 @@ fn synthetic_cases(sink: &mut Sink) {
             rgb: Arc::new(s.image.clone()),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         for strength in [Strength::Neutral, Strength::Steep, Strength::StrongMixer] {
@@ -551,6 +553,8 @@ fn real_cases(sink: &mut Sink) {
             rgb: load(&path),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let auto = analyze(&input).unwrap().auto_recipe;

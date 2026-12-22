@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use gtp_core::recipe::Geometry;
-use gtp_core::{AppError, FilmFormat, FilmType, Look, Recipe, Roll};
+use gtp_core::{AppError, FilmFormat, FilmType, ImageF32, Look, Recipe, Roll};
 use gtp_negative::{
-    auto_film_base, auto_levels, auto_levels_combined, detect_frame_with, normalize, BaseEstimate,
-    FrameDetection, FrameHint, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE,
+    auto_film_base_lit, auto_levels, auto_levels_combined, detect_frame_with, normalize,
+    BaseEstimate, FrameDetection, FrameHint, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE,
+    MIN_CONFIDENCE, REBATE_TOLERANCE,
 };
 
 use gtp_edit::BalanceMethod;
@@ -19,7 +20,8 @@ use super::{RenderTarget, PREVIEW_EDGE};
 pub struct Analysis {
     /// The detected frame and its confidence (the full frame when not confident).
     pub frame: FrameDetection,
-    /// The film base used: the roll's (confidence 1) or measured on this scan.
+    /// The film base used: the roll's (confidence 1) or measured on this scan (confidence 0 when
+    /// the scan has no rebate and the base is a guess).
     pub base: BaseEstimate,
     /// True when the base came from the roll.
     pub base_from_roll: bool,
@@ -45,8 +47,8 @@ pub fn apply_balance_axes(recipe: &mut Recipe, axes: [f32; 3]) {
 }
 
 /// Analyzes a scan on a [`PREVIEW_EDGE`] proxy: film base (the roll's, or measured), frame
-/// detection on the base-normalized scan, auto levels on the cropped frame, then a render of the
-/// resulting recipe for the histogram.
+/// detection (see `find_frame`), auto levels on the cropped frame normalized by the base used, then
+/// a render of the resulting recipe for the histogram.
 pub fn analyze(input: &PipelineInput) -> Result<Analysis, AppError> {
     analyze_with(input, None)
 }
@@ -166,6 +168,68 @@ pub fn analyze_for_film(
     analyze_inner(input, hint, look, percentiles, balance, axes, film_type)
 }
 
+/// The film base the scan is normalized by for frame detection. Detection compares with fixed
+/// levels (rebate about 1, carrier about 0), so it takes the frame's `own` measurement: a wrong
+/// base of the roll cannot move the crop. A frame without a rebate only has a guess (confidence
+/// 0), the bright end of its film, which says nothing against a base that is at least as bright:
+/// then the `used` base is kept. Film brighter than the `used` base by more than the rebate
+/// tolerance shows that base is too dark for this frame, and the guess is taken.
+fn detection_base(own: BaseEstimate, used: [f32; 3]) -> [f32; 3] {
+    let too_dark = own
+        .rgb
+        .iter()
+        .zip(used)
+        .any(|(film, base)| *film > base * (1.0 + REBATE_TOLERANCE));
+    if own.confidence > 0.0 || too_dark {
+        own.rgb
+    } else {
+        used
+    }
+}
+
+/// Finds the frame on `proxy`, which `normalized` is normalized by the `used` base of. `own`
+/// measures the frame's own base; it is asked for only when it can change the answer.
+///
+/// Without a supplied base the used base is the frame's own. A trusted one is detected with first:
+/// bare light or sprocket holes in view would be read as the frame's own base. Only when it finds
+/// no frame is the own base tried, and taken when it does better. A supplied guess gives way to the
+/// frame's measurement (see `detection_base`).
+fn find_frame(
+    input: &PipelineInput,
+    proxy: &ImageF32,
+    normalized: &ImageF32,
+    used: [f32; 3],
+    hint: Option<FrameHint>,
+    own: impl Fn() -> Result<BaseEstimate, AppError>,
+) -> Result<FrameDetection, AppError> {
+    let with = |base: [f32; 3]| -> Result<FrameDetection, AppError> {
+        let mut scan = proxy.clone();
+        normalize(&mut scan, base)?;
+        detect_frame_with(&scan, hint)
+    };
+    if input.film_base.is_none() {
+        return detect_frame_with(normalized, hint);
+    }
+    if input.film_base_trusted {
+        let found = detect_frame_with(normalized, hint)?;
+        if found.confidence >= MIN_CONFIDENCE {
+            return Ok(found);
+        }
+        let other = with(own()?.rgb)?;
+        return Ok(if other.confidence > found.confidence {
+            other
+        } else {
+            found
+        });
+    }
+    let base = detection_base(own()?, used);
+    if base == used {
+        detect_frame_with(normalized, hint)
+    } else {
+        with(base)
+    }
+}
+
 fn analyze_inner(
     input: &PipelineInput,
     hint: Option<FrameHint>,
@@ -177,6 +241,7 @@ fn analyze_inner(
 ) -> Result<Analysis, AppError> {
     let black_and_white = film_type.is_black_and_white();
     let proxy = build_proxy(&input.rgb, PREVIEW_EDGE)?;
+    let own = || auto_film_base_lit(&proxy, input.light.as_deref());
     let (base, base_from_roll) = match input.film_base {
         Some(rgb) => (
             BaseEstimate {
@@ -185,12 +250,12 @@ fn analyze_inner(
             },
             true,
         ),
-        None => (auto_film_base(&proxy)?, false),
+        None => (own()?, false),
     };
 
     let mut normalized = proxy.clone();
     normalize(&mut normalized, base.rgb)?;
-    let frame = detect_frame_with(&normalized, hint)?;
+    let frame = find_frame(input, &proxy, &normalized, base.rgb, hint, own)?;
     let crop_only = Geometry {
         crop: frame.rect,
         ..Geometry::default()
@@ -234,6 +299,8 @@ fn analyze_inner(
         rgb: Arc::new(proxy),
         ir: None,
         film_base: input.film_base,
+        film_base_trusted: input.film_base_trusted,
+        light: None,
         full_long_edge: None,
     };
     let preview = render(&proxy_input, &auto_recipe, RenderTarget::Full)?;
@@ -254,9 +321,9 @@ mod tests {
     use gtp_core::recipe::{Mixer, Noise, SplitTone, Vignette};
     use gtp_core::testing::synthetic::{self, Params, Pattern, Synthetic};
     use gtp_core::ErrorCode;
-    use gtp_core::ImageF32;
 
     use super::*;
+    use crate::services::testkit::{sprocket_scan, SPROCKET_PICTURE};
 
     fn scan(width: u32, height: u32, rebate: u32) -> Synthetic {
         synthetic::negative(
@@ -277,6 +344,8 @@ mod tests {
             rgb: Arc::new(s.image.clone()),
             ir: None,
             film_base,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         }
     }
@@ -360,6 +429,8 @@ mod tests {
             rgb: Arc::new(camera_capture(base)),
             ir: None,
             film_base: Some(base),
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let plain = analyze(&input).unwrap();
@@ -657,12 +728,279 @@ mod tests {
         );
     }
 
+    /// A camera capture of a negative: `s` inside an opaque carrier 60 pixels wide on all four
+    /// sides that lets the share `stray` of the film base through, with a few hot pixels.
+    fn in_carrier(s: &Synthetic, stray: f32) -> PipelineInput {
+        const MARGIN: usize = 60;
+        let (w, h) = (s.image.width as usize, s.image.height as usize);
+        let (width, height) = (w + 2 * MARGIN, h + 2 * MARGIN);
+        let mut data = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let film = (MARGIN..MARGIN + w).contains(&x) && (MARGIN..MARGIN + h).contains(&y);
+                if (y * width + x) % 997 == 0 {
+                    data.extend([1.0; 3]);
+                } else if film {
+                    let at = ((y - MARGIN) * w + x - MARGIN) * 3;
+                    data.extend_from_slice(&s.image.data[at..at + 3]);
+                } else {
+                    data.extend(s.truth.base.map(|b| b * stray));
+                }
+            }
+        }
+        PipelineInput {
+            rgb: Arc::new(ImageF32::new(width as u32, height as u32, 3, data).unwrap()),
+            ir: None,
+            film_base: None,
+            film_base_trusted: false,
+            light: None,
+            full_long_edge: None,
+        }
+    }
+
+    fn blobs(rebate: u32) -> Synthetic {
+        synthetic::negative(
+            8,
+            &Params {
+                width: 480,
+                height: 360,
+                rebate: [rebate; 4],
+                pattern: Pattern::Blobs,
+                noise: 0.01,
+                ..Params::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn with_base(input: &PipelineInput, base: [f32; 3]) -> PipelineInput {
+        PipelineInput {
+            film_base: Some(base),
+            ..input.clone()
+        }
+    }
+
+    fn rendered(input: &PipelineInput, a: &Analysis) -> ImageF32 {
+        render(input, &a.auto_recipe, RenderTarget::Full).unwrap()
+    }
+
+    /// The spread of the green channel: its 90th minus its 10th percentile.
+    fn spread(image: &ImageF32) -> f32 {
+        let mut green: Vec<f32> = image.data.as_chunks::<3>().0.iter().map(|p| p[1]).collect();
+        green.sort_unstable_by(f32::total_cmp);
+        green[green.len() * 9 / 10] - green[green.len() / 10]
+    }
+
+    #[test]
+    fn a_capture_with_carrier_and_stray_light_never_comes_out_flat() {
+        for stray in [0.0, 0.01, 0.03, 0.05] {
+            for rebate in [16, 0] {
+                let s = blobs(rebate);
+                let input = in_carrier(&s, stray);
+                let a = analyze(&input).unwrap();
+                let context = format!("stray {stray}, rebate {rebate}: {:?}", a.base);
+                // Without a rebate the dim background of the picture can be read as one, which the
+                // points make up for: only the picture is checked then.
+                if rebate > 0 {
+                    for c in 0..3 {
+                        let error = (a.base.rgb[c] / s.truth.base[c] - 1.0).abs();
+                        assert!(error <= 0.01, "{context}");
+                    }
+                }
+                let image = rendered(&input, &a);
+                assert!(spread(&image) > 0.2, "{context}: {}", spread(&image));
+            }
+        }
+    }
+
+    #[test]
+    fn a_wrong_roll_base_moves_neither_the_crop_nor_the_picture() {
+        let hint = FrameHint {
+            aspect: 4.0 / 3.0,
+            size: None,
+        };
+        for rebate in [16, 0] {
+            let s = blobs(rebate);
+            let input = in_carrier(&s, 0.03);
+            let good = with_base(&input, s.truth.base);
+            let want = analyze_with(&good, Some(hint)).unwrap();
+            let picture = rendered(&good, &want);
+            assert!(spread(&picture) > 0.2);
+            for factor in [0.5, 0.1, 0.01, 0.0001] {
+                let bad = with_base(&input, s.truth.base.map(|b| b * factor));
+                let a = analyze_with(&bad, Some(hint)).unwrap();
+                assert_eq!(
+                    a.base.rgb,
+                    s.truth.base.map(|b| b * factor),
+                    "used as given"
+                );
+                assert_eq!(a.frame, want.frame, "rebate {rebate}, base x{factor}");
+                let worst = rendered(&bad, &a)
+                    .data
+                    .iter()
+                    .zip(&picture.data)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0, f32::max);
+                // Hot pixels are far above white; the difference is relative there.
+                assert!(worst < 2e-3, "rebate {rebate}, base x{factor}: {worst}");
+            }
+        }
+    }
+
+    const CAMERA_BASE: [f32; 3] = [0.76, 0.475, 0.304];
+    /// Unclipped bare light: what a carrier's opening or a sprocket hole reads.
+    const BARE: f32 = 0.95;
+
+    /// A 600 x 400 frame without a carrier: a picture of patches inside `picture` (x, y, width,
+    /// height in pixels), and `outside` everywhere else.
+    fn frame_in(picture: [usize; 4], outside: impl Fn(usize, usize) -> [f32; 3]) -> PipelineInput {
+        let [left, top, width, height] = picture;
+        let mut data = Vec::with_capacity(600 * 400 * 3);
+        for y in 0..400usize {
+            for x in 0..600usize {
+                if (left..left + width).contains(&x) && (top..top + height).contains(&y) {
+                    let density = 0.2 + 0.1 * ((x / 12 * 7 + y / 12 * 3) % 14) as f32;
+                    data.extend(CAMERA_BASE.map(|b| b * 10f32.powf(-density)));
+                } else {
+                    data.extend(outside(x, y));
+                }
+            }
+        }
+        PipelineInput {
+            rgb: Arc::new(ImageF32::new(600, 400, 3, data).unwrap()),
+            ir: None,
+            film_base: None,
+            film_base_trusted: false,
+            light: None,
+            full_long_edge: None,
+        }
+    }
+
+    fn with_sprocket_holes() -> (PipelineInput, [f32; 4]) {
+        let input = PipelineInput {
+            rgb: Arc::new(sprocket_scan()),
+            ..frame_in([0; 4], |_, _| [0.0; 3])
+        };
+        (input, SPROCKET_PICTURE)
+    }
+
+    /// A scan whose film is narrower than the opening, with bare light beside it.
+    fn with_bare_light() -> (PipelineInput, [f32; 4]) {
+        let input = frame_in([28, 28, 544, 344], |x, y| {
+            if (12..588).contains(&x) && (12..388).contains(&y) {
+                CAMERA_BASE
+            } else {
+                [BARE; 3]
+            }
+        });
+        let edges = [28.0 / 600.0, 28.0 / 400.0, 572.0 / 600.0, 372.0 / 400.0];
+        (input, edges)
+    }
+
+    fn assert_crop(a: &Analysis, edges: [f32; 4], context: &str) {
+        let r = a.frame.rect;
+        let got = [r.x, r.y, r.x + r.w, r.y + r.h];
+        for (got, want) in got.iter().zip(edges) {
+            assert!((got - want).abs() <= 0.01, "{context}: {r:?} vs {edges:?}");
+        }
+    }
+
+    fn trusting(input: &PipelineInput, base: [f32; 3]) -> PipelineInput {
+        PipelineInput {
+            film_base: Some(base),
+            film_base_trusted: true,
+            ..input.clone()
+        }
+    }
+
+    #[test]
+    fn a_trusted_base_finds_the_frame_with_sprocket_holes_or_bare_light_in_view() {
+        for (name, (input, edges)) in [
+            ("sprocket holes", with_sprocket_holes()),
+            ("bare light", with_bare_light()),
+        ] {
+            let a = analyze(&trusting(&input, CAMERA_BASE)).unwrap();
+            assert_crop(&a, edges, name);
+        }
+    }
+
+    #[test]
+    fn a_trusted_base_that_finds_no_frame_gives_way_to_the_frames_own() {
+        let s = scan(600, 400, 40);
+        let wrong = s.truth.base.map(|b| b * 0.05);
+        let a = analyze(&trusting(&input_of(&s, None), wrong)).unwrap();
+        assert_eq!(a.base.rgb, wrong, "used as given");
+        assert_frame_matches(&s, &a);
+    }
+
+    #[test]
+    fn a_guess_twenty_times_too_dark_cannot_move_the_crop() {
+        let s = blobs(16);
+        let input = in_carrier(&s, 0.03);
+        let want = analyze(&input).unwrap().frame;
+        let a = analyze(&with_base(&input, s.truth.base.map(|b| b * 0.05))).unwrap();
+        assert_eq!(a.frame, want);
+    }
+
+    #[test]
+    fn detection_takes_the_frames_own_base_unless_it_is_a_guess_the_given_one_covers() {
+        let used = [0.8, 0.5, 0.3];
+        let own = |rgb: [f32; 3], confidence: f32| BaseEstimate { rgb, confidence };
+        // A measured rebate counts, whether the given base is darker or brighter.
+        assert_eq!(
+            detection_base(own([0.4, 0.3, 0.2], 0.1), used),
+            [0.4, 0.3, 0.2]
+        );
+        assert_eq!(
+            detection_base(own([0.9, 0.6, 0.4], 0.9), used),
+            [0.9, 0.6, 0.4]
+        );
+        // A guess no brighter than the given base does not speak against it.
+        assert_eq!(detection_base(own([0.4, 0.3, 0.2], 0.0), used), used);
+        assert_eq!(detection_base(own([0.82, 0.5, 0.3], 0.0), used), used);
+        // Film brighter than the given base: that base is too dark.
+        assert_eq!(
+            detection_base(own([0.4, 0.6, 0.2], 0.0), used),
+            [0.4, 0.6, 0.2]
+        );
+    }
+
+    #[test]
+    fn an_image_without_a_measurable_base_is_analyzed_all_the_same() {
+        for value in [0.0, 1.0, f32::NAN, f32::INFINITY] {
+            let image = ImageF32::new(200, 150, 3, vec![value; 200 * 150 * 3]).unwrap();
+            let input = PipelineInput {
+                rgb: Arc::new(image),
+                ir: None,
+                film_base: None,
+                film_base_trusted: false,
+                light: None,
+                full_long_edge: None,
+            };
+            for film_type in [FilmType::ColorNegative, FilmType::BwSilver] {
+                let a = analyze_for_film(
+                    &input,
+                    None,
+                    Look::Neutral,
+                    BalanceMethod::Off,
+                    None,
+                    film_type,
+                )
+                .unwrap();
+                assert_eq!(a.base.confidence, 0.0, "{value}");
+                assert!(a.base.rgb.iter().all(|v| v.is_finite() && *v > 0.0));
+            }
+        }
+    }
+
     #[test]
     fn a_non_rgb_scan_is_rejected() {
         let gray = PipelineInput {
             rgb: Arc::new(ImageF32::zeros(8, 8, 1).unwrap()),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         assert_eq!(analyze(&gray).unwrap_err().code, ErrorCode::InvalidInput);
@@ -689,6 +1027,8 @@ mod tests {
             rgb: Arc::new(big),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let start = std::time::Instant::now();

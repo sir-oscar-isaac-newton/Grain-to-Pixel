@@ -23,10 +23,10 @@ use crate::context::ThumbnailRequester;
 use crate::jobs::LibraryEvents;
 use crate::library_fs::flat_field_rel;
 use crate::services::capture_levels::exposure_from_exif;
-use crate::services::develop::read_scan;
+use crate::services::develop::{applied_light, read_scan};
 use crate::services::library::Library;
 use crate::services::roll_frame::{
-    ensure_roll_base_from_image, remove_in_library, roll_set_film_base,
+    ensure_roll_base, measure_film_base, remove_in_library, roll_set_film_base,
 };
 use crate::services::triplets::triplet_group;
 
@@ -419,6 +419,13 @@ pub fn apply_flat_field(image: &mut ImageF32, flat: &FlatField) -> Result<bool, 
     Ok(true)
 }
 
+/// The grid of `flat` as a picture, which is how the film base finder takes the light of a frame
+/// that [`apply_flat_field`] divided by it (it judges clipping on what the sensor recorded).
+/// `None` for a flat field whose grid does not fit its size, which is never applied.
+pub fn flat_field_light(flat: &FlatField) -> Option<ImageF32> {
+    ImageF32::new(flat.grid_w, flat.grid_h, 3, flat.light.clone()).ok()
+}
+
 /// The flat field of three bare-light exposures (red, green, blue, in that order) decoded by
 /// `decoder`, without a roll: what [`flat_field_attach`] stores.
 pub fn flat_field_from_exposures(
@@ -788,21 +795,27 @@ pub fn after_flat_field_change(
 
 /// After a flat field was attached or removed: an automatic film base of the roll was measured on
 /// frames as they were, so it is measured again from the roll's first frame as it is loaded now.
-/// A base picked by hand is left alone. True when it was measured again.
+/// A base picked by hand is left alone. True when it was measured again. When the measuring fails,
+/// the roll keeps the base it had. The frames' points are not moved: the flat field changed the
+/// pixels, so there is no "same picture" to keep.
 pub fn remeasure_roll_base(library: &Library, roll: RollId) -> Result<bool, AppError> {
     let current = library.read(|c| c.get_roll(roll))?;
     if current.film_base_rgb.is_none() || current.film_base_confidence.is_none() {
         return Ok(false);
     }
-    roll_set_film_base(library, roll, None)?;
     let first = library.read(|c| Ok(c.list_frames(roll)?.into_iter().next()))?;
     let Some(frame) = first else {
+        // No frame to measure: the next one imported measures it.
+        roll_set_film_base(library, roll, None)?;
         return Ok(true);
     };
     let (sources, flat) =
         library.read(|c| Ok((c.sources_of(frame.id)?, c.get_flat_field(roll)?)))?;
     let image = read_scan(library, &sources, flat.as_ref())?;
-    ensure_roll_base_from_image(library, roll, &image)?;
+    let light = applied_light(&sources, flat.as_ref(), &image);
+    let estimate = measure_film_base(&image, light.as_deref())?;
+    roll_set_film_base(library, roll, None)?;
+    ensure_roll_base(library, roll, estimate)?;
     Ok(true)
 }
 

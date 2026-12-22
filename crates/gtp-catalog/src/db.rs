@@ -7,6 +7,8 @@ use gtp_core::{AppError, ErrorCode};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use rusqlite_migration::{Migrations, M};
 
+use crate::replaced::ReplacedBases;
+
 /// Forward-only migrations; the database's `user_version` is the number applied.
 const MIGRATION_SQL: [&str; 12] = [
     include_str!("../migrations/0001_init.sql"),
@@ -47,6 +49,8 @@ pub struct Catalog {
     path: PathBuf,
     recovered: bool,
     writer: bool,
+    /// Film bases replaced since this catalog was opened (ADR 0024).
+    pub(crate) replaced_bases: ReplacedBases,
 }
 
 /// The backup written before migrating from schema `version`.
@@ -113,6 +117,7 @@ impl Catalog {
             path: path.to_path_buf(),
             recovered: false,
             writer: true,
+            replaced_bases: ReplacedBases::default(),
         };
         if catalog.meta_get(SESSION_OPEN_KEY)?.as_deref() == Some("1") {
             catalog.recovered = true;
@@ -147,6 +152,7 @@ impl Catalog {
             path: path.to_path_buf(),
             recovered: false,
             writer: false,
+            replaced_bases: ReplacedBases::default(),
         })
     }
 

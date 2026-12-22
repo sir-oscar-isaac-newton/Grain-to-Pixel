@@ -1,24 +1,12 @@
 //! Film-base measurement (docs/specification.md section 4.2, "Film base").
 //!
 //! The film base is the colour of unexposed film: the brightest thing on a negative. It is read
-//! from the rebate, either where the user points ([`sample_film_base`]) or automatically from the
-//! border of the scan ([`auto_film_base`]), and combined over a roll with [`roll_base`]. Every
-//! measurement uses medians, so a few specks of dust or hot pixels cannot move the result.
+//! from the rebate, either where the user points ([`sample_film_base`]) or automatically along the
+//! border of the film area ([`crate::auto_film_base`]), and combined over a roll with
+//! [`roll_base`]. Every measurement uses medians, so a few specks of dust or hot pixels cannot
+//! move the result.
 
 use gtp_core::{AppError, ErrorCode, ImageF32};
-
-/// Width of the border strips used by [`auto_film_base`], as a fraction of the shorter side.
-const STRIP_FRACTION: f32 = 0.02;
-/// The interior is sampled on a grid of at most about this many pixels.
-const MAX_INTERIOR_SAMPLES: u64 = 100_000;
-/// A strip whose median absolute deviation reaches this fraction of its median counts as not
-/// uniform at all.
-const SPREAD_LIMIT: f32 = 0.25;
-/// A border this much brighter than the interior counts as fully separated from the picture.
-const FULL_SEPARATION: f32 = 0.5;
-/// A pixel whose brightest channel is below this fraction of the image's bright end (its 99th
-/// percentile) is the black of a carrier, not film, and is left out of the automatic measurement.
-const BLACK_FRACTION: f32 = 0.02;
 
 /// A rectangle of pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,72 +107,8 @@ fn medians_and_spread(mut samples: [Vec<f32>; 3]) -> Option<([f32; 3], [f32; 3])
     Some((medians, spreads))
 }
 
-/// [`channel_samples`] without the pixels whose brightest channel is at or below `cutoff`.
-fn lit_samples(image: &ImageF32, rect: Rect, step: u32, cutoff: f32) -> [Vec<f32>; 3] {
-    let mut samples: [Vec<f32>; 3] = Default::default();
-    let width = image.width as usize;
-    let step = step.max(1) as usize;
-    for y in (rect.y..rect.y + rect.h).step_by(step) {
-        for x in (rect.x..rect.x + rect.w).step_by(step) {
-            let at = (y as usize * width + x as usize) * 3;
-            if let Some(&[r, g, b]) = image
-                .data
-                .get(at..at + 3)
-                .and_then(|s| <&[f32; 3]>::try_from(s).ok())
-            {
-                if r.max(g).max(b) <= cutoff {
-                    continue;
-                }
-                for (channel, value) in samples.iter_mut().zip([r, g, b]) {
-                    if value.is_finite() {
-                        channel.push(value);
-                    }
-                }
-            }
-        }
-    }
-    samples
-}
-
-/// The level at or below which a pixel counts as carrier black: [`BLACK_FRACTION`] of the 99th
-/// percentile of the brightest channel, over a grid of at most about [`MAX_INTERIOR_SAMPLES`]
-/// pixels. 0 when the image has nothing bright to compare with.
-fn black_cutoff(image: &ImageF32) -> f32 {
-    let step = ((f64::from(image.width) * f64::from(image.height) / MAX_INTERIOR_SAMPLES as f64)
-        .sqrt()
-        .ceil() as usize)
-        .max(1);
-    let width = image.width as usize;
-    let mut brightest: Vec<f32> = Vec::new();
-    for y in (0..image.height as usize).step_by(step) {
-        for x in (0..width).step_by(step) {
-            let at = (y * width + x) * 3;
-            if let Some(px) = image.data.get(at..at + 3) {
-                let top = px.iter().copied().fold(f32::MIN, f32::max);
-                if top.is_finite() {
-                    brightest.push(top);
-                }
-            }
-        }
-    }
-    if brightest.is_empty() {
-        return 0.0;
-    }
-    brightest.sort_unstable_by(f32::total_cmp);
-    let p99 = brightest[(brightest.len() - 1) * 99 / 100];
-    if p99 > 0.0 {
-        p99 * BLACK_FRACTION
-    } else {
-        0.0
-    }
-}
-
 fn is_usable_base(rgb: [f32; 3]) -> bool {
     rgb.iter().all(|v| v.is_finite() && *v > 0.0)
-}
-
-fn mean(rgb: [f32; 3]) -> f32 {
-    (rgb[0] + rgb[1] + rgb[2]) / 3.0
 }
 
 /// The film base from a user-chosen area of the rebate: the per-channel median of the area.
@@ -201,93 +125,6 @@ pub fn sample_film_base(image: &ImageF32, region: Rect) -> Result<[f32; 3], AppE
         ));
     }
     Ok(rgb)
-}
-
-/// Measures the film base from the border of the scan.
-///
-/// Takes a thin strip along each of the four edges, computes its per-channel median and keeps the
-/// brightest strip, because unexposed film is brighter than any picture content. The confidence
-/// combines how uniform that strip is with how much brighter it is than the interior of the
-/// picture. A scan cropped so tightly that it has no rebate gets a low confidence. Carrier black
-/// (see [BLACK_FRACTION]) is not film and is ignored, so opaque margins of a camera capture cannot
-/// win a strip or pull its spread up.
-pub fn auto_film_base(image: &ImageF32) -> Result<BaseEstimate, AppError> {
-    require_rgb(image)?;
-    let (width, height) = (image.width, image.height);
-    let shorter = width.min(height);
-    let strip = ((shorter as f32 * STRIP_FRACTION).round() as u32).clamp(1, shorter);
-    let cutoff = black_cutoff(image);
-
-    let strips = [
-        Rect {
-            x: 0,
-            y: 0,
-            w: strip,
-            h: height,
-        },
-        Rect {
-            x: width - strip,
-            y: 0,
-            w: strip,
-            h: height,
-        },
-        Rect {
-            x: 0,
-            y: 0,
-            w: width,
-            h: strip,
-        },
-        Rect {
-            x: 0,
-            y: height - strip,
-            w: width,
-            h: strip,
-        },
-    ];
-    let best = strips
-        .into_iter()
-        .filter_map(|rect| medians_and_spread(lit_samples(image, rect, 1, cutoff)))
-        .filter(|(rgb, _)| is_usable_base(*rgb))
-        .max_by(|a, b| mean(a.0).total_cmp(&mean(b.0)))
-        .ok_or_else(|| {
-            invalid(
-                "No part of the border looks like film base.",
-                format!("{width}x{height}"),
-            )
-        })?;
-    let (rgb, spread) = best;
-
-    let relative_spread = (0..3).map(|c| spread[c] / rgb[c]).fold(0.0, f32::max);
-    let uniformity = 1.0 - (relative_spread / SPREAD_LIMIT).clamp(0.0, 1.0);
-
-    let interior = if width > 2 * strip && height > 2 * strip {
-        let (w, h) = (width - 2 * strip, height - 2 * strip);
-        let step = ((f64::from(w) * f64::from(h) / MAX_INTERIOR_SAMPLES as f64)
-            .sqrt()
-            .ceil() as u32)
-            .max(1);
-        let rect = Rect {
-            x: strip,
-            y: strip,
-            w,
-            h,
-        };
-        medians_and_spread(lit_samples(image, rect, step, cutoff)).map(|(m, _)| mean(m))
-    } else {
-        None
-    };
-    let separation = match interior {
-        Some(inside) if inside > 0.0 => {
-            ((mean(rgb) / inside - 1.0) / FULL_SEPARATION).clamp(0.0, 1.0)
-        }
-        Some(_) => 1.0,
-        None => 0.0,
-    };
-
-    Ok(BaseEstimate {
-        rgb,
-        confidence: (uniformity * separation).clamp(0.0, 1.0),
-    })
 }
 
 /// Combines the film bases measured on the frames of a roll: the per-channel median, so one
@@ -317,6 +154,7 @@ mod tests {
     use gtp_core::testing::synthetic::{self, Params, Pattern, Synthetic};
 
     use super::*;
+    use crate::auto_film_base;
 
     fn scan(seed: u64, params: &Params) -> Synthetic {
         synthetic::negative(seed, params).unwrap()
@@ -409,15 +247,6 @@ mod tests {
     }
 
     #[test]
-    fn there_is_no_cutoff_without_anything_bright_to_compare_with() {
-        let flat = ImageF32::new(20, 20, 3, vec![0.0; 20 * 20 * 3]).unwrap();
-        assert_eq!(black_cutoff(&flat), 0.0);
-        let s = scan(13, &Params::default());
-        let brightest = s.image.data.iter().copied().fold(0.0, f32::max);
-        assert!(black_cutoff(&s.image) < brightest * 0.05);
-    }
-
-    #[test]
     fn the_default_small_synthetic_image_also_works() {
         let s = scan(1, &Params::default());
         assert_within(auto_film_base(&s.image).unwrap().rgb, s.truth.base, 0.01);
@@ -469,17 +298,15 @@ mod tests {
     }
 
     #[test]
-    fn an_all_black_or_non_finite_border_is_an_error() {
+    fn an_all_black_or_non_finite_image_gets_a_guess_instead_of_an_error() {
         let black = ImageF32::zeros(20, 20, 3).unwrap();
-        assert_eq!(
-            auto_film_base(&black).unwrap_err().code,
-            ErrorCode::InvalidInput
-        );
         let nan = ImageF32::new(4, 4, 3, vec![f32::NAN; 48]).unwrap();
-        assert_eq!(
-            auto_film_base(&nan).unwrap_err().code,
-            ErrorCode::InvalidInput
-        );
+        let large_black = ImageF32::zeros(200, 150, 3).unwrap();
+        for image in [black, nan, large_black] {
+            let estimate = auto_film_base(&image).unwrap();
+            assert_eq!(estimate.confidence, 0.0);
+            assert_eq!(estimate.rgb, [1.0; 3]);
+        }
     }
 
     #[test]

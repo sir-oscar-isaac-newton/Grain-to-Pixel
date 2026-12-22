@@ -1,19 +1,48 @@
 //! Recording an imported frame: the frame, its original files, its starting recipe and its search
 //! text in one transaction, so a frame is never in the catalog without its sources.
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension, Transaction};
 
-use gtp_core::{AppError, ErrorCode, Frame, FrameKind, Recipe, SourceFile};
+use gtp_core::recipe::BaseSource;
+use gtp_core::{AppError, ErrorCode, Frame, FrameKind, Recipe, RollId, SourceFile};
 
 use super::source::role_text;
 use super::{check_len, MAX_NOTE_CHARS, NOW};
 use crate::db::db_error;
 use crate::{fts, Catalog};
 
+/// Moves a new frame's recipe to the roll's film base as it is now. The frame was analyzed before
+/// this transaction, and another import may have replaced the base since: the frame was not in the
+/// catalog then, so it was not moved with the others (ADR 0024).
+fn fit_to_roll_base(
+    tx: &Transaction<'_>,
+    roll: RollId,
+    recipe: &mut Recipe,
+) -> Result<(), AppError> {
+    if recipe.base.source != BaseSource::Roll {
+        return Ok(());
+    }
+    let base: Option<[Option<f32>; 3]> = tx
+        .query_row(
+            "SELECT film_base_r, film_base_g, film_base_b FROM roll WHERE id = ?1",
+            [roll.to_string()],
+            |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]),
+        )
+        .optional()
+        .map_err(db_error)?;
+    if let Some([Some(r), Some(g), Some(b)]) = base {
+        if recipe.base.rgb != [r, g, b] {
+            recipe.move_to_base(recipe.base.rgb, [r, g, b]);
+        }
+    }
+    Ok(())
+}
+
 impl Catalog {
     /// Adds an imported frame as the next frame of its roll (`index_in_roll` is chosen here, so
-    /// two imports into one roll never collide), with its sources and starting recipe. The frame
-    /// is not marked edited. Returns the stored frame.
+    /// two imports into one roll never collide), with its sources and starting recipe. A recipe
+    /// that takes its base from the roll is stored fitted to the roll's base of this moment. The
+    /// frame is not marked edited. Returns the stored frame.
     pub fn insert_imported_frame(
         &mut self,
         frame: &Frame,
@@ -94,7 +123,6 @@ impl Catalog {
         if sources.iter().any(|s| s.frame_id != frame.id) {
             return Err(AppError::internal("a source file belongs to another frame"));
         }
-        let json = serde_json::to_string(recipe).map_err(AppError::internal)?;
         let kind = match frame.kind {
             FrameKind::ScanRgbIr => "ScanRgbIr",
             FrameKind::RgbTriplet => "RgbTriplet",
@@ -145,6 +173,9 @@ impl Catalog {
             )
             .map_err(db_error)?;
         }
+        let mut recipe = recipe.clone();
+        fit_to_roll_base(&tx, frame.roll_id, &mut recipe)?;
+        let json = serde_json::to_string(&recipe).map_err(AppError::internal)?;
         tx.execute(
             &format!(
                 "INSERT INTO recipe(frame_id, schema_v, json, updated_at) VALUES (?1, ?2, ?3, {NOW})"

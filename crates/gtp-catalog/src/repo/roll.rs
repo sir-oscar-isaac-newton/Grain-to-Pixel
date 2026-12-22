@@ -1,10 +1,13 @@
 //! Rolls. Changing a roll rewrites the search text of all its frames.
 
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 
 use gtp_core::model::{check_iso, check_shot_range, FILM_BASE_MIN_CONFIDENCE};
-use gtp_core::{AppError, BaseChange, ExposureInfo, FilmFormat, FilmType, FrameSize, Roll, RollId};
+use gtp_core::{
+    AppError, BaseChange, ExposureInfo, FilmFormat, FilmType, FrameId, FrameSize, Roll, RollId,
+};
 
+use super::recipe::move_recipes_to_base;
 use super::{check_len, clean_name, clean_optional, not_found, parse_col, MAX_NOTE_CHARS, NOW};
 use crate::db::db_error;
 use crate::{fts, Catalog};
@@ -117,6 +120,10 @@ fn validated(roll: &Roll) -> Result<Roll, AppError> {
     })
 }
 
+/// The roll after a base was offered, what happened to its base, and the frames whose recipe could
+/// not be read with the reason.
+type BaseReport = (Roll, BaseChange, Vec<(FrameId, AppError)>);
+
 impl Catalog {
     /// Adds a roll; `created_at` is set by the catalog. Returns the stored roll.
     pub fn insert_roll(&mut self, roll: &Roll) -> Result<Roll, AppError> {
@@ -154,43 +161,78 @@ impl Catalog {
     }
 
     /// Stores `rgb` as the roll's film base when the roll has none yet, or when its base is an
-    /// automatic one of low confidence (below [`FILM_BASE_MIN_CONFIDENCE`]) and this one is not. A
-    /// base set by hand (no confidence) or a confident one is never overwritten. Returns the roll as
-    /// stored and what happened. Safe against two imports racing: the check and the write are one
-    /// statement.
+    /// automatic one of low confidence (below [`FILM_BASE_MIN_CONFIDENCE`]) and this one is more
+    /// confident. A base set by hand (no confidence) or a confident one is never overwritten.
+    /// Returns the roll as stored and what happened.
+    ///
+    /// When a base is replaced, every frame of the roll whose recipe takes the base from the roll
+    /// gets its black and white points moved with it, so it looks as before (ADR 0024). Those
+    /// frames are not marked edited. All of this is one transaction, so two imports racing each
+    /// other cannot leave a frame behind.
     pub fn improve_roll_film_base(
         &mut self,
         id: RollId,
         rgb: [f32; 3],
         confidence: Option<f32>,
     ) -> Result<(Roll, BaseChange), AppError> {
+        let (roll, change, _) = self.improve_roll_film_base_reporting(id, rgb, confidence)?;
+        Ok((roll, change))
+    }
+
+    /// [`Catalog::improve_roll_film_base`], also giving the frames whose recipe could not be read
+    /// (made by a newer version) and so was left as it is, with the reason.
+    pub fn improve_roll_film_base_reporting(
+        &mut self,
+        id: RollId,
+        rgb: [f32; 3],
+        confidence: Option<f32>,
+    ) -> Result<BaseReport, AppError> {
         check_base(Some(rgb), confidence)?;
-        let before = self.get_roll(id)?;
-        let changed = self
+        let tx = self
             .conn
-            .execute(
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let before = tx
+            .query_row(
+                &format!("SELECT {SELECT_COLUMNS} FROM roll WHERE id = ?1"),
+                [id.to_string()],
+                read,
+            )
+            .optional()
+            .map_err(db_error)?
+            .ok_or_else(|| not_found("roll", id))?;
+        let change = match (before.film_base_rgb, before.film_base_confidence) {
+            (None, _) => BaseChange::Set,
+            (Some(_), Some(stored))
+                if stored < FILM_BASE_MIN_CONFIDENCE
+                    && confidence.is_some_and(|new| new > stored) =>
+            {
+                BaseChange::Replaced
+            }
+            _ => BaseChange::Kept,
+        };
+        if change != BaseChange::Kept {
+            tx.execute(
                 "UPDATE roll SET film_base_r = ?2, film_base_g = ?3, film_base_b = ?4,
-                 film_base_confidence = ?5
-                 WHERE id = ?1 AND (
-                   film_base_r IS NULL OR film_base_g IS NULL OR film_base_b IS NULL
-                   OR (film_base_confidence IS NOT NULL AND film_base_confidence < ?6
-                       AND ?5 IS NOT NULL AND ?5 >= ?6))",
-                params![
-                    id.to_string(),
-                    rgb[0],
-                    rgb[1],
-                    rgb[2],
-                    confidence,
-                    FILM_BASE_MIN_CONFIDENCE
-                ],
+                 film_base_confidence = ?5 WHERE id = ?1",
+                params![id.to_string(), rgb[0], rgb[1], rgb[2], confidence],
             )
             .map_err(db_error)?;
-        let change = match (changed > 0, before.film_base_rgb.is_some()) {
-            (false, _) => BaseChange::Kept,
-            (true, false) => BaseChange::Set,
-            (true, true) => BaseChange::Replaced,
+        }
+        let replaced = before
+            .film_base_rgb
+            .filter(|_| change == BaseChange::Replaced);
+        let skipped = match replaced {
+            Some(old) => move_recipes_to_base(&tx, id, old, rgb)?,
+            None => Vec::new(),
         };
-        Ok((self.get_roll(id)?, change))
+        tx.commit().map_err(db_error)?;
+        match replaced {
+            Some(old) => self.replaced_bases.record(id, old, rgb),
+            None if change == BaseChange::Set => self.replaced_bases.in_use(id, rgb),
+            None => {}
+        }
+        Ok((self.get_roll(id)?, change, skipped))
     }
 
     /// Stores `axes` (red-cyan, green-magenta, blue-yellow) as the roll's colour balance when it has
@@ -306,6 +348,9 @@ impl Catalog {
         }
         fts::refresh_roll(&tx, r.id)?;
         tx.commit().map_err(db_error)?;
+        if let Some(rgb) = r.film_base_rgb {
+            self.replaced_bases.in_use(r.id, rgb);
+        }
         self.get_roll(r.id)
     }
 

@@ -10,6 +10,7 @@ import {
   developSampleNeutral,
   frameGet,
   recipeMergeFields,
+  recipeSave,
   rollSetFilmBase,
   rollSetFrameSize,
   settingsGet,
@@ -64,6 +65,7 @@ import {
   levelsIn,
   triple,
   withBase,
+  withFittedBase,
   geometryOf,
   withColour,
   withGeometry,
@@ -120,6 +122,16 @@ export function DevelopView() {
 
 const percent = (language: string, share: number) =>
   new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 1 }).format(share);
+
+/**
+ * The base picked on the frame, for an analysis; null for one that takes the roll's. The backend
+ * reads that itself: the one on screen may be a guess that an import has just replaced, and would
+ * then pass for a base the user picked (ADR 0024).
+ */
+function pickedBase(recipe: Recipe): [number, number, number] | null {
+  const base = baseOf(recipe);
+  return base.source === 'manual' ? base.rgb : null;
+}
 
 function OpenFrame({ frame }: { frame: DevelopFrame }) {
   const { t, i18n } = useTranslation();
@@ -281,6 +293,26 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   const lock = scan && lockedTo !== null ? fractionRatio(ratioInScan(lockedTo, turns), scan) : null;
 
   const summary = frames.frameAt(frame.index);
+  // An import may give the roll a better film base while this frame is open. Its saved points are
+  // then moved with the base (ADR 0024), so the frame is read again. The store's rolls follow the
+  // library's changes; a base picked by hand moves nothing.
+  const rollId = summary?.id === frame.id ? summary.roll_id : null;
+  const roll = useLibraryStore((s) => s.rolls.find((r) => r.id === rollId));
+  const measuredBase =
+    roll?.film_base_rgb && roll.film_base_confidence !== null ? String(roll.film_base_rgb) : null;
+  const heldBase = info?.roll_base ? String(info.roll_base) : null;
+  // Looked at once for each automatic base the store shows: `info` also changes when the frame's
+  // base is made the roll's default, before the store hears of it, and reading the frame again then
+  // would drop the undo history.
+  const { reload, openedFrame } = develop;
+  const seenBase = useRef('');
+  useEffect(() => {
+    if (!measuredBase || !heldBase || openedFrame !== frame.id) return;
+    const seen = `${frame.id} ${measuredBase}`;
+    if (seenBase.current === seen) return;
+    seenBase.current = seen;
+    if (heldBase !== measuredBase) void reload();
+  }, [frame.id, openedFrame, measuredBase, heldBase, reload]);
   const label = t('library.frameLabel', {
     n: summary?.id === frame.id ? summary.index_in_roll : frame.index + 1,
   });
@@ -295,6 +327,14 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
       })
     : '';
 
+  // The answer to something asked about a frame may come after another one was opened, and an edit
+  // always goes to the frame on screen: a late answer must not overwrite that one.
+  const onScreen = useRef(frame.id);
+  onScreen.current = frame.id;
+  const setAnswer = (next: Recipe) => {
+    if (onScreen.current === frame.id) setRecipe(next);
+  };
+
   /** A region of the shown picture as the sample commands take it (see pick-geometry.ts). */
   const toFrame = (region: Fractions, recipe: Recipe): Fractions | null =>
     scan ? regionToFrame(region, geometryOf(recipe), scan) : null;
@@ -304,7 +344,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
     if (!recipe || !scan) return;
     try {
       const rgb = await developSampleBase(frame.id, regionToScan(region, geometryOf(recipe), scan));
-      setRecipe(withBase(recipe, { source: 'manual', rgb: triple(rgb, 1) }));
+      setAnswer(withBase(recipe, { source: 'manual', rgb: triple(rgb, 1) }));
       setPick(null);
       setNotice({ tone: 'info', text: t('develop.base.picked') });
     } catch (error) {
@@ -320,7 +360,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
     if (!recipe || !area) return;
     try {
       const color = await developSampleNeutral(frame.id, recipe, area);
-      setRecipe(
+      setAnswer(
         withColour(recipe, {
           red_cyan: color.red_cyan ?? 0,
           green_magenta: color.green_magenta ?? 0,
@@ -343,7 +383,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
     if (!recipe || !area) return;
     try {
       const levels = await developSampleLevels(frame.id, recipe, area, point);
-      setRecipe(withLevels(recipe, levelsIn(levels)));
+      setAnswer(withLevels(recipe, levelsIn(levels)));
       setPick(null);
       setNotice({
         tone: 'info',
@@ -372,13 +412,11 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   /** Finds the levels again, for the film base in use, and replaces the black and white points. */
   const autoLevels = async () => {
     if (!recipe) return;
-    const base = baseOf(recipe);
-    const given =
-      base.source === 'manual' ? base.rgb : info?.roll_base ? triple(info.roll_base, 1) : null;
     setWorking(true);
     try {
-      const analysis = await developAnalyze(frame.id, given, null);
-      setRecipe(withAutoLevels(recipe, analysis.auto_recipe));
+      const analysis = await developAnalyze(frame.id, pickedBase(recipe), null);
+      const auto = analysis.auto_recipe;
+      setAnswer(withFittedBase(withAutoLevels(recipe, auto), auto));
       setNotice({ tone: 'info', text: t('develop.levels.autoDone') });
     } catch (error) {
       setNotice({
@@ -393,13 +431,10 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   /** Sets the master curve to the one of the Starting look, found for this frame's levels. */
   const applyStartingLook = async () => {
     if (!recipe) return;
-    const base = baseOf(recipe);
-    const given =
-      base.source === 'manual' ? base.rgb : info?.roll_base ? triple(info.roll_base, 1) : null;
     setWorking(true);
     try {
-      const analysis = await developAnalyze(frame.id, given, null);
-      setRecipe(withCurve(recipe, 'master', curvesOf(analysis.auto_recipe).master));
+      const analysis = await developAnalyze(frame.id, pickedBase(recipe), null);
+      setAnswer(withCurve(recipe, 'master', curvesOf(analysis.auto_recipe).master));
       setNotice({ tone: 'info', text: t('develop.curve.startingLookDone') });
     } catch (error) {
       setNotice({
@@ -598,8 +633,15 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   /** Applies a preset to the open edit as one undo step; it previews and saves like any edit. */
   const applyPreset = async (preset: DevelopPreset): Promise<string> => {
     if (!recipe) return '';
+    // An edit still waiting to be saved must not land after the preset.
+    await develop.flush();
     const merged = await recipeMergeFields(recipe, preset.recipe, preset.fields);
-    setRecipe(merged);
+    // Saved at once for the answer: a preset's points may be fitted to a base the roll has replaced,
+    // and saving moves them (ADR 0024). The screen must hold the moved ones, or a later auto levels
+    // or reset would leave a base and points that do not belong together. A save that fails is tried
+    // again, and reported, by the autosave.
+    const kept = await recipeSave(frame.id, merged).catch(() => merged);
+    setAnswer(kept);
     return t('develop.presets.applied', { name: preset.name });
   };
   /** Puts the whole recipe back to the automatic one, as one step. */

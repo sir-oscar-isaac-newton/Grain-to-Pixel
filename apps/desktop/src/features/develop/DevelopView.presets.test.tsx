@@ -316,6 +316,25 @@ describe('Develop presets', () => {
       expect(ipc.recipeMergeFields).not.toHaveBeenCalled();
     });
 
+    it('shows the preset as the frame holds it, not as merged', async () => {
+      state.developPresets = [preset('Contrasty')];
+      // Saving moves points fitted to a base the roll has replaced, and answers with the result.
+      ipc.recipeSave.mockImplementationOnce(async (_id, recipe) => ({
+        ...recipe,
+        tone: { ...recipe.tone, contrast: 40 },
+      }));
+      const { user } = await openFrame();
+      await user.click(button('Presets…'));
+      await user.click(
+        await inDialog().findByRole('button', { name: 'Apply the preset Contrasty' }),
+      );
+      await user.click(await inDialog().findByRole('button', { name: 'Close' }));
+      expect(value('Contrast')).toBe(40);
+      expect(ipc.developRender.mock.calls.at(-1)?.[1]).toMatchObject({ tone: { contrast: 40 } });
+      await user.click(button('Undo'));
+      await waitFor(() => expect(value('Contrast')).toBe(0));
+    });
+
     it('says so when the preset could not be applied, and changes nothing', async () => {
       state.developPresets = [preset('Contrasty')];
       ipc.recipeMergeFields.mockRejectedValueOnce(

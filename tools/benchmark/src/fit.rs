@@ -20,8 +20,8 @@ use gtp_core::{AppError, ErrorCode, FilmFormat, ImageF32, Look, Recipe};
 use crate::manifest::Manifest;
 use crate::register::{crop_resample, luma, register_oriented, Window};
 use crate::report::{
-    compare, load_frame, load_reference_at, mean_chroma_difference, percentile, roll_base,
-    srgb_floats, MIN_SCORE,
+    compare, frame_light, load_frame, load_reference_at, mean_chroma_difference, percentile,
+    roll_base, srgb_floats, MIN_SCORE,
 };
 
 /// Columns of the references the fit compares, and the longest edge of our copy of each frame.
@@ -158,6 +158,8 @@ impl FrameData {
             rgb: Arc::clone(&self.proxy),
             ir: None,
             film_base: Some(self.base),
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let ours = srgb_floats(&render(&input, &recipe.clamped(), RenderTarget::Full)?)?;
@@ -278,6 +280,8 @@ pub fn run_with_budget(
                         rgb: Arc::new(load_frame(pair, flat.as_ref())?),
                         ir: None,
                         film_base: None,
+                        film_base_trusted: false,
+                        light: frame_light(pair, flat.as_ref()),
                         full_long_edge: None,
                     };
                     estimates.push(
@@ -309,6 +313,9 @@ pub fn run_with_budget(
             rgb: Arc::new(image),
             ir: None,
             film_base: Some(base),
+            // A base given by the manifest counts as one set by hand.
+            film_base_trusted: manifest.film_base.is_some(),
+            light: frame_light(pair, flat.as_ref()),
             full_long_edge: None,
         };
         let proxy = Arc::new(build_proxy(&input.rgb, FIT_PROXY_EDGE)?);
@@ -329,6 +336,8 @@ pub fn run_with_budget(
             rgb: Arc::clone(&proxy),
             ir: None,
             film_base: Some(base),
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let full = srgb_floats(&render(&proxy_input, &neutral, RenderTarget::Full)?)?;
@@ -508,6 +517,8 @@ mod tests {
                 rgb: Arc::new(s.image.clone()),
                 ir: None,
                 film_base: Some(s.truth.base),
+                film_base_trusted: false,
+                light: None,
                 full_long_edge: None,
             };
             let levels =

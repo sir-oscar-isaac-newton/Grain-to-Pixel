@@ -30,7 +30,9 @@ use crate::pipeline::{
     RenderTarget, PROXY_EDGE,
 };
 use crate::services::counters;
-use crate::services::develop::{check_ir, read_ir_plane, read_scan, skip_unusable_ir};
+use crate::services::develop::{
+    applied_light, check_ir, read_ir_plane, read_scan, skip_unusable_ir, together,
+};
 use crate::services::export_metadata;
 use crate::services::film_recipe;
 use crate::services::library::Library;
@@ -323,9 +325,8 @@ impl From<AppError> for FrameError {
     }
 }
 
-/// Decodes a frame at full size for a render that is not a preview: its scan (divided by the roll's
-/// flat field when it has one) and, when `dust_removal` is on and the frame has a usable infrared
-/// plane, that plane. The export and the Develop view's detail view both start here.
+/// [`read_full_with`] on the roll's flat field as it is now, which the tests start from.
+#[cfg(test)]
 pub(crate) fn read_full(
     library: &Library,
     frame: &Frame,
@@ -336,8 +337,10 @@ pub(crate) fn read_full(
     read_full_with(library, frame, sources, dust_removal, flat.as_ref())
 }
 
-/// [`read_full`] with the roll's flat field given, for a caller that has already read it (the
-/// detail view keys its kept picture on the very flat field it decodes with).
+/// Decodes a frame at full size for a render that is not a preview: its scan (divided by `flat`,
+/// the roll's flat field, when it has one) and, when `dust_removal` is on and the frame has a usable
+/// infrared plane, that plane. The export and the Develop view's detail view both start here; the
+/// caller reads the flat field, which both need again.
 pub(crate) fn read_full_with(
     library: &Library,
     frame: &Frame,
@@ -418,13 +421,12 @@ fn export_one(
     ctx: &JobCtx,
     progress: &dyn Fn(f32),
 ) -> Result<PathBuf, FrameError> {
-    let (frame, sources, roll, saved) = library
+    let (frame, sources, roll) = library
         .read(|c| {
             let frame = c.get_frame(frame_id)?;
             let sources = c.sources_of(frame_id)?;
             let roll = c.get_roll(frame.roll_id)?;
-            let saved = c.load_recipe(frame_id)?;
-            Ok((frame, sources, roll, saved))
+            Ok((frame, sources, roll))
         })
         .map_err(FrameError::from)?;
     let name = file_name(
@@ -437,9 +439,16 @@ fn export_one(
         },
     )?;
 
-    let (full, ir) = read_full(library, &frame, &sources, dust_removal)?;
+    let flat = library.read(|c| c.get_flat_field(frame.roll_id))?;
+    let (full, ir) = read_full_with(library, &frame, &sources, dust_removal, flat.as_ref())?;
+    let light = applied_light(&sources, flat.as_ref(), &full);
     progress(1.0);
     ctx.check_cancelled()?;
+    // Read together, and after the decode: an import may have replaced the roll's base and moved
+    // the points meanwhile (ADR 0024).
+    let (roll, saved) = together(library, |c| {
+        Ok((c.get_roll(frame.roll_id)?, c.load_recipe(frame_id)?))
+    })?;
     // The levels are found on a proxy (their values do not depend on the size; the crop is in
     // fractions).
     let proxy = || -> Result<PipelineInput, AppError> {
@@ -447,6 +456,8 @@ fn export_one(
             rgb: Arc::new(build_proxy(&full, PROXY_EDGE)?),
             ir: None,
             film_base: roll.film_base_rgb,
+            film_base_trusted: roll.film_base_trusted(),
+            light: light.clone(),
             full_long_edge: None,
         })
     };
@@ -471,6 +482,8 @@ fn export_one(
         rgb: Arc::new(full),
         ir: ir.map(Arc::new),
         film_base: roll.film_base_rgb,
+        film_base_trusted: roll.film_base_trusted(),
+        light,
         full_long_edge: None,
     };
     let image = render_full(input, &recipe, options.long_edge)?;
@@ -1522,6 +1535,8 @@ mod tests {
             rgb: Arc::new(scan),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let shared = render_full(input, &recipe, None).unwrap();
@@ -1600,6 +1615,8 @@ mod tests {
             rgb: Arc::new(scan),
             ir: ir.map(Arc::new),
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         for long_edge in [None, Some(200)] {
@@ -1983,5 +2000,44 @@ mod tests {
         assert_eq!(seen.first(), Some(&0.0));
         assert_eq!(seen.last(), Some(&1.0));
         assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+    }
+
+    #[test]
+    fn a_base_replaced_while_a_frame_is_exported_does_not_mix_old_and_new() {
+        use crate::services::develop::save_recipe;
+        use crate::services::roll_frame::ensure_roll_base;
+        use gtp_negative::BaseEstimate;
+        let t = Fixture::new("export-replaced");
+        let id = t.frame(1, 600, 420);
+        let better = t.service.analyze(&t.library, id, None).unwrap().base_rgb;
+        let offer = |rgb, confidence| {
+            ensure_roll_base(&t.library, t.roll, BaseEstimate { rgb, confidence }).unwrap();
+        };
+        offer(better.map(|v| v * 0.1), 0.1);
+        let auto = t.service.analyze(&t.library, id, None).unwrap();
+        save_recipe(&t.library, id, auto.auto_recipe).unwrap();
+        let dir = t.dir.join("out");
+        std::fs::create_dir_all(&dir).unwrap();
+        let options = options(&dir, ExportFormat::Tiff16, OutputSpace::Srgb);
+        let export = |replace: bool| {
+            let (ctx, _) = JobCtx::standalone();
+            let progress = |step: f32| {
+                // Step 1 is reported when the original has been decoded.
+                if replace && step == 1.0 {
+                    offer(better, 0.9);
+                }
+            };
+            let path = export_one(&t.library, id, &options, true, &dir, &ctx, &progress)
+                .unwrap_or_else(|_| panic!("the export failed"));
+            read_tiff16(&path, &Limits::default()).unwrap().data
+        };
+        let before = export(false);
+        let during = export(true);
+        let worst = before
+            .iter()
+            .zip(&during)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max();
+        assert!(worst <= Some(64), "{worst:?}");
     }
 }

@@ -46,6 +46,13 @@ pub struct PipelineInput {
     pub ir: Option<Arc<ImageF32>>,
     /// The roll's measured film base, if there is one.
     pub film_base: Option<[f32; 3]>,
+    /// True when `film_base` can be relied on: set by hand, measured with enough confidence, or
+    /// picked by the user. Analysis then looks for the frame with it first; a guess (false) does
+    /// not decide where the frame is (see `analyze`).
+    pub film_base_trusted: bool,
+    /// The flat field `rgb` was divided by, as the film base finder takes the light (see
+    /// `gtp_negative::auto_film_base_lit`); `None` without one.
+    pub light: Option<Arc<ImageF32>>,
     /// The long edge, in pixels, of the full scan that `rgb` was made from, when `rgb` is a proxy;
     /// `None` when `rgb` is the full scan. A render uses it to know its scale.
     pub full_long_edge: Option<u32>,
@@ -186,6 +193,8 @@ mod tests {
             rgb: Arc::new(s.image.clone()),
             ir: None,
             film_base,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         }
     }
@@ -396,6 +405,8 @@ mod tests {
             rgb: Arc::new(build_proxy(&s.image, 160).unwrap()),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         assert_eq!(
@@ -1321,6 +1332,8 @@ mod tests {
             rgb: Arc::new(ImageF32::zeros(4, 4, 1).unwrap()),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let err = render(&gray, &Recipe::default(), RenderTarget::Full).unwrap_err();
@@ -1591,6 +1604,8 @@ mod tests {
                         rgb: Arc::new(full),
                         ir: ir.map(Arc::new),
                         film_base: None,
+                        film_base_trusted: false,
+                        light: None,
                         full_long_edge: None,
                     };
                     let started = Instant::now();

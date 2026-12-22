@@ -7,6 +7,7 @@ import {
   baseOf,
   levelsOf,
   withBase,
+  withFittedBase,
   withLevel,
   type Channel,
   type LevelKind,
@@ -129,8 +130,11 @@ export function BaseInvertPanel({
           <button
             type="button"
             disabled={locked || base.source === 'roll'}
+            // With the roll's base beside them, the points say what they are shown on (ADR 0024).
             onClick={() =>
-              onChange(withBase(recipe, { ...base, source: 'roll' }), { dragging: false })
+              onChange(withBase(recipe, { source: 'roll', rgb: rollBase ?? base.rgb }), {
+                dragging: false,
+              })
             }
           >
             {t('develop.base.useRoll')}
@@ -200,8 +204,14 @@ export function BaseInvertPanel({
                   format={number}
                   disabled={locked}
                   onReset={
-                    autoLevels &&
-                    (() => resetSlider(withLevel(recipe, kind, channel, autoLevels[kind][channel])))
+                    auto && autoLevels
+                      ? () => {
+                          const level = autoLevels[kind][channel];
+                          resetSlider(
+                            withFittedBase(withLevel(recipe, kind, channel, level), auto),
+                          );
+                        }
+                      : undefined
                   }
                   onChange={(next, dragging) =>
                     onChange(withLevel(recipe, kind, channel, next), { dragging })

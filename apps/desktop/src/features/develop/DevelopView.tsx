@@ -10,6 +10,7 @@ import {
   developSampleNeutral,
   frameGet,
   recipeMergeFields,
+  recipeSave,
   rollSetFilmBase,
   rollSetFrameSize,
   settingsGet,
@@ -64,6 +65,7 @@ import {
   levelsIn,
   triple,
   withBase,
+  withFittedBase,
   geometryOf,
   withColour,
   withGeometry,
@@ -289,10 +291,18 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   const measuredBase =
     roll?.film_base_rgb && roll.film_base_confidence !== null ? String(roll.film_base_rgb) : null;
   const heldBase = info?.roll_base ? String(info.roll_base) : null;
-  const { reload } = develop;
+  // Looked at once for each automatic base the store shows: `info` also changes when the frame's
+  // base is made the roll's default, before the store hears of it, and reading the frame again then
+  // would drop the undo history.
+  const { reload, openedFrame } = develop;
+  const seenBase = useRef('');
   useEffect(() => {
-    if (measuredBase && heldBase && heldBase !== measuredBase) void reload();
-  }, [measuredBase, heldBase, reload]);
+    if (!measuredBase || !heldBase || openedFrame !== frame.id) return;
+    const seen = `${frame.id} ${measuredBase}`;
+    if (seenBase.current === seen) return;
+    seenBase.current = seen;
+    if (heldBase !== measuredBase) void reload();
+  }, [frame.id, openedFrame, measuredBase, heldBase, reload]);
   const label = t('library.frameLabel', {
     n: summary?.id === frame.id ? summary.index_in_roll : frame.index + 1,
   });
@@ -390,7 +400,8 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
     setWorking(true);
     try {
       const analysis = await developAnalyze(frame.id, given, null);
-      setRecipe(withAutoLevels(recipe, analysis.auto_recipe));
+      const auto = analysis.auto_recipe;
+      setRecipe(withFittedBase(withAutoLevels(recipe, auto), auto));
       setNotice({ tone: 'info', text: t('develop.levels.autoDone') });
     } catch (error) {
       setNotice({
@@ -611,7 +622,12 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   const applyPreset = async (preset: DevelopPreset): Promise<string> => {
     if (!recipe) return '';
     const merged = await recipeMergeFields(recipe, preset.recipe, preset.fields);
-    setRecipe(merged);
+    // Saved at once for the answer: a preset's points may be fitted to a base the roll has replaced,
+    // and saving moves them (ADR 0024). The screen must hold the moved ones, or a later auto levels
+    // or reset would leave a base and points that do not belong together. A save that fails is tried
+    // again, and reported, by the autosave.
+    const kept = await recipeSave(frame.id, merged).catch(() => merged);
+    setRecipe(kept);
     return t('develop.presets.applied', { name: preset.name });
   };
   /** Puts the whole recipe back to the automatic one, as one step. */

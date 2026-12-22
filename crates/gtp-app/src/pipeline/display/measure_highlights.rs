@@ -263,6 +263,8 @@ fn measure_rules_on_real_renders() {
             rgb: Arc::new(to_f32_linear(&rgb).unwrap()),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let auto = analyze(&input).unwrap().auto_recipe;

@@ -11,15 +11,15 @@ impl Recipe {
     /// A density is `-log10(T / base)`, so the points of a channel move by `log10(to / from)`. A
     /// combined (black-and-white) inversion has one density, the weighted mean of the three, so all
     /// six values move by the weighted mean of the three moves. Points that would leave their range
-    /// stop at its end and stay as far apart.
+    /// stop at its end and stay as far apart. Bases outside [`BASE_MIN`] to [`BASE_MAX`] count as
+    /// the end of that range, which is what normalization divided by; a channel whose base is not
+    /// finite and above 0 does not move.
     pub fn move_to_base(&mut self, from: [f32; 3], to: [f32; 3]) {
-        let shifts = [0, 1, 2].map(|c| {
-            let shift = (to[c] / from[c]).log10();
-            if shift.is_finite() {
-                shift
-            } else {
-                0.0
-            }
+        let usable =
+            |base: f32| (base.is_finite() && base > 0.0).then(|| base.clamp(BASE_MIN, BASE_MAX));
+        let shifts = [0, 1, 2].map(|c| match (usable(from[c]), usable(to[c])) {
+            (Some(from), Some(to)) => (to / from).log10(),
+            _ => 0.0,
         });
         let invert = &mut self.invert;
         // The largest move towards `shift` that keeps both points in range.
@@ -119,6 +119,19 @@ mod tests {
             assert!(close(down.invert.black, [-10.0; 3]), "{:?}", down.invert);
             assert!(close(down.invert.white, [-8.0; 3]), "{:?}", down.invert);
         }
+    }
+
+    #[test]
+    fn a_base_outside_the_range_counts_as_its_end_as_normalization_reads_it() {
+        // Normalization floors the base at BASE_MIN, so the points were fitted to that.
+        let mut r = levels([-5.6; 3], [-4.0; 3], None);
+        r.move_to_base([1e-8; 3], [0.5; 3]);
+        let shift = (0.5f32 / BASE_MIN).log10();
+        assert!(close(r.invert.black, [shift - 5.6; 3]), "{:?}", r.invert);
+        assert!(close(r.invert.white, [shift - 4.0; 3]), "{:?}", r.invert);
+        let mut r = levels([0.1; 3], [1.0; 3], None);
+        r.move_to_base([BASE_MAX; 3], [1e9; 3]);
+        assert_eq!((r.invert.black, r.invert.white), ([0.1; 3], [1.0; 3]));
     }
 
     #[test]

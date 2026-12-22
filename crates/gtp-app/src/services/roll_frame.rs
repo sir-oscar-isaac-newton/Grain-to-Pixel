@@ -13,7 +13,7 @@ use gtp_core::{
     AppError, BaseChange, ErrorCode, FilmFormat, FilmType, Frame, FrameFlag, FrameId, FrameKind,
     FrameSize, ImageF32, Roll, RollId,
 };
-use gtp_negative::{auto_film_base, BaseEstimate};
+use gtp_negative::{auto_film_base_lit, BaseEstimate};
 use serde::{Deserialize, Serialize};
 
 use crate::library_fs::{originals_rel, thumb_rel, ORIGINALS_DIR};
@@ -309,17 +309,22 @@ pub fn ensure_roll_base(
 }
 
 /// The film base of `image` (a full-frame scan, rebate included), measured on a preview-size copy.
-pub(crate) fn measure_film_base(image: &ImageF32) -> Result<BaseEstimate, AppError> {
-    auto_film_base(&build_proxy(image, PREVIEW_EDGE)?)
+/// `light` is the flat field `image` was divided by, if it was (see `auto_film_base_lit`).
+pub(crate) fn measure_film_base(
+    image: &ImageF32,
+    light: Option<&ImageF32>,
+) -> Result<BaseEstimate, AppError> {
+    auto_film_base_lit(&build_proxy(image, PREVIEW_EDGE)?, light)
 }
 
-/// [`ensure_roll_base`] for a frame that has not been analyzed.
+/// [`ensure_roll_base`] for a frame that has not been analyzed, and that no flat field was applied
+/// to.
 pub fn ensure_roll_base_from_image(
     library: &Library,
     roll: RollId,
     image: &ImageF32,
 ) -> Result<EnsuredBase, AppError> {
-    ensure_roll_base(library, roll, measure_film_base(image)?)
+    ensure_roll_base(library, roll, measure_film_base(image, None)?)
 }
 
 /// Deletes a roll with all its frames, then their files.

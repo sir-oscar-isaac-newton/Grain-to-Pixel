@@ -2,12 +2,18 @@
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
-use gtp_core::recipe::BaseSource;
+use gtp_core::recipe::{BaseSource, BASE_MAX, BASE_MIN};
 use gtp_core::{migrate, AppError, ErrorCode, FrameId, Recipe, RollId};
 
 use super::{not_found, parse_col, NOW};
 use crate::db::db_error;
 use crate::Catalog;
+
+/// True when `recipe` still has the default base and points: nothing was ever fitted to it.
+fn never_fitted(recipe: &Recipe) -> bool {
+    let default = Recipe::default();
+    recipe.base == default.base && recipe.invert == default.invert
+}
 
 /// Writes one recipe and stamps the frame's `edited_at`, inside the caller's transaction.
 fn save_in(tx: &Transaction<'_>, frame: FrameId, recipe: &Recipe) -> Result<(), AppError> {
@@ -96,10 +102,7 @@ impl Catalog {
     /// points, which were never fitted (an all-black frame can give the roll that same base as a
     /// guess). Only the writer knows what was replaced.
     pub fn follow_replaced_base(&self, roll: RollId, recipe: &mut Recipe) -> bool {
-        let never_fitted = Recipe::default();
-        if recipe.base.source != BaseSource::Roll
-            || (recipe.base == never_fitted.base && recipe.invert == never_fitted.invert)
-        {
+        if recipe.base.source != BaseSource::Roll || never_fitted(recipe) {
             return false;
         }
         let Some((from, to)) = self.replaced_bases.replacement(roll, recipe.base.rgb) else {
@@ -107,6 +110,22 @@ impl Catalog {
         };
         recipe.move_to_base(from, to);
         true
+    }
+
+    /// Makes a recipe of a frame of `roll` that takes its base from the roll carry the base its
+    /// points are meant for: it is moved when it is behind a replacement
+    /// ([`Catalog::follow_replaced_base`]) and only then given the roll's base of now. The order
+    /// matters, since the old base on a recipe is the only sign that it is behind. Points fitted to
+    /// any other base (picked, set by hand, of another roll) stay as they are. For every recipe
+    /// that comes from outside the catalog or goes to the screen; true when it was moved.
+    pub fn follow_roll_base(&self, roll: RollId, recipe: &mut Recipe) -> Result<bool, AppError> {
+        let moved = self.follow_replaced_base(roll, recipe);
+        if recipe.base.source == BaseSource::Roll && !never_fitted(recipe) {
+            if let Some(rgb) = self.get_roll(roll)?.film_base_rgb {
+                recipe.base.rgb = rgb.map(|v| v.clamp(BASE_MIN, BASE_MAX));
+            }
+        }
+        Ok(moved)
     }
 
     /// Saves a frame's recipe and stamps the frame's `edited_at`.

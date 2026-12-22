@@ -58,6 +58,8 @@ interface State {
   status: DevelopStatus;
   /** Why the frame could not be opened. */
   error: string | null;
+  /** The frame `info` and the recipe belong to. */
+  openedFrame: string | null;
   info: DevelopInfo | null;
   /** The recipe being edited (starts as the saved one). */
   recipe: Recipe | null;
@@ -86,6 +88,7 @@ interface State {
 const EMPTY: State = {
   status: 'idle',
   error: null,
+  openedFrame: null,
   info: null,
   recipe: null,
   auto: null,
@@ -107,6 +110,8 @@ export interface Develop {
   status: DevelopStatus;
   error: string | null;
   info: DevelopInfo | null;
+  /** The frame `info` belongs to; while another one is being opened it is not yet that one. */
+  openedFrame: string | null;
   recipe: Recipe | null;
   /** The automatic recipe (what the resets go back to); null until the analysis is done. */
   auto: Recipe | null;
@@ -312,7 +317,13 @@ export function useDevelop(frameId: string | null): Develop {
         if (gen !== generation.current) return;
         latestRecipe.current = info.recipe;
         opened.current = frameId;
-        setState((s) => ({ ...s, status: 'ready', info, recipe: info.recipe }));
+        setState((s) => ({
+          ...s,
+          status: 'ready',
+          openedFrame: frameId,
+          info,
+          recipe: info.recipe,
+        }));
         void send(frameId, info.recipe, RELEASE_EDGE, 'after', gen);
         developAnalyze(frameId, null, null).then(
           (analysis) => {
@@ -498,11 +509,13 @@ export function useDevelop(frameId: string | null): Develop {
       // Again when the recipe changed while it was read. Given up after a few times (a save that
       // keeps failing): the backend still moves whatever is saved or drawn later.
       for (let attempt = 0; attempt < 3; attempt += 1) {
+        const before = latestRecipe.current;
         await flushSave(true, gen);
         await saving.current;
         const info = await developOpen(id);
         if (gen !== generation.current) return;
-        if (pendingSave.current) continue;
+        // An edit made meanwhile may be newer than the answer, whether or not it is saved by now.
+        if (pendingSave.current || latestRecipe.current !== before) continue;
         clearTimeout(timer.current);
         clear();
         latestRecipe.current = info.recipe;
@@ -538,6 +551,7 @@ export function useDevelop(frameId: string | null): Develop {
   return {
     status: state.status,
     error: state.error,
+    openedFrame: state.openedFrame,
     info: state.info,
     recipe: state.recipe,
     auto: state.auto,

@@ -7,7 +7,7 @@ mod frame_detect;
 mod invert;
 mod normalize;
 
-pub use auto_base::auto_film_base;
+pub use auto_base::{auto_film_base, auto_film_base_lit};
 pub use film_base::{roll_base, sample_film_base, BaseEstimate, Rect};
 pub use frame_detect::{
     detect_frame, detect_frame_with, FrameDetection, FrameHint, BLACK_LEVEL, MIN_CONFIDENCE,

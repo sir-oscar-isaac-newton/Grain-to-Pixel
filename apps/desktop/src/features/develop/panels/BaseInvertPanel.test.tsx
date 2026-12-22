@@ -105,6 +105,15 @@ describe('BaseInvertPanel', () => {
       expect(options).toEqual({ dragging: false });
     });
 
+    it('writes the roll’s base into the recipe, so its points say what they are shown on', async () => {
+      const user = userEvent.setup();
+      const { mocks } = setup({ recipe: manual, rollBase: [0.9, 0.6, 0.4] });
+      await user.click(screen.getByRole('button', { name: 'Use the roll’s base' }));
+      const [recipe] = mocks.onChange.mock.calls[0] ?? [];
+      expect(baseOf(recipe)).toEqual({ source: 'roll', rgb: [0.9, 0.6, 0.4] });
+      expect(levelsOf(recipe)).toEqual(levelsOf(manual));
+    });
+
     it('makes the picked base the roll’s default', async () => {
       const user = userEvent.setup();
       const { mocks } = setup({ recipe: manual });

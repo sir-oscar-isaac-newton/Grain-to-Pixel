@@ -45,6 +45,7 @@ use crate::services::counters;
 use crate::services::library::Library;
 use crate::services::roll_balance::JobBalance;
 use crate::services::roll_frame::{ensure_roll_base, record_frame_measurement, remove_tree};
+use gtp_core::model::FILM_BASE_MIN_CONFIDENCE;
 use gtp_core::recipe::OutputSpace;
 
 /// What kind of files an import brings in.
@@ -185,6 +186,8 @@ pub(crate) fn store_original(
 /// frame of a roll with no base also stores its measured base for the whole roll (L-10), so every
 /// later frame uses the same one. Returns the recipe and the pipeline input with that base.
 ///
+/// `light` is the flat field `rgb` was divided by, if it was.
+///
 /// A scanner frame (`kind` [`FrameKind::ScanRgbIr`]) takes the roll's colour balance into its colour
 /// axes when the roll has one; when it has none, the frame's own mid-tone estimate is returned (the
 /// axes stay 0 until the job ends, see `roll_balance`). A camera triplet gets neither.
@@ -192,6 +195,7 @@ pub(crate) fn analyse_for_import(
     library: &Library,
     roll: RollId,
     rgb: gtp_core::ImageF32,
+    light: Option<gtp_core::ImageF32>,
     look: Look,
     kind: FrameKind,
 ) -> Result<(Recipe, PipelineInput, Option<[f32; 3]>), AppError> {
@@ -205,6 +209,8 @@ pub(crate) fn analyse_for_import(
         rgb: Arc::new(rgb),
         ir: None,
         film_base: current.film_base_rgb.filter(|_| !measure),
+        film_base_trusted: current.film_base_trusted(),
+        light: light.map(Arc::new),
         full_long_edge: None,
     };
     let method = match (kind, current.color_balance) {
@@ -219,6 +225,9 @@ pub(crate) fn analyse_for_import(
     if measure {
         let ensured = ensure_roll_base(library, roll, analysis.base)?;
         input.film_base = Some(ensured.rgb);
+        input.film_base_trusted = ensured
+            .confidence
+            .is_none_or(|c| c >= FILM_BASE_MIN_CONFIDENCE);
         if !ensured.stored_now {
             // The roll keeps the base it has (another import stored one, or the guess stands):
             // this frame uses that one.
@@ -362,6 +371,7 @@ pub(crate) fn store_frame(
         library,
         roll,
         to_f32_linear(rgb)?,
+        None,
         look,
         FrameKind::ScanRgbIr,
     )?;
@@ -524,6 +534,7 @@ mod tests {
     use super::*;
     use crate::jobs::CancelFlag;
     use crate::library_fs::DB_FILE;
+    use crate::services::testkit::{sprocket_scan, SPROCKET_BASE, SPROCKET_PICTURE};
 
     struct Setup {
         dir: PathBuf,
@@ -1377,6 +1388,8 @@ mod tests {
             rgb: Arc::new(rgb),
             ir: None,
             film_base: base,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         render(&input, &recipe, RenderTarget::Full).unwrap()
@@ -1430,6 +1443,30 @@ mod tests {
     }
 
     #[test]
+    fn an_import_finds_the_frame_with_the_rolls_base_when_that_can_be_trusted() {
+        for (confidence, trusted) in [(0.9, true), (0.1, false)] {
+            let s = Setup::new("trusted-base");
+            let estimate = gtp_negative::BaseEstimate {
+                rgb: SPROCKET_BASE,
+                confidence,
+            };
+            ensure_roll_base(s.lib(), s.roll, estimate).unwrap();
+            let (recipe, _, _) = analyse_for_import(
+                s.lib(),
+                s.roll,
+                sprocket_scan(),
+                None,
+                Look::Neutral,
+                FrameKind::ScanRgbIr,
+            )
+            .unwrap();
+            let r = recipe.geometry.crop;
+            let top = SPROCKET_PICTURE[1];
+            assert_eq!((r.y - top).abs() <= 0.01, trusted, "{confidence}: {r:?}");
+        }
+    }
+
+    #[test]
     fn a_frame_analyzed_before_another_job_replaced_the_base_is_stored_fitted_to_the_new_one() {
         let s = Setup::new("two-jobs");
         let guess = [0.2, 0.12, 0.08];
@@ -1438,8 +1475,15 @@ mod tests {
         // This job analyzes its frame on the guess (the frame has no rebate to improve on it) ...
         let path = tight_scan(&s);
         let rgb = to_f32_linear(&read_tiff16(&path, &Limits::default()).unwrap()).unwrap();
-        let (recipe, input, _) =
-            analyse_for_import(s.lib(), s.roll, rgb, Look::Neutral, FrameKind::ScanRgbIr).unwrap();
+        let (recipe, input, _) = analyse_for_import(
+            s.lib(),
+            s.roll,
+            rgb,
+            None,
+            Look::Neutral,
+            FrameKind::ScanRgbIr,
+        )
+        .unwrap();
         assert_eq!(recipe.base.rgb, guess);
         // ... and another one stores a better base before the frame is inserted.
         let better = [0.8, 0.55, 0.4];

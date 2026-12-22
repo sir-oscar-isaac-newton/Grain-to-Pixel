@@ -499,5 +499,96 @@ describe('Develop undo, redo and reset', () => {
       expect(ipc.developOpen).toHaveBeenCalledTimes(1);
       expect(button('Undo')).toBeEnabled();
     });
+
+    it('keeps the history when the frame’s base is made the roll’s default', async () => {
+      state.recipes['summer-f00001'] = makeRecipe('saved', {
+        base: { source: 'manual', rgb: [0.3, 0.3, 0.3] },
+      });
+      state.rollBase = [0.1, 0.1, 0.1];
+      state.rollBaseConfidence = 0.9;
+      const { user } = await openFrame();
+      // The library's rolls hold the measured base, and hear of the new one only later.
+      rollGets([0.1, 0.1, 0.1], 0.9);
+      await nudgeContrast(user);
+      await user.click(button('Use as the roll’s default'));
+      await screen.findByText(/is now the roll’s default/);
+      await new Promise((resolve) => setTimeout(resolve, SAVE_DELAY_MS));
+      // Opened, and read again for the new base: not a third time for a replacement.
+      expect(ipc.developOpen).toHaveBeenCalledTimes(2);
+      expect(button('Undo')).toBeEnabled();
+      rollGets([0.3, 0.3, 0.3], null);
+      await new Promise((resolve) => setTimeout(resolve, SAVE_DELAY_MS));
+      expect(ipc.developOpen).toHaveBeenCalledTimes(2);
+      expect(button('Undo')).toBeEnabled();
+    });
+
+    it('does not lose an edit made while the frame is being read again', async () => {
+      const { user } = await openOnGuess();
+      const moved = makeRecipe('saved', { base: { source: 'roll', rgb: [0.5, 0.5, 0.5] } });
+      state.recipes['summer-f00001'] = moved;
+      let answer = () => {};
+      // As the backend answers: with what was stored when it was asked.
+      ipc.developOpen.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = () =>
+              resolve({
+                width: 5616,
+                height: 3744,
+                has_ir: false,
+                recipe: moved,
+                roll_base: [0.5, 0.5, 0.5],
+                roll_base_confidence: 0.9,
+              });
+          }),
+      );
+      rollGets([0.5, 0.5, 0.5], 0.9);
+      await waitFor(() => expect(ipc.developOpen).toHaveBeenCalledTimes(2));
+      await nudgeContrast(user);
+      await waitFor(() => expect(savedRecipe()).toMatchObject({ tone: { contrast: 10 } }), {
+        timeout: SAVE_DELAY_MS * 4,
+      });
+      state.recipes['summer-f00001'] = savedRecipe();
+      await act(async () => answer());
+      await waitFor(() => expect(ipc.developOpen).toHaveBeenCalledTimes(3));
+      expect(value('Contrast')).toBe(10);
+      expect(lastRender()).toMatchObject({ tone: { contrast: 10 } });
+    });
+  });
+
+  describe('new points', () => {
+    const baseOfLast = () => (lastRender() as { base: unknown }).base;
+
+    it('take the base the analysis fitted them to (auto levels)', async () => {
+      state.recipes['summer-f00001'] = makeRecipe('saved', {
+        base: { source: 'roll', rgb: [0.2, 0.2, 0.2] },
+      });
+      state.rollBase = [0.5, 0.5, 0.5];
+      const { user } = await openFrame();
+      await user.click(button('Re-run auto levels'));
+      await waitFor(() => expect(levelsOf(lastRender()).black).toEqual([0.01, 0.02, 0.03]));
+      expect(baseOfLast()).toEqual({ source: 'roll', rgb: [0.5, 0.5, 0.5] });
+    });
+
+    it('leave a base picked on the frame as it is (auto levels)', async () => {
+      const picked = { source: 'manual', rgb: [0.3, 0.3, 0.3] };
+      state.recipes['summer-f00001'] = makeRecipe('saved', { base: picked });
+      const { user } = await openFrame();
+      await user.click(button('Re-run auto levels'));
+      await waitFor(() => expect(levelsOf(lastRender()).black).toEqual([0.01, 0.02, 0.03]));
+      expect(baseOfLast()).toEqual(picked);
+    });
+
+    it('take the base of the analysis when one level is reset', async () => {
+      state.recipes['summer-f00001'] = makeRecipe('saved', {
+        base: { source: 'roll', rgb: [0.2, 0.2, 0.2] },
+      });
+      const { user } = await openFrame();
+      slider(BLACK_RED).focus();
+      await user.keyboard('{Delete}');
+      await waitFor(() => expect(value(BLACK_RED)).toBe(0.05));
+      // The automatic recipe's own.
+      expect(baseOfLast()).toEqual({ source: 'roll', rgb: [1, 1, 1] });
+    });
   });
 });

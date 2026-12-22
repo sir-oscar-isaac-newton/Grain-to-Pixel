@@ -233,6 +233,8 @@ mod tests {
             rgb: std::sync::Arc::new(s.image),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         }
     }
@@ -274,6 +276,8 @@ mod tests {
             rgb: std::sync::Arc::new(image),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let mut no_crop = edited();

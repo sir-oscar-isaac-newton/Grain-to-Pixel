@@ -93,6 +93,8 @@ fn measure_noise_crops_of_real_scans() {
             rgb: Arc::new(to_f32_linear(&rgb).unwrap()),
             ir: None,
             film_base: None,
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let auto = analyze(&input).unwrap().auto_recipe;

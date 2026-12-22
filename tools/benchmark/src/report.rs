@@ -8,11 +8,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gtp_app::apply_flat_field;
 use gtp_app::{
     analyze_with, analyze_with_balance, merge_triplet, render, BalanceMethod, BaseEstimate,
     FrameHint, LevelsPercentiles, PipelineInput, RenderTarget,
 };
+use gtp_app::{apply_flat_field, flat_field_light};
 use gtp_core::model::FILM_BASE_MIN_CONFIDENCE;
 use gtp_core::recipe::{Crop, OutputSpace};
 use gtp_core::{AppError, ErrorCode, FilmFormat, FlatField, ImageF32, Look};
@@ -265,6 +265,14 @@ fn crop_gap(registered: Window, ours: Crop) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// The light of the flat field [`load_frame`] divided the frame of `pair` by, which the film base
+/// finder needs as the app does; `None` for a scan or without a flat field.
+pub(crate) fn frame_light(pair: &Pair, flat: Option<&FlatField>) -> Option<Arc<ImageF32>> {
+    flat.filter(|_| matches!(pair.source, Source::Triplet(_)))
+        .and_then(flat_field_light)
+        .map(Arc::new)
+}
+
 /// The frame of a pair as linear RGB: the triplet merged (and divided by the flat field, if there
 /// is one, as the app does on load), or the scan with its infrared plane (if it has one) set aside.
 pub(crate) fn load_frame(pair: &Pair, flat: Option<&FlatField>) -> Result<ImageF32, AppError> {
@@ -387,17 +395,21 @@ pub fn run(
     });
     let hint = hint.filter(|_| manifest.format != FilmFormat::Mm35);
     let flat = manifest.load_flat_field()?;
-    let analyze = |image: ImageF32, film_base: Option<[f32; 3]>| {
+    let analyze = |pair: &Pair| {
         analyze_with(
             &PipelineInput {
-                rgb: Arc::new(image),
+                rgb: Arc::new(load_frame(pair, flat.as_ref())?),
                 ir: None,
-                film_base,
+                film_base: None,
+                film_base_trusted: false,
+                light: frame_light(pair, flat.as_ref()),
                 full_long_edge: None,
             },
             hint,
         )
     };
+    // A base given by the manifest counts as one set by hand.
+    let given = manifest.film_base.is_some();
 
     // The rolls, in the order the manifest first names them, each with its film base: given, or
     // what the app's import ends with after measuring every frame of the roll.
@@ -415,7 +427,7 @@ pub fn run(
                 let mut estimates = Vec::new();
                 for pair in manifest.pairs.iter().filter(|p| p.roll == *roll) {
                     note(&format!("measuring the film base on {}", pair.name));
-                    estimates.push(analyze(load_frame(pair, flat.as_ref())?, None)?.base);
+                    estimates.push(analyze(pair)?.base);
                 }
                 roll_base(&estimates)
                     .ok_or_else(|| AppError::internal("no film base was measured"))?
@@ -438,6 +450,8 @@ pub fn run(
                         rgb: Arc::new(load_frame(pair, flat.as_ref())?),
                         ir: None,
                         film_base: Some(bases[index]),
+                        film_base_trusted: given,
+                        light: frame_light(pair, flat.as_ref()),
                         full_long_edge: None,
                     },
                     hint,
@@ -477,6 +491,8 @@ pub fn run(
                 rgb: Arc::new(image.clone()),
                 ir: None,
                 film_base: Some(film_base),
+                film_base_trusted: given,
+                light: frame_light(pair, flat.as_ref()),
                 full_long_edge: None,
             },
             hint,
@@ -499,6 +515,8 @@ pub fn run(
             rgb: Arc::new(image),
             ir: None,
             film_base: Some(film_base),
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let full = srgb_floats(&render(
@@ -731,6 +749,8 @@ mod tests {
             rgb: Arc::new(s.image.clone()),
             ir: None,
             film_base: Some(s.truth.base),
+            film_base_trusted: false,
+            light: None,
             full_long_edge: None,
         };
         let analysis = analyze_with(&input, None).unwrap();

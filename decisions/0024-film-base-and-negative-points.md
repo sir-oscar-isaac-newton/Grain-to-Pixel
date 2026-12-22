@@ -15,18 +15,20 @@ The black and white points run from -10 to 10 in the recipe, the automatic level
 
 `D = -log10(T / base)` and `P = max(0, (D - black) / (white - black))`, so a base that is wrong by a factor moves all densities of a channel by the same amount. Points fitted to it move by that amount too, and the picture is the same.
 
-Exception: a sample that is exactly 0 (or below) is floored at a normalized transmittance of 1e-6, density 6, whatever the base. It stays white in either case, but if 0.5 % or more of the frame is 0, the automatic white point is 6 for any base while the black point moves, so refitted levels give another picture. Normalization also floors the base at 1e-6.
+Exception: a sample that is exactly 0 (or below) is floored at a normalized transmittance of 1e-6, density 6, whatever the base. It stays white only up to that floor, that is while the white point is at most 6. If 0.5 % or more of the frame is 0, the automatic white point is 6 for any base while the black point moves, so refitted levels give another picture. When the points of such a frame move to a brighter base, the white point passes 6 and the samples of 0 turn darker than white (with 2 % of them, to 0.96, 0.89 and 0.82 of white for a new base 1.8, 5 and 20 times the old one); every other sample stays as it was. Normalization also floors the base at 1e-6.
 
 ### Measuring the base
 
 `auto_film_base` (crate `gtp-negative`, module `auto_base`) works on the 1600 px proxy. Lengths scale with the shorter side.
 
+Clipping is judged on the light the sensor recorded. A frame that was divided by a flat field is measured with that flat field's grid (`auto_film_base_lit`): a value is clipped when the value times the grid's share of the centre's light reaches 0.98 in all three channels. Clear film that the division lifted above 1 is therefore film, and clipped bare light where the light was brighter than at the centre is not. Every measurement of a flat-fielded frame takes the grid: import, capture, measuring again after a flat field, Develop, thumbnails, export and the benchmark tool. A frame the flat field was not applied to (another size, or a scan) takes none.
+
 1. Non-finite samples count as 0. An image whose shorter side is under 48 px gets the 99th percentile of each of its channels, with confidence 0.
-2. The image is cut into cells of 1/128 of the shorter side. A cell is film when not all three channel medians reach 0.98 (clipped bare light, hot pixels) and its brightest channel is above 8 % of the 99th percentile. The film area is the largest connected group of such cells; under 10 % of all cells gives the guess.
-3. From each side of the film area, thin segments along the side (1/500 thick, 1/40 long) are measured from just outside the film edge to 12 % of the film's shorter side inwards. A segment is even when no channel's median absolute deviation exceeds 8 % of its median. Each block along the side offers its brightest even segment.
+2. The image is cut into cells of 1/128 of the shorter side. A cell is film when it is not clipped (bare light, hot pixels) and its brightest channel is above 8 % of the 99th percentile. The film area is the largest connected group of such cells; under 10 % of all cells gives the guess.
+3. From each side of the film area, thin segments along the side (1/500 thick, 1/40 long) are measured from just outside the film edge to 12 % of the film's shorter side inwards. A segment is even when no channel's median absolute deviation exceeds 8 % of its median, and it is not clipped. Each block along the side offers its brightest even segment. Pixels right of or below the last whole cell belong to no cell, so where the film reaches that cell the search on that side starts at the image's edge: a thin rebate can lie entirely in those pixels.
 4. A side has a rebate level when at least 40 % of its blocks (and at least three) reach it within 6 %; the brightest such level counts. The base is the per-channel median of the blocks of all sides within 6 % of the brightest side.
-5. The base must be at least 0.95 of the 99th percentile of the film cells' brightness. Confidence is evenness times separation from the interior times the share of the side covered.
-6. Without a rebate the base is the per-channel 99th percentile of the film area's pixels below the clip level (1.0 for a channel with nothing above 0), with confidence 0.
+5. The base must be at least 0.95 of the 99th percentile of the film cells' brightness (the mean of the channels), and in every channel at least 0.90 of the film cells' 99th percentile of that channel. Confidence is evenness times separation from the interior times the share of the side covered.
+6. Without a rebate the base is the per-channel 99th percentile of the film area's pixels that are not clipped (1.0 for a channel with nothing above 0), with confidence 0.
 
 Every RGB image gets a base that is finite and above 0; only an image that is not RGB is an error. A base sampled by hand is measured as before.
 
@@ -34,9 +36,11 @@ There is no rule that tells unclipped bare light from rebate by its colour. The 
 
 ### Frame detection
 
-Frame detection compares with fixed levels (rebate about 1, carrier about 0), so `analyze` normalizes the scan for it by the frame's own measured base, also when the roll supplies one. A wrong roll base then cannot move the crop. Densities, levels and the reported base use the supplied base as before.
+Frame detection compares with fixed levels (rebate about 1, carrier about 0), so it needs a base that is right. `analyze` is told whether a supplied base is trusted (`PipelineInput.film_base_trusted`): set by hand, automatic with a confidence of 0.5 or more, or picked by the user in Develop (a base sent to `develop_analyze` that is not the roll's). Densities, levels and the reported base use the supplied base either way.
 
-A frame whose own base has confidence 0 has no measurement to prefer. The supplied base is kept for detection, so detection is as it was before, unless the guess exceeds it by more than 6 % (the rebate tolerance) in a channel: nothing on film is brighter than its base, so the supplied one is too dark for this frame, and the guess is used. A supplied base that is too bright cannot be told apart from a dense frame. A frame whose own base is wrong with a confidence above 0 (see the consequences) is detected with it, even when the roll's base is right.
+A trusted base is detected with first. Unclipped bare light and sprocket holes in view would be read as the frame's own base, with a high confidence or as a guess above everything on the film. Only when the trusted base finds no frame (detection confidence below 0.5) is the frame's own base measured and tried, and taken when it does better.
+
+A supplied guess does not decide. The scan is normalized by the frame's own measured base, so a guess that is wrong by any factor cannot move the crop. A frame whose own base has confidence 0 has no measurement to prefer: the supplied base is kept for detection, unless the frame's guess exceeds it by more than 6 % (the rebate tolerance) in a channel, which shows the supplied one is too dark for this frame.
 
 ### A better base for a roll
 
@@ -44,7 +48,7 @@ A roll's automatic base below confidence 0.5 is a guess. A later import, scan or
 
 ### Points that follow the base
 
-In the same transaction every frame of the roll that takes its base from the roll is moved: for each channel `log10(new / old)` is added to the black and the white point, so the picture stays the same. A combined (black and white) inversion has one density, the weighted mean of the three, so the weighted mean of the three shifts is added to all six values. A point that would leave -10 to 10 is held at the end, its partner moving with it so the span is kept. `base.rgb` of such a recipe is the base its points were fitted to, and becomes the new base. The frames are not marked as edited and do not need a new export. A recipe made by a newer version cannot be read; it is left as it is and logged.
+In the same transaction every frame of the roll that takes its base from the roll is moved: for each channel `log10(new / old)` is added to the black and the white point, so the picture stays the same. Both bases are first held within 1e-6 to 65535, as normalization reads them. A combined (black and white) inversion has one density, the weighted mean of the three, so the weighted mean of the three shifts is added to all six values. A point that would leave -10 to 10 is held at the end, its partner moving with it so the span is kept. `base.rgb` of such a recipe is the base its points were fitted to, and becomes the new base. The frames are not marked as edited and do not need a new export. A recipe made by a newer version cannot be read; it is left as it is and logged.
 
 Setting the roll's base by hand does not move points: the user is correcting the picture. Neither does measuring again after a flat field: the pixels changed, so there is no picture to keep.
 
@@ -52,7 +56,13 @@ A frame analyzed before another job replaced the base is moved when it is insert
 
 ### The Develop view
 
-The view holds a recipe, its undo steps and, for presets, copies of recipes that were made earlier. The library's writer remembers, while it is open, which bases of a roll were replaced and by what. A recipe that takes its base from the roll and is fitted to a remembered base is moved as the stored ones were, when it is saved, rendered, sampled or copied onto other frames. Any other recipe is left alone. So is a recipe with the default base and points, which were never fitted: an all-black frame can give the roll that same base as a guess. When the store's roll shows a new automatic base, the view saves the edit that is waiting, reads the frame again and starts the undo history again. A base that is picked by hand does none of this.
+The view holds a recipe, its undo steps and, for presets, copies of recipes that were made earlier. The library's writer remembers, while it is open, which bases of a roll were replaced and by what. A recipe that takes its base from the roll and is fitted to a remembered base is moved as the stored ones were. So is nothing else, and neither is a recipe with the default base and points, which were never fitted: an all-black frame can give the roll that same base as a guess.
+
+A recipe that takes its base from the roll therefore carries, as `base.rgb`, the base its points are meant for, on screen and in the catalog. One step keeps it so (`follow_roll_base`): first the move, when the recipe is behind a replacement, and only then the roll's base of now as its label. The order matters, since the old base on a recipe is the only sign that it is behind. Points fitted to another base (picked, set by hand, of another roll) stay as they are; only the label changes. The step runs, in one go with reading the roll, wherever a recipe is opened for the screen, rendered (previews, the detail view, the pickers), saved, or copied onto frames. A preset applied to the open edit is merged and then saved at once, and the view takes the saved recipe over. In the view, "Use the roll's base" writes the roll's base, and Auto levels and the reset of a single level take the base of their analysis with the points.
+
+The detail view renders on the base that was read with its recipe, and an export and a thumbnail read the roll's base and the recipe together after decoding the original, so a replacement in between cannot pair old points with a new base.
+
+When the store's roll shows a new automatic base, the view saves the edit that is waiting, reads the frame again (once more if an edit was made while it waited) and starts the undo history again. A base that is picked by hand, such as the frame's base made the roll's default, does none of this.
 
 Comparing the recipe on screen with the stored one was not enough: it also fires for a preset that carries another frame's base, and for a return to the roll's base after a pick by hand.
 
@@ -62,10 +72,11 @@ The `base.rgb` of a recipe that takes its base from the roll goes with its black
 
 - A wrong base no longer makes a black picture. It still matters where points are fixed: a roll base set by hand, settings copied between rolls, and picked bases.
 - What was replaced is not kept over a restart. A preset saved while a guess was the roll's base, applied after the app was closed, is applied as it is.
-- Unclipped bare light past the film edge, and sprocket holes, can be taken for the base, with high confidence: in synthetic captures about three times the true value on colour film and 1.6 times on black-and-white. The levels make up for it in the picture; the base can be picked by hand.
-- A dark (thin on the negative) even area along a side without rebate reads as rebate. In synthetic captures this gave a base 29 % too dark at confidence 0.85, and, with one channel even along a side and a dense sky filling the other end, one over ten times too dark in another channel at confidence 0.5. The check of step 5 compares the mean of the channels only.
+- Unclipped bare light past the film edge, and sprocket holes, can be taken for the base, with high confidence: in synthetic captures about three times the true value on colour film and 1.6 times on black-and-white. The levels make up for it in the picture; the base can be picked by hand. With a trusted roll base they no longer move the crop.
+- A trusted base that is wrong is believed by frame detection as long as it finds a frame with it. On the author's 15 D600 frames, with the roll's base made 20 % too dark or too bright, the worst case was one frame without flat field that got nearly the whole capture as its crop. With the roll base as measured, one flat-fielded frame's crop lies 0.015 from the reference instead of 0.009, which its own base gave.
+- A dark (thin on the negative) even area along a side without rebate reads as rebate when it is nearly as bright as the film in every channel. In synthetic captures this gave a base 29 % too dark at confidence 0.85. The per-channel check of step 5 stops the case where only one channel is bright (a base over ten times too dark in another); the guess it falls back to is still dark when the frame holds nothing brighter.
 - A rebate needs about two fully lit rows of pixels on the proxy. A blurred edge round a thinner one reads darker than the base.
 - A frame that is black now keeps its stored points; Auto levels brings it back.
 - A version of the app before this change raises a negative point to 0 when it loads the recipe.
-- Analysis measures the frame's base also when the roll has one (on a synthetic 1600 x 1068 proxy in a release build: 8.5 ms in the middle case, 34 ms in the slowest).
+- Analysis measures the frame's base also when the roll has a guess, or a trusted base that finds no frame (on a synthetic 1600 x 1068 proxy in a release build: 8.5 ms in the middle case, 34 ms in the slowest).
 - The level sliders are five times as wide, so dragging is coarser; the arrow keys still step by 0.005.

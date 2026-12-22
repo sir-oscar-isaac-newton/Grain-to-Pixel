@@ -709,6 +709,45 @@ fn a_frame_analyzed_before_the_base_changed_is_stored_fitted_to_the_base_of_now(
 }
 
 #[test]
+fn a_recipe_that_follows_the_roll_is_moved_before_it_is_given_the_rolls_base() {
+    use gtp_core::recipe::BaseSource;
+    let dir = TempDir::new("base-label");
+    let mut cat = Catalog::open(&dir.db()).unwrap();
+    let r = cat.insert_roll(&roll("R")).unwrap();
+    let (old, new) = ([0.08, 0.05, 0.03], [0.8, 0.5, 0.3]);
+    let followed = |cat: &Catalog, recipe: &Recipe| {
+        let mut got = recipe.clone();
+        let moved = cat.follow_roll_base(r.id, &mut got).unwrap();
+        (moved, got)
+    };
+    // A roll without a base labels nothing.
+    assert_eq!(followed(&cat, &fitted_to(old)), (false, fitted_to(old)));
+    cat.improve_roll_film_base(r.id, old, Some(0.1)).unwrap();
+
+    // Fitted to another base: the points stay, only the label changes.
+    assert_eq!(
+        followed(&cat, &fitted_to([0.3; 3])),
+        (false, fitted_to(old))
+    );
+    let mut own = fitted_to([0.3; 3]);
+    own.base.source = BaseSource::Manual;
+    assert_eq!(followed(&cat, &own), (false, own));
+    assert_eq!(
+        followed(&cat, &Recipe::default()),
+        (false, Recipe::default())
+    );
+
+    cat.improve_roll_film_base(r.id, new, Some(0.9)).unwrap();
+    let (moved, got) = followed(&cat, &fitted_to(old));
+    assert!(moved, "labelling alone would hide that it was behind");
+    assert_moved_by_one(
+        (got.invert.black, got.invert.white, got.base.rgb),
+        new,
+        "behind",
+    );
+}
+
+#[test]
 fn only_a_recipe_fitted_to_a_replaced_base_follows_the_replacement() {
     use gtp_core::recipe::BaseSource;
     let dir = TempDir::new("base-follow");

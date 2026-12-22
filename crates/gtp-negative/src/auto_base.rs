@@ -13,6 +13,9 @@
 //!
 //! Without a rebate the base is the bright end of the film area itself, with confidence 0. Every
 //! measurement uses medians and percentiles, so a few specks of dust or hot pixels cannot move it.
+//!
+//! Clipping is judged on what the sensor recorded: a picture divided by a flat field comes with
+//! that flat field's light ([`auto_film_base_lit`]).
 
 use std::ops::Range;
 
@@ -27,7 +30,8 @@ const MIN_SIDE: usize = 48;
 const CELLS_SHORT: f32 = 128.0;
 /// The smallest side of a coarse cell, in pixels.
 const MIN_CELL: usize = 3;
-/// A cell or segment whose three channels all reach this is clipped bare light or hot pixels.
+/// A cell or segment whose three channels all reach this on the sensor is clipped bare light or hot
+/// pixels.
 const CLIP: f32 = 0.98;
 /// The bright reference is this percentile of the brightest channel of the cells that can be film.
 const REFERENCE_PERCENTILE: f32 = 99.0;
@@ -66,6 +70,9 @@ const MIN_SIDE_BLOCKS: usize = 3;
 const FILM_PERCENTILE: f32 = 99.0;
 /// A rebate may be at most this share darker than the film's bright end.
 const BRIGHT_END_TOLERANCE: f32 = 0.05;
+/// And in no channel more than this share darker than the film's bright end of that channel: a dark
+/// even area can be bright in one channel only, which the mean does not show.
+const CHANNEL_BRIGHT_END_TOLERANCE: f32 = 0.10;
 /// A rebate whose segments spread this much counts as not even at all.
 const SPREAD_LIMIT: f32 = 0.25;
 /// A rebate this much brighter than the interior counts as fully separated from the picture.
@@ -85,14 +92,30 @@ const NO_LIGHT_BASE: f32 = 1.0;
 /// is than the interior of the film and how much of a side it runs along. The only error is an
 /// image that does not have three channels.
 pub fn auto_film_base(image: &ImageF32) -> Result<BaseEstimate, AppError> {
-    if image.channels != 3 {
+    auto_film_base_lit(image, None)
+}
+
+/// [`auto_film_base`] of a picture that was divided by a flat field. `light` is that flat field's
+/// grid (3 channels, stretched over the picture): the share of the centre's light that reached each
+/// place. A sample is clipped when its value times that share reaches the clip level in all three
+/// channels, so clear film that the division lifted above 1 counts, and clipped bare light where the
+/// light was not that of the centre does not. With `None` the values are judged as they are.
+pub fn auto_film_base_lit(
+    image: &ImageF32,
+    light: Option<&ImageF32>,
+) -> Result<BaseEstimate, AppError> {
+    if image.channels != 3 || light.is_some_and(|l| l.channels != 3) {
         return Err(AppError::new(
             ErrorCode::InvalidInput,
             "Film-base measurement needs a 3-channel image.",
         )
-        .with_details(format!("{} channels", image.channels)));
+        .with_details(format!(
+            "{} channels, light {:?}",
+            image.channels,
+            light.map(|l| l.channels)
+        )));
     }
-    Ok(measure(&Picture::new(image)))
+    Ok(measure(&Picture::new(image, light)))
 }
 
 /// Read access to the pixels of an RGB image, in which a sample that is not finite counts as 0.
@@ -100,15 +123,52 @@ struct Picture<'a> {
     width: usize,
     height: usize,
     pixels: &'a [[f32; 3]],
+    /// The flat field's grid the picture was divided by, if it was.
+    light: Option<&'a ImageF32>,
 }
 
 impl<'a> Picture<'a> {
-    fn new(image: &'a ImageF32) -> Self {
+    fn new(image: &'a ImageF32, light: Option<&'a ImageF32>) -> Self {
         Self {
             width: image.width as usize,
             height: image.height as usize,
             pixels: image.data.as_chunks::<3>().0,
+            light,
         }
+    }
+
+    /// Whether `rgb`, found at (`x`, `y`), is clipped: all three channels as the sensor recorded
+    /// them reach [`CLIP`].
+    fn is_clipped(&self, rgb: [f32; 3], x: usize, y: usize) -> bool {
+        let share = self.light_at(x, y);
+        darkest([0, 1, 2].map(|c| rgb[c] * share[c])) >= CLIP
+    }
+
+    /// The light the flat field holds for the pixel at (`x`, `y`), interpolated between the cells
+    /// of its grid as the division was; 1 without one.
+    fn light_at(&self, x: usize, y: usize) -> [f32; 3] {
+        let Some(light) = self.light else {
+            return [1.0; 3];
+        };
+        let (columns, rows) = (light.width as usize, light.height as usize);
+        // The two cells a pixel lies between along one axis, and how far it is from the first.
+        let between = |at: usize, length: usize, cells: usize| {
+            let f = (at as f32 + 0.5) * cells as f32 / length as f32 - 0.5;
+            let f = f.clamp(0.0, cells.saturating_sub(1) as f32);
+            let low = f as usize;
+            (low, (low + 1).min(cells.saturating_sub(1)), f.fract())
+        };
+        let (x0, x1, tx) = between(x, self.width, columns);
+        let (y0, y1, ty) = between(y, self.height, rows);
+        [0, 1, 2].map(|c| {
+            let cell = |column: usize, row: usize| {
+                let value = light.data.get((row * columns + column) * 3 + c);
+                value.copied().filter(|v| v.is_finite()).unwrap_or(1.0)
+            };
+            let top = cell(x0, y0) * (1.0 - tx) + cell(x1, y0) * tx;
+            let bottom = cell(x0, y1) * (1.0 - tx) + cell(x1, y1) * tx;
+            top * (1.0 - ty) + bottom * ty
+        })
     }
 
     /// The pixel at (`x`, `y`); black outside the image.
@@ -191,6 +251,15 @@ impl Cells {
             columns,
             medians,
         }
+    }
+
+    /// The pixel in the middle of `cell`.
+    fn centre(&self, cell: usize) -> (usize, usize) {
+        let half = self.side / 2;
+        (
+            cell % self.columns * self.side + half,
+            cell / self.columns * self.side + half,
+        )
     }
 
     /// Whether the pixel at (`x`, `y`) lies in a cell that `mask` selects.
@@ -287,6 +356,15 @@ struct View<'a> {
 }
 
 impl View<'_> {
+    /// The pixels on this side that lie past the last whole cell: right of it or below it.
+    fn past_last_cell(&self, cells: &Cells) -> usize {
+        match self.side {
+            Side::Right => self.picture.width % cells.side,
+            Side::Bottom => self.picture.height % cells.side,
+            Side::Left | Side::Top => 0,
+        }
+    }
+
     /// Size along `u`.
     fn depth(&self) -> usize {
         match self.side {
@@ -328,11 +406,13 @@ struct Segment {
     rgb: [f32; 3],
     /// The largest median absolute deviation of a channel, as a share of its median.
     spread: f32,
+    /// Clipped bare light or hot pixels, not film.
+    clipped: bool,
 }
 
 impl Segment {
     fn is_even(&self) -> bool {
-        self.spread <= EVEN_SPREAD && darkest(self.rgb) < CLIP
+        self.spread <= EVEN_SPREAD && !self.clipped
     }
 }
 
@@ -372,7 +452,13 @@ fn segments(
                 *out = middle;
                 spread = spread.max(deviation / middle.max(1e-9));
             }
-            Segment { rgb, spread }
+            let (x, y) = view.at(start + thickness / 2, (along.start + along.end) / 2);
+            let clipped = view.picture.is_clipped(rgb, x, y);
+            Segment {
+                rgb,
+                spread,
+                clipped,
+            }
         })
         .collect()
 }
@@ -456,7 +542,13 @@ fn side_rebate(view: View, cells: &Cells, film: &[bool], search: Search) -> Opti
                 });
                 on_film.count() * 2 >= length
             })?;
-            let from = edge.saturating_sub(2 * thickness);
+            // The pixels past the last whole cell belong to none: where the film reaches that cell,
+            // it may reach the image's edge too, and a thin rebate can lie entirely there.
+            let from = if edge <= view.past_last_cell(cells) {
+                0
+            } else {
+                edge.saturating_sub(2 * thickness)
+            };
             let to = view.depth().min(edge + depth);
             (to >= from + thickness).then(|| candidate(&segments(view, along, from..to, thickness)))
         })
@@ -523,6 +615,15 @@ fn from_rebate(picture: &Picture, cells: &Cells, film: &[bool]) -> Option<BaseEs
     if !usable || mean(rebate.rgb) < bright_end * (1.0 - BRIGHT_END_TOLERANCE) {
         return None;
     }
+    let short_in_a_channel = (0..3).any(|c| {
+        let selected = cells.medians.iter().zip(film).filter(|(_, on)| **on);
+        let mut channel: Vec<f32> = selected.map(|(m, _)| m[c]).collect();
+        let bright_end = percentile(&mut channel, FILM_PERCENTILE);
+        rebate.rgb[c] < bright_end * (1.0 - CHANNEL_BRIGHT_END_TOLERANCE)
+    });
+    if short_in_a_channel {
+        return None;
+    }
 
     // The interior: the film without the depth the rebate was searched in.
     let interior = erode(film, cells.columns, (search.depth / cells.side).max(2));
@@ -575,7 +676,7 @@ fn guess_in(picture: &Picture, cells: &Cells, mask: &[bool]) -> BaseEstimate {
         for x in 0..picture.width {
             if cells.selects(mask, x, y) {
                 let pixel = picture.pixel(x, y);
-                if darkest(pixel) < CLIP {
+                if !picture.is_clipped(pixel, x, y) {
                     push(&mut channels, pixel);
                 }
             }
@@ -606,7 +707,11 @@ fn measure(picture: &Picture) -> BaseEstimate {
     let usable: Vec<bool> = cells
         .medians
         .iter()
-        .map(|m| darkest(*m) < CLIP && brightest(*m) > 0.0)
+        .enumerate()
+        .map(|(cell, m)| {
+            let (x, y) = cells.centre(cell);
+            !picture.is_clipped(*m, x, y) && brightest(*m) > 0.0
+        })
         .collect();
     let mut brights: Vec<f32> = cells
         .medians
@@ -926,6 +1031,121 @@ mod tests {
                 } else {
                     assert_is_a_safe_guess(shot, &image, estimate, &context);
                 }
+            }
+        }
+    }
+
+    /// A flat field's grid with the same light everywhere.
+    fn light(share: f32) -> ImageF32 {
+        ImageF32::new(4, 3, 3, vec![share; 4 * 3 * 3]).unwrap()
+    }
+
+    #[test]
+    fn clear_film_lifted_above_one_by_the_flat_field_is_the_base() {
+        // Calibrated clear film reads 0.93 on the sensor; dividing by the light lifts it above 1.
+        for value in [1.03, 1.09] {
+            let shot = Shot {
+                base: [value; 3],
+                ..Shot::default()
+            };
+            let grid = light(0.93 / value);
+            let estimate = auto_film_base_lit(&shot.image(), Some(&grid)).unwrap();
+            assert_is_the_base(estimate, shot.base, &format!("clear film {value}"));
+            assert!(estimate.confidence > 0.8, "{value}: {estimate:?}");
+        }
+    }
+
+    #[test]
+    fn clipped_bare_light_behind_a_flat_field_is_still_not_film() {
+        // Above 1 the light is brighter than at the centre, and clipped light reads below 1.
+        for share in [0.8, 1.1] {
+            for rebate in [16, 0] {
+                let shot = Shot {
+                    bare: 32,
+                    rebate,
+                    ..Shot::default()
+                };
+                let mut image = shot.image();
+                image.data.iter_mut().for_each(|v| *v /= share);
+                let estimate = auto_film_base_lit(&image, Some(&light(share))).unwrap();
+                let base = shot.base.map(|b| b / share);
+                let context = format!("light {share}, rebate {rebate}");
+                if rebate > 0 {
+                    assert_is_the_base(estimate, base, &context);
+                } else {
+                    assert_eq!(estimate.confidence, 0.0, "{context}: {estimate:?}");
+                    for (got, want) in estimate.rgb.iter().zip(base) {
+                        assert!(*got <= 1.01 * want, "{context}: {estimate:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_light_that_is_not_three_channels_is_rejected() {
+        let grid = ImageF32::zeros(4, 3, 1).unwrap();
+        let error = auto_film_base_lit(&Shot::default().image(), Some(&grid)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+    }
+
+    /// A scan without rebate whose picture brightens to the right in red and downwards in green,
+    /// under a dense sky over its upper part. Red is even along the left side, which reads there
+    /// as a rebate although green is many times too dark.
+    #[test]
+    fn a_dark_even_side_is_no_rebate_when_one_channel_is_far_below_the_film() {
+        for sky in [0.4, 0.6] {
+            let (width, height, carrier) = (600usize, 400usize, 48usize);
+            let mut data = Vec::with_capacity(width * height * 3);
+            for y in 0..height {
+                for x in 0..width {
+                    let inside = x.min(y).min(width - 1 - x).min(height - 1 - y);
+                    let noise = 1.0 + 0.02 * (hash(y + 7919, x) - 0.5);
+                    if inside < carrier {
+                        data.extend(COLOUR.map(|b| b * 0.05 * noise));
+                        continue;
+                    }
+                    let u = (x - carrier) as f32 / (width - 2 * carrier - 1) as f32;
+                    let v = (y - carrier) as f32 / (height - 2 * carrier - 1) as f32;
+                    let density = if v < sky {
+                        [1.9, 2.1, 2.4]
+                    } else {
+                        [0.1 + 1.3 * u, 0.12 + 1.48 * v, 0.15 + 1.65 * (u + v) / 2.0]
+                    };
+                    data.extend([0, 1, 2].map(|c| COLOUR[c] * 10f32.powf(-density[c]) * noise));
+                }
+            }
+            let image = ImageF32::new(width as u32, height as u32, 3, data).unwrap();
+            let estimate = auto_film_base(&image).unwrap();
+            assert_eq!(estimate.confidence, 0.0, "sky {sky}: {estimate:?}");
+        }
+    }
+
+    #[test]
+    fn a_thin_rebate_on_the_right_or_bottom_edge_is_found_past_the_last_whole_cell() {
+        // Cells of 9 pixels leave 7 pixels over along the longer side of these sizes.
+        for (width, height, right) in [(1600, 1200, true), (1600, 1190, true), (1200, 1600, false)]
+        {
+            for rebate in [2, 3, 4] {
+                // Patches that are all lit, so the film area is one piece without a rebate.
+                let mut data = Vec::with_capacity(width * height * 3);
+                for y in 0..height {
+                    for x in 0..width {
+                        let from_edge = if right { width - 1 - x } else { height - 1 - y };
+                        let density = if from_edge < rebate {
+                            0.0
+                        } else {
+                            0.15 + 0.7 * hash(x / 12, y / 12)
+                        };
+                        let noise = 1.0 + 0.02 * (hash(y + 7919, x) - 0.5);
+                        data.extend(COLOUR.map(|b| b * 10f32.powf(-density) * noise));
+                    }
+                }
+                let image = ImageF32::new(width as u32, height as u32, 3, data).unwrap();
+                let estimate = auto_film_base(&image).unwrap();
+                let context = format!("{width}x{height}, rebate {rebate}");
+                assert_is_the_base(estimate, COLOUR, &context);
+                assert!(estimate.confidence > 0.5, "{context}: {estimate:?}");
             }
         }
     }

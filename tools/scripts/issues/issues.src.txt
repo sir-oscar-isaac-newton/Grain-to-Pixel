@@ -3353,6 +3353,34 @@ MIGRATIONS: none.
 TESTS: as in ac.
 NOTES: found in the review of P-34 on 2026-11-25 (ADR 0022) and asked for by the owner that day. The jump is older than P-34; it was found by construction, and whether it shows in a real scan is not known. Out of scope: the rest of the tone stage.
 
+## P-39
+title: No black pictures from a wrong film base
+milestone: M6
+type: feature
+size: M
+estimate: 1d
+deps: P-35, P-36
+adr: yes
+spec: specification sections 4.1 (recipe ranges) and 4.2 (film base, invert)
+desc: When a camera frame shows carrier but no clear rebate, the film base can be measured far too dark. The automatic black and white points cannot follow it below density 0, so the picture is crushed, in the worst case to solid black. Make the inversion tolerate a wrong base, stop the carrier being taken for film, and stop a bad base staying on the roll.
+ac:
+- Black and white points go from -10 to 10 in the automatic levels, the pickers, the recipe and the Develop sliders, for colour and for black and white; white stays at least 0.001 above black
+- The same negative, with its levels fitted to a base of 1 to 0.0001 times the true one, gives the same picture
+- Saved recipes stay valid, and a frame whose points were already above 0 does not change
+- The film area is found first and only its border is searched for the base; carrier, stray light, hot pixels and bare light past the film edge do not count as film
+- Without a usable rebate the base is a safe estimate from the brightest part of the film, with confidence 0; an unknown base never stops an import or a capture
+- A more confident automatic measurement replaces a less confident one on the roll; a base set by hand is never replaced
+- When the roll's base is replaced, the points of the other frames that follow it move with it, so their pictures do not change
+- Tests: carrier on all four sides with 0, 1, 3 and 5 percent stray light, with and without hot pixels and rebate (the base within 1 percent where rebate shows, otherwise no error and no black picture); bases of confidence 0, 0.4, 0.3 and 0.9 leave the roll at 0, 0.4, 0.4 and 0.9; a picture with detail never comes out flat; the golden images do not change
+- An ADR records the wider range and how the base is chosen
+- [hw] A checklist for the human on the Mac: a capture on a new roll with film in is not black, and Auto levels brings back a frame that is black now
+tech:
+FILES: crates/gtp-negative (film_base.rs, invert.rs), crates/gtp-core/src/recipe/clamp.rs, crates/gtp-catalog/src/repo/roll.rs, crates/gtp-app (services/import.rs, pipeline/analyze.rs), apps/desktop/src/features/develop/panels (the level sliders), rules/colour-pipeline.md, docs/specification.md, decisions/0024.
+ROUTES: none expected.
+MIGRATIONS: none expected; the recipe range widens and old values stay valid.
+TESTS: as in ac.
+NOTES: asked for by the owner on 2026-12-21 after captured frames came out black, and a review of the colour maths. Out of scope: picking a film base in Develop and the white point with carrier inside a 35 mm frame (a second issue), automatic repair of frames that are already black, measuring the base again when the light levels change. An older version of the app resets negative points to 0.
+
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
 milestone: M6

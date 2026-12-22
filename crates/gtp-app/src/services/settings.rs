@@ -26,14 +26,15 @@ pub const MAX_KEY_CHARS: usize = 32;
 /// The update check at launch runs at most this often, in seconds (specification section 15).
 pub const UPDATE_CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
+/// The interface style (U-40).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "lowercase")]
-pub enum Theme {
+#[serde(rename_all = "snake_case")]
+pub enum Style {
     #[default]
-    System,
-    Light,
-    Dark,
+    ClassicDark,
+    ClassicGrey,
+    Minilab,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,7 +254,10 @@ pub struct Settings {
     /// The library opened last, reopened by the UI at start.
     pub last_library: Option<String>,
     pub window: Option<WindowSize>,
-    pub theme: Theme,
+    /// The interface style. A value this version does not know is read as Classic dark.
+    #[serde(deserialize_with = "tolerant_style")]
+    #[cfg_attr(feature = "specta", specta(type = Style))]
+    pub style: Style,
     /// What the automatic conversion of frames imported from now on starts from.
     pub starting_look: Look,
     pub flags: Flags,
@@ -296,6 +300,19 @@ pub struct Settings {
     pub live_view_guides: LiveViewGuides,
 }
 
+/// Reads the style, so an unknown or wrongly typed one does not make the whole settings file
+/// unreadable.
+fn tolerant_style<'de, D>(deserializer: D) -> Result<Style, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(Style::deserialize(value).unwrap_or_else(|err| {
+        tracing::warn!("the interface style in the settings was not known: {err}");
+        Style::default()
+    }))
+}
+
 /// Reads the list of presets entry by entry, so one that cannot be read does not make the whole
 /// settings file unreadable. Used for this field only.
 fn tolerant_develop_presets<'de, D>(deserializer: D) -> Result<Vec<DevelopPreset>, D::Error>
@@ -318,7 +335,7 @@ impl Default for Settings {
         Self {
             last_library: None,
             window: None,
-            theme: Theme::default(),
+            style: Style::default(),
             starting_look: Look::default(),
             flags: Flags::default(),
             keys: BTreeMap::new(),
@@ -373,7 +390,7 @@ pub struct ImportGuideEntryPatch {
 #[serde(default)]
 pub struct SettingsPatch {
     pub window: Option<WindowSize>,
-    pub theme: Option<Theme>,
+    pub style: Option<Style>,
     pub starting_look: Option<Look>,
     pub flags: Option<FlagsPatch>,
     /// Replaces all the key bindings (an empty map goes back to the defaults).
@@ -573,8 +590,8 @@ impl Settings {
             }
             self.window = Some(window);
         }
-        if let Some(theme) = patch.theme {
-            self.theme = theme;
+        if let Some(style) = patch.style {
+            self.style = style;
         }
         if let Some(look) = patch.starting_look {
             self.starting_look = look;
@@ -959,8 +976,75 @@ mod tests {
         assert!(flags.dust_removal && flags.triplet_import && flags.guided_capture);
         assert!(!flags.dev_overlay);
         assert!(flags.update_check);
-        assert_eq!(Settings::default().theme, Theme::System);
+        assert_eq!(Settings::default().style, Style::ClassicDark);
         assert_eq!(Settings::default().last_update_check, None);
+    }
+
+    /// Loads a file holding `key` beside other settings, which must survive.
+    fn load_with(label: &str, key: &str, value: &str) -> Settings {
+        let path = temp_file(label);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"{key}":{value},"last_library":"D:/Film","flags":{{"dev_overlay":true}}}}"#
+            ),
+        )
+        .unwrap();
+        let (store, note) = SettingsStore::load(&path);
+        assert!(note.is_none(), "{key} {value}: {note:?}");
+        assert!(!path.with_extension("json.bad").exists(), "{key} {value}");
+        let settings = store.get();
+        assert_eq!(settings.last_library.as_deref(), Some("D:/Film"));
+        assert!(settings.flags.dev_overlay);
+        settings
+    }
+
+    #[test]
+    fn an_old_theme_is_ignored_and_the_rest_of_the_file_is_kept() {
+        for theme in [r#""system""#, r#""light""#, r#""dark""#] {
+            let settings = load_with("old-theme", "theme", theme);
+            assert_eq!(settings.style, Style::ClassicDark, "{theme}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_or_wrongly_typed_style_is_classic_dark_and_the_rest_is_kept() {
+        for value in [
+            r#""neon""#,
+            r#""ClassicGrey""#,
+            r#""""#,
+            "3",
+            "true",
+            "null",
+            "[]",
+            "{}",
+        ] {
+            let settings = load_with("bad-style", "style", value);
+            assert_eq!(settings.style, Style::ClassicDark, "{value}");
+        }
+    }
+
+    #[test]
+    fn each_style_is_saved_as_a_word_and_read_back() {
+        let path = temp_file("style-roundtrip");
+        let (store, _) = SettingsStore::load(&path);
+        for (style, word) in [
+            (Style::ClassicGrey, "classic_grey"),
+            (Style::Minilab, "minilab"),
+            (Style::ClassicDark, "classic_dark"),
+        ] {
+            let patch = SettingsPatch {
+                style: Some(style),
+                ..SettingsPatch::default()
+            };
+            assert_eq!(store.update(&patch).unwrap().style, style);
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains(&format!("\"style\": \"{word}\"")), "{text}");
+            let (reloaded, note) = SettingsStore::load(&path);
+            assert!(note.is_none(), "{note:?}");
+            assert_eq!(reloaded.get().style, style);
+        }
     }
 
     #[test]
@@ -969,13 +1053,13 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             &path,
-            r#"{"theme":"dark","flags":{"dev_overlay":true,"experimental_auto_levels":true,"update_check":false}}"#,
+            r#"{"style":"minilab","flags":{"dev_overlay":true,"experimental_auto_levels":true,"update_check":false}}"#,
         )
         .unwrap();
         let (store, note) = SettingsStore::load(&path);
         assert!(note.is_none(), "the file is read, not set aside: {note:?}");
         let settings = store.get();
-        assert_eq!(settings.theme, Theme::Dark);
+        assert_eq!(settings.style, Style::Minilab);
         assert!(settings.flags.dev_overlay && !settings.flags.update_check);
         assert!(
             settings.flags.dust_removal,
@@ -1023,7 +1107,7 @@ mod tests {
         assert_eq!(store.get(), Settings::default());
         store.set_last_library("D:/Film/Library").unwrap();
         let patch = SettingsPatch {
-            theme: Some(Theme::Dark),
+            style: Some(Style::Minilab),
             flags: Some(FlagsPatch {
                 dev_overlay: Some(true),
                 ..FlagsPatch::default()
@@ -1031,7 +1115,7 @@ mod tests {
             ..SettingsPatch::default()
         };
         let updated = store.update(&patch).unwrap();
-        assert_eq!(updated.theme, Theme::Dark);
+        assert_eq!(updated.style, Style::Minilab);
         assert!(updated.flags.dev_overlay && updated.flags.dust_removal);
         assert_eq!(updated.last_library.as_deref(), Some("D:/Film/Library"));
 
@@ -1051,12 +1135,12 @@ mod tests {
         };
         assert_eq!(store.update(&chosen).unwrap().starting_look, Look::FilmLog);
         // A patch that leaves it out keeps it, and a reload brings it back.
-        let theme_only = SettingsPatch {
-            theme: Some(Theme::Light),
+        let style_only = SettingsPatch {
+            style: Some(Style::ClassicGrey),
             ..SettingsPatch::default()
         };
         assert_eq!(
-            store.update(&theme_only).unwrap().starting_look,
+            store.update(&style_only).unwrap().starting_look,
             Look::FilmLog
         );
         let (reloaded, _) = SettingsStore::load(&path);
@@ -1076,7 +1160,7 @@ mod tests {
                 width: 50,
                 height: 800,
             }),
-            theme: Some(Theme::Light),
+            style: Some(Style::ClassicGrey),
             ..SettingsPatch::default()
         };
         assert_eq!(
@@ -1109,13 +1193,13 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             &path,
-            r#"{"theme":"light","flags":{"dev_overlay":true,"old_flag":true},"future":1}"#,
+            r#"{"style":"classic_grey","flags":{"dev_overlay":true,"old_flag":true},"future":1}"#,
         )
         .unwrap();
         let (store, note) = SettingsStore::load(&path);
         assert!(note.is_none());
         let s = store.get();
-        assert_eq!(s.theme, Theme::Light);
+        assert_eq!(s.style, Style::ClassicGrey);
         assert!(s.flags.dev_overlay && s.flags.dust_removal);
     }
 
@@ -1153,13 +1237,13 @@ mod tests {
         let saved = store.update(&with_keys(first.clone())).unwrap();
         assert_eq!(saved.keys, first);
         // Another patch leaves them alone.
-        let themed = store
+        let restyled = store
             .update(&SettingsPatch {
-                theme: Some(Theme::Light),
+                style: Some(Style::ClassicGrey),
                 ..SettingsPatch::default()
             })
             .unwrap();
-        assert_eq!(themed.keys, first);
+        assert_eq!(restyled.keys, first);
         // They survive a restart.
         let (again, _) = SettingsStore::load(&path);
         assert_eq!(again.get().keys, first);
@@ -1252,7 +1336,7 @@ mod tests {
             CaptureProfile::default()
         );
         // Other settings are untouched, and it survives a reload.
-        assert_eq!(store.get().theme, Theme::System);
+        assert_eq!(store.get().style, Style::ClassicDark);
         let (reloaded, note) = SettingsStore::load(&path);
         assert!(note.is_none());
         assert_eq!(reloaded.capture_profile(), updated);
@@ -1304,13 +1388,13 @@ mod tests {
         // Valid JSON, but a profile the app would refuse: the rest of the file is kept.
         std::fs::write(
             &path,
-            r#"{"theme": "dark", "capture": {"temp_warn_c": 60.0, "temp_abort_c": 50.0}}"#,
+            r#"{"style": "minilab", "capture": {"temp_warn_c": 60.0, "temp_abort_c": 50.0}}"#,
         )
         .unwrap();
         let (store, note) = SettingsStore::load(&path);
         assert!(note.is_some_and(|n| n.contains("capture settings invalid")));
         assert_eq!(store.capture_profile(), CaptureProfile::default());
-        assert_eq!(store.get().theme, Theme::Dark);
+        assert_eq!(store.get().style, Style::Minilab);
 
         // A partial valid profile fills the rest with defaults.
         std::fs::write(&path, r#"{"capture": {"settle_ms": 900}}"#).unwrap();
@@ -1414,7 +1498,7 @@ mod tests {
         // Another change leaves it; clearing removes it, also from the file.
         store
             .update(&SettingsPatch {
-                theme: Some(Theme::Dark),
+                style: Some(Style::Minilab),
                 ..SettingsPatch::default()
             })
             .unwrap();
@@ -1438,13 +1522,13 @@ mod tests {
         assert_eq!(store.focus_reference(), None);
         std::fs::write(
             &path,
-            r#"{"theme": "dark", "focus_reference": [[1, 1, 1], [1, -2, 1], [1, 1, 1]]}"#,
+            r#"{"style": "minilab", "focus_reference": [[1, 1, 1], [1, -2, 1], [1, 1, 1]]}"#,
         )
         .unwrap();
         let (store, note) = SettingsStore::load(&path);
         assert!(note.is_some_and(|n| n.contains("focus reference invalid")));
         assert_eq!(store.focus_reference(), None);
-        assert_eq!(store.get().theme, Theme::Dark);
+        assert_eq!(store.get().style, Style::Minilab);
     }
 
     #[test]
@@ -1453,13 +1537,13 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             &path,
-            r#"{"theme": "dark", "saved_levels": {"stocks": {"wrong": {"name": "Portra", "levels": [1, 2, 3]}}}}"#,
+            r#"{"style": "minilab", "saved_levels": {"stocks": {"wrong": {"name": "Portra", "levels": [1, 2, 3]}}}}"#,
         )
         .unwrap();
         let (store, note) = SettingsStore::load(&path);
         assert!(note.is_some_and(|n| n.contains("saved levels invalid")));
         assert_eq!(store.saved_levels(), SavedLevels::default());
-        assert_eq!(store.get().theme, Theme::Dark);
+        assert_eq!(store.get().style, Style::Minilab);
     }
 
     /// Removes every `write_metadata` key, as in a settings file written before the option.
@@ -1790,7 +1874,7 @@ mod tests {
         // A patch without the field leaves them alone; an empty list clears them.
         store
             .update(&SettingsPatch {
-                theme: Some(Theme::Dark),
+                style: Some(Style::Minilab),
                 ..SettingsPatch::default()
             })
             .unwrap();
@@ -1867,14 +1951,14 @@ mod tests {
         newer["name"] = "Newer".into();
         newer["fields"] = serde_json::json!(["Tone", "FromTheFuture"]);
         file["develop_presets"] = serde_json::json!([entry(&good), newer, "junk", entry(&other)]);
-        file["theme"] = "dark".into();
+        file["style"] = "minilab".into();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, file.to_string()).unwrap();
 
         let (loaded, note) = SettingsStore::load(&path);
         assert!(note.is_none(), "the file is read, not set aside: {note:?}");
         let settings = loaded.get();
-        assert_eq!(settings.theme, Theme::Dark);
+        assert_eq!(settings.style, Style::Minilab);
         assert_eq!(settings.develop_presets, vec![good, other]);
         assert!(!path.with_extension("json.bad").exists());
     }
@@ -1951,7 +2035,7 @@ mod tests {
         // A patch without the field leaves the choices alone.
         let after = reloaded
             .update(&SettingsPatch {
-                theme: Some(Theme::Dark),
+                style: Some(Style::Minilab),
                 ..SettingsPatch::default()
             })
             .unwrap();

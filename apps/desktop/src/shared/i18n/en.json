@@ -292,6 +292,15 @@
   },
   "settings": {
     "title": "Settings",
+    "appearance": {
+      "heading": "Appearance",
+      "intro": "The colours of the app. The grey around a picture is the same in every style.",
+      "label": "Style",
+      "classic_dark": "Classic dark",
+      "classic_grey": "Classic grey",
+      "minilab": "Minilab",
+      "saveFailed": "The style could not be saved: {{message}}"
+    },
     "loading": "Loading the settings…",
     "loadFailed": "The settings could not be read: {{message}}",
     "saveFailed": "The setting could not be saved: {{message}}",

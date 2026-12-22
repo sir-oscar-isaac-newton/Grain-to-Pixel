@@ -43,6 +43,8 @@ What is in the folder:
 
 Your originals are never changed. Editing only changes the saved recipe in the catalog, and the files in `originals/` are marked read-only. Every original is checked against its fingerprint after it is copied in. To check them again later, open **Settings** and press **Verify library**. It only reports; it never changes or deletes anything.
 
+**Style.** To change the look of the app, open **Settings** and choose a **Style** under **Appearance**: **Classic dark** (the default), **Classic grey** or **Minilab**. It applies at once and is remembered. Only the colours of the app change: the grey around a picture and the marks drawn over it are the same in every style, so you judge colour the same way in each.
+
 The app remembers the last library you opened. A library made by a newer version of the app opens read-only: you can look at it, not change it.
 
 ## 3. Back up your library

@@ -186,11 +186,14 @@ export function FocusCheck({ disabled, levels, onBusyChange }: FocusCheckProps) 
                     return (
                       <td
                         key={column}
-                        style={{
-                          background:
-                            value === null ? undefined : `hsl(120 45% ${96 - value * 40}%)`,
-                          color: '#111',
-                        }}
+                        style={
+                          value === null
+                            ? undefined
+                            : {
+                                background: `hsl(var(--heat-tint) ${96 - value * 40}%)`,
+                                color: 'var(--heat-text)',
+                              }
+                        }
                       >
                         {value === null ? '–' : percent(value)}
                       </td>

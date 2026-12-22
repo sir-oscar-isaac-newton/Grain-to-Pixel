@@ -86,9 +86,9 @@ describe('shared/ipc', () => {
   });
 
   it('settingsSet sends only the patch and returns the new settings', async () => {
-    settingsSetMock.mockResolvedValue({ status: 'ok', data: { theme: 'dark' } });
-    await expect(settingsSet({ theme: 'dark' })).resolves.toEqual({ theme: 'dark' });
-    expect(settingsSetMock).toHaveBeenCalledWith({ theme: 'dark' });
+    settingsSetMock.mockResolvedValue({ status: 'ok', data: { style: 'minilab' } });
+    await expect(settingsSet({ style: 'minilab' })).resolves.toEqual({ style: 'minilab' });
+    expect(settingsSetMock).toHaveBeenCalledWith({ style: 'minilab' });
   });
 
   it('logClientEvent passes level and a bounded message to the backend', async () => {

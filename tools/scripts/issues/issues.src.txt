@@ -3381,6 +3381,33 @@ MIGRATIONS: none expected; the recipe range widens and old values stay valid.
 TESTS: as in ac.
 NOTES: asked for by the owner on 2026-12-21 after captured frames came out black, and a review of the colour maths. Out of scope: picking a film base in Develop and the white point with carrier inside a 35 mm frame (a second issue), automatic repair of frames that are already black, measuring the base again when the light levels change. An older version of the app resets negative points to 0.
 
+## P-40
+title: Levels that follow the film
+milestone: M6
+type: feature
+size: M
+estimate: 1d
+deps: P-39
+adr: yes
+spec: specification section 4.2 (film base, invert)
+desc: On a 35 mm camera frame with carrier in view, the carrier sets the automatic white point and the picture comes out dark and flat. When a film base is picked by hand, the black and white points stay behind and the picture washes out. Measure the levels on film only, and move the points with a base set by hand.
+ac:
+- Automatic levels ignore carrier and other unlit areas connected to the edge of the crop, for colour and for black and white; dense highlights inside the picture still count, also where they touch the edge of the film
+- With carrier on two or four sides, the white points are within 0.05 of those for the same frame without carrier
+- A frame without carrier in its crop keeps exactly the levels it has now
+- "Pick film base" and "Use the roll's base" move the black and white points with the base, so the picture stays the same; undo restores both in one step
+- "Use as the roll's default" does the same for the other frames that follow the roll, which are not marked as edited
+- After a pick, the message says that the levels were kept and that "Re-run auto levels" fits them again
+- Tests: carrier on two and four sides with 0 to 5 percent stray light, with and without rebate, with and without a frame size hint; a dense sky touching the film edge; pictures equal before and after each of the three base changes, in colour and in black and white; an import running at the same time, and a frame open in Develop; the golden images do not change
+- An ADR records that bases set by hand now move the points (this changes ADR 0024)
+- [hw] A checklist for the human on the Mac: a 35 mm capture with carrier in view is not dark and flat, and picking a base keeps the picture
+tech:
+FILES: crates/gtp-negative (invert.rs, auto_base.rs for the film area), crates/gtp-app (pipeline/analyze.rs, services/roll_frame.rs, services/develop.rs), crates/gtp-catalog/src/repo (roll.rs, recipe.rs), crates/gtp-core/src/recipe/base_shift.rs, apps/desktop/src/features/develop (DevelopView.tsx, recipe-parts.ts, panels), en.json, docs/specification.md, docs/user-guide.md, rules/colour-pipeline.md, decisions.
+ROUTES: none expected.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-22, from findings A4 and A5 of the colour maths review. The owner chose to keep the picture after a pick (the points move with the base), not to refit the levels: levels set by hand survive, and a frame that is already black stays black until Auto levels is run. Out of scope: the crop itself on 35 mm, frames already imported (Auto levels repairs them), moving points after a flat field is added or removed, settings copied between rolls.
+
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
 milestone: M6

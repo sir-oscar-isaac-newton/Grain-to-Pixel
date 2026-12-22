@@ -315,9 +315,17 @@
                  "number":  315,
                  "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/315"
              },
+    "P-03":  {
+                 "number":  15,
+                 "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/15"
+             },
     "U-01":  {
                  "number":  34,
                  "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/34"
+             },
+    "U-40":  {
+                 "number":  423,
+                 "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/423"
              },
     "Q-06":  {
                  "number":  67,
@@ -430,6 +438,10 @@
     "L-05":  {
                  "number":  30,
                  "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/30"
+             },
+    "P-40":  {
+                 "number":  430,
+                 "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/430"
              },
     "Q-11":  {
                  "number":  321,
@@ -559,10 +571,6 @@
                  "number":  26,
                  "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/26"
              },
-    "U-40":  {
-                 "number":  423,
-                 "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/423"
-             },
     "P-07":  {
                  "number":  19,
                  "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/19"
@@ -582,10 +590,6 @@
     "P-06":  {
                  "number":  18,
                  "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/18"
-             },
-    "H-24":  {
-                 "number":  368,
-                 "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/368"
              },
     "P-28":  {
                  "number":  305,
@@ -611,9 +615,9 @@
                  "number":  174,
                  "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/174"
              },
-    "P-03":  {
-                 "number":  15,
-                 "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/15"
+    "H-24":  {
+                 "number":  368,
+                 "url":  "https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/issues/368"
              },
     "T-09":  {
                  "number":  262,

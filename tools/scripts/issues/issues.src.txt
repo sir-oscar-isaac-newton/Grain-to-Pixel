@@ -3410,7 +3410,7 @@ TESTS: as in ac.
 NOTES: approved by the owner on 2026-12-22, from findings A4 and A5 of the colour maths review. The owner chose to keep the picture after a pick (the points move with the base), not to refit the levels: levels set by hand survive, and a frame that is already black stays black until Auto levels is run. Out of scope: the crop itself on 35 mm, frames already imported (Auto levels repairs them), moving points after a flat field is added or removed, settings copied between rolls. Approved with the build plan on 2026-12-22: scanner frames (FrameKind ScanRgbIr) stay as they are although the holder of the LS-50 leaves a dark strip along both long sides that sets their white point; a band counts as carrier only when the opposite side has a similar one, so carrier on one side stays as it is.
 
 ## P-41
-title: Find why three quality limits are missed
+title: Find why the quality limits moved
 milestone: M6
 type: spike
 size: S
@@ -3419,16 +3419,16 @@ deps: P-40
 adr: no
 labels: spike
 spec: specification section 4.2; docs/research/benchmark.md
-desc: Three of the benchmark's limits in docs/research/benchmark.md are missed on develop: camera captures with the Frontier look have a median of 10.7 (limit 10, 8.8 when it was set), LS-50 scans with the Neutral look have a 95th percentile of 31.6 (limit 29, 27.0 when it was set), and LS-50 scans with the Frontier look compare 8 of 12 frames (limit 9). Find the change behind each, and decide whether the code or the limit is wrong.
+desc: Two of the benchmark's limits in docs/research/benchmark.md are missed on develop: LS-50 scans with the Neutral look have a 95th percentile of 31.6 (limit 29, 27.0 when it was set), and LS-50 scans with the Frontier look compare 8 of 12 frames (limit 9). Camera captures with the Frontier look are inside their limits (median 9.4, 95th percentile 22.9), but two frames came out almost black in the versions just before P-39. Find the change behind each, and decide whether the code or the limit is wrong.
 ac:
 - Ektacolor400 0002 comes first: its median went from 17.3 to 28.9 with P-39; how much comes from the new film base and how much from the new crop is recorded, and both are checked by eye against the scan
-- The camera-capture median was already 10.8 before P-39: the change that raised it is found by running the benchmark on older versions
+- For the camera captures with their flat field, the change that turned frames 01 and 02 almost black before P-39, and the reason the median is 9.4 and not the 8.8 of the day the limit was set, are found by running the benchmark on older versions
 - For Vision3 250D 0003, whose match fell from 0.805 to 0.796 (the limit is 0.8), it is recorded whether the picture got worse or only the matching did
 - Each cause gets one recommendation: fix the code in an issue of its own, or change the limit with the reason written down; the owner decides
 - docs/research/benchmark.md has the current numbers and the causes
 tech:
 SCOPE: measurements only; no change to the app's code. An ADR only if a limit changes.
-NOTES: agreed with the owner on 2026-12-22 after P-40. Out of scope: refitting the Frontier look and masking the holder of the scanner. The private scans stay outside the repository.
+NOTES: agreed with the owner on 2026-12-22 after P-40; the camera criterion was corrected the same day, because the first numbers came from the manifest without the flat field. Out of scope: refitting the Frontier look and masking the holder of the scanner. The private scans stay outside the repository.
 
 ## T-15
 title: Dependency checks pass again after a vulnerability in url

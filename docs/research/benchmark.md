@@ -389,7 +389,7 @@ So the base accounts for +0.4, the crop for 0.0 and the floor for +11.2. About 0
 
 By eye the frame is clearly worse than before: teal shadows and faded colours. The new crop is the better one: it starts where the picture starts, and the old one took in the rebate. Its larger crop gap (2.6 % against 0.3 %) is not a fault, because the gap is measured against Nikon Scan's positive, which covers nearly the whole scan. Neither crop leaves out the clear light.
 
-The same floor adds a smaller teal cast to Vision3 250D 0004 (7.6 before P-39, 9.8 with the new base and crop, 11.4 with the floor too). With only the floor put back, the whole Neutral set gives 15.6 / 26.3, inside its limit.
+The same floor adds a smaller teal cast to Vision3 250D 0004 (7.6 before P-39, 9.8 with the new base and crop, 11.4 with the floor too). There it is not clear light: 1.3 % of the blue samples in its crop are brighter than the film base, and 82 % of them lie away from the ends of the scan, in the picture. Leaving out clear light would not undo that part. With only the floor put back, the whole Neutral set gives 15.6 / 26.3, inside its limit.
 
 With the Frontier look, Ektacolor400 0002 improves in number (24.0 / 48.5 to 22.8 / 36.9), but only because our Frontier render of the scans is much too dark and the wrong black point lifts it.
 

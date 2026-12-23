@@ -3430,6 +3430,58 @@ tech:
 SCOPE: measurements only; no change to the app's code. An ADR only if a limit changes.
 NOTES: agreed with the owner on 2026-12-22 after P-40; the camera criterion was corrected the same day, because the first numbers came from the manifest without the flat field. Out of scope: refitting the Frontier look and masking the holder of the scanner. The private scans stay outside the repository.
 
+## P-42
+title: Clear scanner light stays out of a scan's levels
+milestone: M6
+type: feature
+size: S
+estimate: 0.5d
+deps: P-41
+adr: yes
+spec: specification section 4.2 (invert, auto levels); docs/research/benchmark.md (P-41)
+desc: A strip of scanner light with no film in front of it sets the automatic black point of a scan since the points can go below 0 (P-39). Ektacolor400 0002 gets a strong teal cast from it, and the Neutral limit for LS-50 scans is missed (95th percentile 31.6, limit 29). Leave that light out of the automatic levels and colour balance.
+ac:
+- On scans, light clearly brighter than the film base along the edges of the crop is left out of the automatic black and white points and the colour balance
+- The dark holder strips still count, as the owner decided for P-40
+- Ektacolor400 0002 has no teal cast by eye, and its median with the Neutral look is 18 or lower (28.9 before)
+- The Neutral limits for LS-50 scans are met again, and no other scan's median gets worse by more than 0.5
+- Scans without such a strip, scans whose film base is only a guess, and all camera captures keep exactly the levels they have now
+- Tests: a clear strip at each edge, no strip, a guessed base, bright shadows inside the picture; the golden images do not change
+- An ADR that changes ADR 0025, which measures scanner frames as they are
+- docs/research/benchmark.md has the new numbers
+tech:
+FILES: crates/gtp-negative (unlit.rs or a module beside it), crates/gtp-app/src/pipeline/analyze.rs, docs/specification.md, rules/colour-pipeline.md, docs/research/benchmark.md, decisions.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-22, from cause 1 of P-41. The floor of -10 for the points stays (ADR 0024). Out of scope: most of the smaller teal cast on Vision3 250D 0004, which comes from shadows inside the picture that read brighter than the film base; the dark holder strips; frames already imported (Auto levels repairs them).
+
+## P-43
+title: The automatic crop leaves the film carrier out
+milestone: M6
+type: feature
+size: M
+estimate: 1d
+deps: P-41
+adr: yes
+spec: specification section 4.2 (crop); docs/research/benchmark.md (P-41)
+desc: Two camera frames of the sample roll get a full-width crop with the film carrier in it, because the search by rebate reports a full-width result with a confidence of 0.74 and 0.63, above the 0.5 it needs, and the search by frame size never runs. The carrier shows as white strips left and right.
+ac:
+- A crop found by rebate that still has carrier along its sides does not count as found, so the search by frame size runs
+- Camera frames 01 and 02 are cropped to within 2 % of the reference (8.2 % and 9.4 % before), without carrier strips
+- The crops of the other 13 camera frames and of all 12 LS-50 scans do not change
+- Without a frame size to go by, as on 35 mm, the result is never worse than today's
+- The crop of frames 01 and 02 is also checked with a real import in the app, not only in the benchmark
+- Tests: carrier on two and four sides, with and without rebate in view, with and without a frame size, and a dense sky at the edge; the golden images do not change
+- An ADR for the rule
+- docs/research/benchmark.md has the new numbers
+tech:
+FILES: crates/gtp-negative/src/frame_detect.rs (and unlit.rs for the carrier bands), crates/gtp-app/src/pipeline/analyze.rs, docs/specification.md, rules/colour-pipeline.md, docs/research/benchmark.md, decisions.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-22, from cause 3 of P-41. P-40 already keeps the carrier out of the levels; this is about the crop. Out of scope: frames already imported keep their crop until the automatic crop is run again.
+
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
 milestone: M6

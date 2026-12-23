@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
+use gtp_core::model::FILM_BASE_MIN_CONFIDENCE;
 use gtp_core::recipe::{Crop, Geometry, Invert};
 use gtp_core::{AppError, FilmFormat, FilmType, FrameKind, ImageF32, Look, Recipe, Roll};
 use gtp_negative::{
-    auto_film_base_lit, auto_levels, auto_levels_combined, detect_frame_with, normalize,
-    unlit_edges, BaseEstimate, FrameDetection, FrameHint, UnlitMask, DEFAULT_HIGH_PERCENTILE,
-    DEFAULT_LOW_PERCENTILE, MIN_CONFIDENCE, REBATE_TOLERANCE,
+    auto_film_base_lit, auto_levels, auto_levels_combined, clear_edges, detect_frame_with,
+    normalize, unlit_edges, BaseEstimate, EdgeMask, FrameDetection, FrameHint,
+    DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE, MIN_CONFIDENCE, REBATE_TOLERANCE,
 };
 
 use gtp_edit::BalanceMethod;
@@ -230,38 +231,42 @@ fn find_frame(
     }
 }
 
-/// The unlit carrier the automatic values of a frame leave out, if any. Only a camera capture is
-/// searched: a scanner's frames are measured as they are (ADR 0025). `cropped` is what `crop` cuts
-/// out of `whole`, both normalized by the film base.
-pub(crate) fn unlit_mask(
+/// What the automatic levels and balance of a frame leave out, if anything: the unlit carrier of a
+/// camera capture (ADR 0025), or the scanner light past the film at the sides of a scan (ADR 0028).
+/// A scan is searched only with a film base that can be relied on (`trusted_base`, the base in use
+/// when it was set by hand or measured with a confidence of at least [`FILM_BASE_MIN_CONFIDENCE`],
+/// else `None`), since that light is told from film by being brighter than the base and near white.
+/// `cropped` is what `crop` cuts out of `whole`, both normalized by the film base in use.
+pub(crate) fn levels_mask(
     kind: FrameKind,
     cropped: &ImageF32,
     whole: &ImageF32,
     crop: &Crop,
-) -> Option<UnlitMask> {
+    trusted_base: Option<[f32; 3]>,
+) -> Option<EdgeMask> {
     match kind {
         FrameKind::RgbTriplet => {
             let [left, top, ..] = gtp_edit::crop_edges(whole.width, whole.height, crop);
             unlit_edges(cropped, whole, [left as u32, top as u32])
         }
-        FrameKind::ScanRgbIr => None,
+        FrameKind::ScanRgbIr => clear_edges(cropped, trusted_base?),
     }
 }
 
-/// The automatic black and white points of `cropped` without `unlit`: per channel, or from the
-/// combined density for a black-and-white film.
+/// The automatic black and white points of `cropped` without what `mask` covers: per channel, or
+/// from the combined density for a black-and-white film.
 pub(crate) fn frame_levels(
     cropped: &ImageF32,
-    unlit: Option<&UnlitMask>,
+    mask: Option<&EdgeMask>,
     film_type: FilmType,
     percentiles: LevelsPercentiles,
 ) -> Result<Invert, AppError> {
-    let lit = unlit.map(|mask| {
-        let mut lit = cropped.clone();
-        mask.apply(&mut lit);
-        lit
+    let kept = mask.map(|mask| {
+        let mut kept = cropped.clone();
+        mask.apply(&mut kept);
+        kept
     });
-    let frame = lit.as_ref().unwrap_or(cropped);
+    let frame = kept.as_ref().unwrap_or(cropped);
     let measure = if film_type.is_black_and_white() {
         auto_levels_combined
     } else {
@@ -301,8 +306,14 @@ fn analyze_inner(
         ..Geometry::default()
     };
     let cropped = gtp_edit::apply_geometry(&normalized, &crop_only)?;
-    let unlit = unlit_mask(input.kind, &cropped, &normalized, &frame.rect);
-    let levels = frame_levels(&cropped, unlit.as_ref(), film_type, percentiles)?;
+    // A supplied base says itself whether it can be relied on; a measured one by its confidence.
+    let base_trusted = match input.film_base {
+        Some(_) => input.film_base_trusted,
+        None => base.confidence >= FILM_BASE_MIN_CONFIDENCE,
+    };
+    let trusted_base = base_trusted.then_some(base.rgb);
+    let mask = levels_mask(input.kind, &cropped, &normalized, &frame.rect, trusted_base);
+    let levels = frame_levels(&cropped, mask.as_ref(), film_type, percentiles)?;
 
     let mut auto_recipe = Recipe::default();
     auto_recipe.geometry.crop = frame.rect;
@@ -318,9 +329,9 @@ fn analyze_inner(
     if balance != BalanceMethod::Off && !black_and_white {
         let mut inverted = cropped.clone();
         gtp_negative::invert(&mut inverted, &auto_recipe.invert)?;
-        // The inversion makes a number of every sample, so the carrier is left out again.
-        if let Some(unlit) = &unlit {
-            unlit.apply(&mut inverted);
+        // The inversion makes a number of every sample, so the masked ones are left out again.
+        if let Some(mask) = &mask {
+            mask.apply(&mut inverted);
         }
         if let Some(color) = gtp_edit::balance_color(&inverted, balance, &auto_recipe.color) {
             found = Some([color.red_cyan, color.green_magenta, color.blue_yellow]);
@@ -1490,6 +1501,375 @@ mod tests {
                     (got[axis] - want[axis]).abs() <= 1.0,
                     "stray {stray}: {got:?} vs {want:?}"
                 );
+            }
+        }
+    }
+
+    const SCAN_BASE: [f32; 3] = [0.6, 0.35, 0.2];
+    /// The raw value of the scanner light past the film, in every channel.
+    const WHITE: f32 = 0.98;
+    /// That light as a multiple of [`SCAN_BASE`]: densities -0.21, -0.45 and -0.69.
+    const CLEAR: [f32; 3] = [WHITE / 0.6, WHITE / 0.35, WHITE / 0.2];
+    /// The film holder, as a multiple of the film base: density 2.4.
+    const HOLDER: [f32; 3] = [0.004; 3];
+
+    /// [`scan_on`] with [`SCAN_BASE`].
+    fn scan_with(
+        width: usize,
+        height: usize,
+        over: impl Fn(usize, usize) -> Option<[f32; 3]>,
+    ) -> PipelineInput {
+        scan_on(SCAN_BASE, width, height, over)
+    }
+
+    /// A scan of `width` x `height` of a film with the base `base`, with no rebate: 12-pixel patches
+    /// of densities 0.2 to 1.5, green and blue curved against red so there is a balance to find.
+    /// `over` puts something else at some pixels, as a multiple of the film base. The base is given
+    /// and trusted.
+    fn scan_on(
+        base: [f32; 3],
+        width: usize,
+        height: usize,
+        over: impl Fn(usize, usize) -> Option<[f32; 3]>,
+    ) -> PipelineInput {
+        let mut data = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let d = 0.2 + 0.1 * ((x / 12 * 7 + y / 12 * 3) % 14) as f32;
+                let film = [d, d * d / 1.5 + 0.1, d.sqrt()].map(|d| 10f32.powf(-d));
+                let relative = over(x, y).unwrap_or(film);
+                data.extend([0, 1, 2].map(|c| relative[c] * base[c]));
+            }
+        }
+        PipelineInput {
+            rgb: Arc::new(ImageF32::new(width as u32, height as u32, 3, data).unwrap()),
+            ir: None,
+            film_base: Some(base),
+            film_base_trusted: true,
+            light: None,
+            full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
+        }
+    }
+
+    /// The same scan with a base that is only a guess: measured as every scan was before.
+    fn guessed(input: &PipelineInput) -> PipelineInput {
+        PipelineInput {
+            film_base_trusted: false,
+            ..input.clone()
+        }
+    }
+
+    /// The normalized scan of `input` with the pixels `drop` names left out.
+    fn without(input: &PipelineInput, drop: impl Fn(usize, usize) -> bool) -> ImageF32 {
+        let mut frame = (*input.rgb).clone();
+        normalize(&mut frame, input.film_base.unwrap()).unwrap();
+        let width = frame.width as usize;
+        for (at, pixel) in frame.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            if drop(at % width, at / width) {
+                *pixel = [f32::NAN; 3];
+            }
+        }
+        frame
+    }
+
+    fn levels_of(frame: &ImageF32) -> Invert {
+        auto_levels(frame, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap()
+    }
+
+    fn assert_close(got: &Invert, want: &Invert, context: &str) {
+        for c in 0..3 {
+            assert!(
+                (got.black[c] - want.black[c]).abs() <= 0.01
+                    && (got.white[c] - want.white[c]).abs() <= 0.01,
+                "{context}: {got:?} vs {want:?}"
+            );
+        }
+    }
+
+    /// The levels of `input` are those without the pixels `drop` names, and would not be with a
+    /// guessed base.
+    fn assert_left_out(
+        input: &PipelineInput,
+        drop: impl Fn(usize, usize) -> bool,
+        context: &str,
+    ) -> Analysis {
+        let a = analyze(input).unwrap();
+        assert_eq!(a.frame.rect, Crop::default(), "{context}");
+        assert_close(
+            &a.auto_recipe.invert,
+            &levels_of(&without(input, drop)),
+            context,
+        );
+        let before = analyze(&guessed(input)).unwrap().auto_recipe.invert;
+        assert!(
+            before.black[1] < a.auto_recipe.invert.black[1] - 0.1,
+            "{context}: {before:?}"
+        );
+        a
+    }
+
+    /// The levels of `input` are those of the whole scan, bit for bit.
+    fn assert_counted(input: &PipelineInput, context: &str) {
+        let a = analyze(input).unwrap();
+        assert_eq!(a.frame.rect, Crop::default(), "{context}");
+        let whole = levels_of(&without(input, |_, _| false));
+        assert_eq!(a.auto_recipe.invert, whole, "{context}");
+    }
+
+    #[test]
+    fn a_clear_strip_at_any_edge_of_a_scan_does_not_set_its_levels() {
+        // Six pixels from the left, the top, the right and the bottom.
+        for side in 0..4 {
+            let strip = move |x: usize, y: usize| [x, y, 299 - x, 199 - y][side] < 6;
+            let input = scan_with(300, 200, |x, y| strip(x, y).then_some(CLEAR));
+            assert_left_out(&input, strip, &format!("side {side}"));
+        }
+    }
+
+    #[test]
+    fn a_tilted_strip_and_one_of_a_single_row_are_left_out() {
+        // From 12 rows deep at the left to 1 at the right.
+        let tilted = |x: usize, y: usize| y >= 188 + x * 11 / 299;
+        let input = scan_with(300, 200, |x, y| tilted(x, y).then_some(CLEAR));
+        assert_left_out(&input, tilted, "tilted");
+        let row = |_: usize, y: usize| y == 0;
+        let input = scan_with(300, 100, |x, y| row(x, y).then_some(CLEAR));
+        assert_left_out(&input, row, "one row");
+    }
+
+    #[test]
+    fn light_clear_in_one_colour_only_is_left_out() {
+        // A nearly clear base, as of Vision3 500T: the white light is hardly brighter than it in
+        // red and green. It clips, as on the reference scans, so the film base finder takes it for
+        // bare light and the frame detection keeps it in the crop.
+        let base = [0.92, 0.86, 0.64];
+        let strip = |_: usize, y: usize| y >= 192;
+        let light = base.map(|b| 1.0 / b);
+        let input = scan_on(base, 300, 200, |x, y| strip(x, y).then_some(light));
+        let a = analyze(&input).unwrap();
+        assert_eq!(a.frame.rect, Crop::default());
+        let a = a.auto_recipe.invert;
+        assert_close(&a, &levels_of(&without(&input, strip)), "blue only");
+        let whole = levels_of(&without(&input, |_, _| false));
+        assert!(whole.black[2] < a.black[2] - 0.1, "{whole:?}");
+    }
+
+    #[test]
+    fn the_dark_holder_strips_beside_a_clear_strip_still_count() {
+        let holder = |x: usize| !(8..292).contains(&x);
+        let strip = move |x: usize, y: usize| !holder(x) && y >= 192;
+        let input = scan_with(300, 200, |x, y| {
+            if holder(x) {
+                Some(HOLDER)
+            } else {
+                strip(x, y).then_some(CLEAR)
+            }
+        });
+        let a = assert_left_out(&input, strip, "holder");
+        assert!(
+            a.auto_recipe.invert.white[0] > 2.3,
+            "{:?}",
+            a.auto_recipe.invert
+        );
+    }
+
+    #[test]
+    fn a_scan_without_a_strip_is_measured_bit_for_bit_as_before() {
+        let input = scan_with(300, 200, |_, _| None);
+        let with = |input: &PipelineInput| {
+            let grey_world = BalanceMethod::GreyWorld;
+            analyze_with_balance(
+                input,
+                None,
+                Look::Neutral,
+                LevelsPercentiles::DEFAULT,
+                grey_world,
+            )
+            .unwrap()
+        };
+        let (now, before) = (with(&input), with(&guessed(&input)));
+        assert_eq!(now.auto_recipe, before.auto_recipe);
+        assert_eq!(now.histogram, before.histogram);
+        assert_counted(&input, "no strip");
+    }
+
+    #[test]
+    fn bright_shadows_inside_the_picture_and_light_along_part_of_a_side_still_count() {
+        let shadow = scan_with(300, 200, |x, y| {
+            ((40..200).contains(&x) && (50..90).contains(&y)).then_some(CLEAR)
+        });
+        assert_counted(&shadow, "inside");
+        let part = scan_with(300, 200, |x, y| (y >= 180 && x < 130).then_some(CLEAR));
+        assert_counted(&part, "part of a side");
+    }
+
+    #[test]
+    fn a_trusted_base_that_is_too_dark_does_not_take_film_for_light() {
+        // The orange rebate of a frame brighter than its roll, under the roll's base, which is
+        // 1.01, 1.86 and 1.87 times too dark for it (Vision3 250D 0004).
+        let rebate = [1.0, 0.724, 0.439];
+        let base = [0.99, 0.389, 0.235];
+        for share in [10, 30, 50] {
+            // Densities above the rebate: 0 is the rebate itself, the rest is the thin part of
+            // the negative.
+            for thin in [0.0, 0.02, 0.05] {
+                let area = [0, 1, 2].map(|c| rebate[c] / base[c] * 10f32.powf(-thin));
+                let area_at = |_: usize, y: usize| y >= 200 - 2 * share;
+                let input = scan_on(base, 300, 200, |x, y| area_at(x, y).then_some(area));
+                let context = format!("{share} % at density {thin}");
+                // Without the frame detection, which would cut a band this even off the crop.
+                let frame = without(&input, |_, _| false);
+                let whole = levels_of(&frame);
+                assert_ne!(levels_of(&without(&input, area_at)), whole, "{context}");
+                let kind = FrameKind::ScanRgbIr;
+                let mask = levels_mask(kind, &frame, &frame, &Crop::default(), Some(base));
+                let film = FilmType::ColorNegative;
+                let percentiles = LevelsPercentiles::DEFAULT;
+                let got = frame_levels(&frame, mask.as_ref(), film, percentiles).unwrap();
+                assert_eq!(got, whole, "{context}");
+            }
+        }
+        // The same through the analysis, with 30 % at the top, which the detection keeps.
+        for thin in [0.0, 0.02, 0.05] {
+            let area = [0, 1, 2].map(|c| rebate[c] / base[c] * 10f32.powf(-thin));
+            let input = scan_on(base, 300, 200, |_, y| (y < 60).then_some(area));
+            assert_counted(&input, &format!("analyzed at density {thin}"));
+        }
+    }
+
+    #[test]
+    fn a_guessed_base_and_a_camera_capture_keep_the_strip() {
+        // A nearly clear base and film of little range, so that nothing is an unlit carrier and
+        // only a search for light could change the levels.
+        let base = [0.92, 0.86, 0.64];
+        let light = base.map(|b| 1.0 / b);
+        let input = scan_on(base, 300, 200, |x, y| {
+            let film = 10f32.powf(-0.05 * ((x / 12 + y / 12) % 5) as f32);
+            Some(if y >= 192 { light } else { [film; 3] })
+        });
+        let frame = without(&input, |_, _| false);
+        assert_eq!(unlit_edges(&frame, &frame, [0, 0]), None);
+        assert!(clear_edges(&frame, base).is_some());
+        assert_counted(&guessed(&input), "guessed");
+        let camera = PipelineInput {
+            kind: FrameKind::RgbTriplet,
+            ..input.clone()
+        };
+        assert_counted(&camera, "camera");
+    }
+
+    #[test]
+    fn a_measured_base_decides_by_its_own_confidence() {
+        // No base given, and a picture with no rebate: the base is a guess, here the bright end
+        // of the film, and the clipped light along the bottom counts.
+        let guess = PipelineInput {
+            film_base: None,
+            film_base_trusted: false,
+            ..scan_with(300, 200, |_, y| (y >= 192).then_some(CLEAR))
+        };
+        let a = analyze(&guess).unwrap();
+        assert!(a.base.confidence < FILM_BASE_MIN_CONFIDENCE, "{:?}", a.base);
+        let mut frame = (*guess.rgb).clone();
+        normalize(&mut frame, a.base.rgb).unwrap();
+        let whole = levels_of(&crop_of(&frame, &a));
+        assert_eq!(a.auto_recipe.invert, whole);
+        assert!(whole.black[2] < -0.15, "{whole:?}");
+
+        // Rebate on three sides, the light right after the picture: the measured base is good.
+        let rebate = |x: usize, y: usize| !(16..284).contains(&x) || y < 16;
+        let measured = PipelineInput {
+            film_base: None,
+            film_base_trusted: false,
+            ..scan_with(300, 200, |x, y| {
+                if y >= 192 {
+                    Some(CLEAR)
+                } else {
+                    rebate(x, y).then_some([1.0; 3])
+                }
+            })
+        };
+        let a = analyze(&measured).unwrap();
+        assert!(
+            a.base.confidence >= FILM_BASE_MIN_CONFIDENCE,
+            "{:?}",
+            a.base
+        );
+        let r = a.frame.rect;
+        assert!(r.y + r.h > 0.999, "the light is in the crop: {r:?}");
+        assert!(a.auto_recipe.invert.black[1] >= 0.0, "{:?}", a.auto_recipe);
+    }
+
+    #[test]
+    fn the_colour_balance_of_a_scan_follows_levels_that_leave_the_light_out() {
+        let balanced = |input: &PipelineInput| {
+            let grey_world = BalanceMethod::GreyWorld;
+            analyze_with_balance(
+                input,
+                None,
+                Look::Neutral,
+                LevelsPercentiles::DEFAULT,
+                grey_world,
+            )
+            .unwrap()
+            .balance
+            .unwrap()
+        };
+        // Small enough that the balance reads every pixel.
+        let input = scan_with(200, 150, |_, y| (y >= 130).then_some(CLEAR));
+        // The scan with the strip and its soft edge cut off.
+        let film = scan_with(200, 128, |_, _| None);
+        let (got, want) = (balanced(&input), balanced(&film));
+        let before = balanced(&guessed(&input));
+        let off = |a: [f32; 3]| (0..3).map(|c| (a[c] - want[c]).abs()).fold(0.0, f32::max);
+        assert!(off(got) < 0.5, "{got:?} vs {want:?}");
+        assert!(off(before) > 2.0, "{before:?} vs {want:?}");
+    }
+
+    #[test]
+    fn a_black_and_white_scan_leaves_the_clear_strip_out() {
+        let strip = |_: usize, y: usize| y >= 192;
+        let input = scan_with(300, 200, |x, y| strip(x, y).then_some(CLEAR));
+        let combined = |input: &PipelineInput| {
+            let method = BalanceMethod::Off;
+            analyze_for_film(input, None, Look::Neutral, method, None, FilmType::BwSilver)
+                .unwrap()
+                .auto_recipe
+                .invert
+        };
+        let got = combined(&input);
+        assert!(got.combine.is_some());
+        let film = without(&input, strip);
+        let want =
+            auto_levels_combined(&film, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap();
+        assert_close(&got, &want, "black and white");
+        assert!(combined(&guessed(&input)).black[0] < got.black[0] - 0.1);
+    }
+
+    #[test]
+    fn the_preview_and_the_histogram_still_show_the_clear_strip() {
+        let input = scan_with(300, 200, |_, y| (y >= 192).then_some(CLEAR));
+        let a = analyze(&input).unwrap();
+        let preview = render(&input, &a.auto_recipe, RenderTarget::Full).unwrap();
+        assert_eq!((preview.width, preview.height), (300, 200));
+        assert!(preview.data.iter().all(|v| v.is_finite()));
+        // The light is darker than the black point, so it is black.
+        assert!(preview.data[199 * 300 * 3..].iter().all(|v| *v == 0.0));
+        assert_eq!(a.histogram.red.iter().sum::<u32>(), 300 * 200);
+        assert!(a.histogram.red[0] >= 300 * 8, "{}", a.histogram.red[0]);
+    }
+
+    #[test]
+    fn awkward_scans_with_a_trusted_base_are_analyzed_all_the_same() {
+        for (width, height) in [(1, 1), (3, 2), (1, 40), (40, 1)] {
+            for over in [None, Some(CLEAR), Some([f32::NAN; 3])] {
+                let input = scan_with(width, height, |_, _| over);
+                let levels = analyze(&input).unwrap().auto_recipe.invert;
+                assert!(levels
+                    .black
+                    .iter()
+                    .chain(&levels.white)
+                    .all(|v| v.is_finite()));
             }
         }
     }

@@ -1,6 +1,6 @@
 # 0025. Automatic levels are measured on film only in camera captures
 
-- Status: Accepted
+- Status: Accepted; amended by [0028](0028-clear-light-on-scans.md): clear scanner light is left out of scans
 - Date: 2026-12-22
 
 ## Context

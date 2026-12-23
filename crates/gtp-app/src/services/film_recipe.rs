@@ -16,11 +16,12 @@
 //! saved at once, without counting as an edit by the user, so the next load finds that it fits and
 //! changes nothing.
 
+use gtp_core::recipe::BaseSource;
 use gtp_core::{AppError, FilmType, FrameId, Recipe};
 use gtp_negative::normalize;
 
 use crate::pipeline::{
-    frame_levels, normalized_frame, resolve_base, unlit_mask, LevelsPercentiles, PipelineInput,
+    frame_levels, levels_mask, normalized_frame, resolve_base, LevelsPercentiles, PipelineInput,
 };
 use crate::services::library::Library;
 
@@ -53,9 +54,13 @@ pub(crate) fn adapt(
     let mut whole = (*input.rgb).clone();
     normalize(&mut whole, next.base.rgb)?;
     let crop = recipe.clone().clamped().geometry.crop;
-    let unlit = unlit_mask(input.kind, &frame, &whole, &crop);
+    // A base picked by hand on the frame is trusted; otherwise the base is the roll's, and as good
+    // as that one. The base a recipe carries for a roll without one is of unknown worth.
+    let base_trusted = recipe.base.source == BaseSource::Manual || input.film_base_trusted;
+    let trusted_base = base_trusted.then_some(next.base.rgb);
+    let mask = levels_mask(input.kind, &frame, &whole, &crop, trusted_base);
     let percentiles = LevelsPercentiles::DEFAULT;
-    next.invert = frame_levels(&frame, unlit.as_ref(), film_type, percentiles)?;
+    next.invert = frame_levels(&frame, mask.as_ref(), film_type, percentiles)?;
     next.mono.enabled = film_type.is_black_and_white();
     Ok(Some(next.clamped()))
 }
@@ -100,13 +105,15 @@ pub(crate) fn fit(
 mod tests {
     use gtp_core::testing::synthetic::{Params, Pattern};
     use gtp_core::{FrameKind, ImageF32};
+    use gtp_io::{from_f32_linear, write_tiff16, Compression};
 
     use gtp_negative::{
         auto_levels, auto_levels_combined, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE,
     };
 
     use super::*;
-    use crate::services::roll_frame::{roll_update, RollInput};
+    use crate::library_fs::originals_rel;
+    use crate::services::roll_frame::{roll_set_film_base, roll_update, RollInput};
     use crate::services::testkit::Fixture;
 
     /// A black-and-white picture (the same wedge in every channel) with noise.
@@ -312,6 +319,101 @@ mod tests {
             }
             assert_eq!(got.combine.is_some(), film_type.is_black_and_white());
         }
+    }
+
+    /// A scan with no rebate, film normalized by [`STRIP_BASE`], with 8 rows of the raw value
+    /// `bottom` at its bottom edge; and the film alone, normalized.
+    fn with_strip(bottom: [f32; 3]) -> (ImageF32, ImageF32) {
+        let (width, height) = (240usize, 160usize);
+        let mut data = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let d = 0.2 + 0.1 * ((x / 12 * 7 + y / 12 * 3) % 14) as f32;
+                let film = 10f32.powf(-d);
+                let lit = STRIP_BASE.map(|b| b * film);
+                data.extend(if y >= 152 { bottom } else { lit });
+            }
+        }
+        let scan = ImageF32::new(width as u32, height as u32, 3, data).unwrap();
+        let mut film = scan.clone();
+        normalize(&mut film, STRIP_BASE).unwrap();
+        film.data[152 * width * 3..].fill(f32::NAN);
+        (scan, film)
+    }
+
+    const STRIP_BASE: [f32; 3] = [0.45, 0.3, 0.18];
+    /// White scanner light with no film in front.
+    const WHITE_LIGHT: [f32; 3] = [0.98; 3];
+
+    #[test]
+    fn a_fitted_scan_leaves_clear_light_out_only_with_a_base_it_can_rely_on() {
+        let (scan, film) = with_strip(WHITE_LIGHT);
+        let input = PipelineInput {
+            rgb: std::sync::Arc::new(scan),
+            film_base: Some(STRIP_BASE),
+            ..input_of(&params())
+        };
+        let want =
+            auto_levels_combined(&film, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap();
+        let black = |recipe: &Recipe, trusted: bool| {
+            let input = PipelineInput {
+                film_base_trusted: trusted,
+                ..input.clone()
+            };
+            let fitted = adapt(recipe, FilmType::BwSilver, &input).unwrap();
+            fitted.unwrap().invert.black[0]
+        };
+        // The roll's base: as good as the roll says.
+        assert!((black(&Recipe::default(), true) - want.black[0]).abs() <= 0.01);
+        assert!(black(&Recipe::default(), false) < -0.2);
+        // A base picked by hand on the frame is trusted whatever the roll has, and is the one the
+        // light is told from film with.
+        let mut own = Recipe::default();
+        own.base.source = BaseSource::Manual;
+        own.base.rgb = STRIP_BASE;
+        let other_roll = PipelineInput {
+            film_base: Some([0.1; 3]),
+            film_base_trusted: false,
+            ..input.clone()
+        };
+        let fitted = adapt(&own, FilmType::BwSilver, &other_roll)
+            .unwrap()
+            .unwrap();
+        assert!((fitted.invert.black[0] - want.black[0]).abs() <= 0.01);
+
+        // A rebate 1.85 times brighter than a trusted base is film, not light: it is not white.
+        let (scan, _) = with_strip(STRIP_BASE.map(|b| b * 1.85));
+        let mut whole = scan.clone();
+        normalize(&mut whole, STRIP_BASE).unwrap();
+        let want = auto_levels_combined(&whole, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE);
+        let dark_base = PipelineInput {
+            rgb: std::sync::Arc::new(scan),
+            film_base_trusted: true,
+            ..input.clone()
+        };
+        let fitted = adapt(&Recipe::default(), FilmType::BwSilver, &dark_base)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fitted.invert, want.unwrap());
+    }
+
+    #[test]
+    fn a_film_type_change_in_develop_knows_the_rolls_base_is_trusted() {
+        let (scan, film) = with_strip(WHITE_LIGHT);
+        let t = Fixture::new("film-recipe-clear");
+        let id = t.imported(&params(), &Recipe::default());
+        let rel = originals_rel(t.roll, id).join("scan.tif");
+        let path = t.library.resolve(&rel).unwrap();
+        write_tiff16(&path, &from_f32_linear(&scan), Compression::None).unwrap();
+        roll_set_film_base(&t.library, t.roll, Some(STRIP_BASE)).unwrap();
+        set_film_type(&t, FilmType::BwSilver);
+        let fitted = t.service.open(&t.library, id).unwrap().recipe.invert;
+        let want =
+            auto_levels_combined(&film, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap();
+        assert!(
+            (fitted.black[0] - want.black[0]).abs() <= 0.01,
+            "{fitted:?} vs {want:?}"
+        );
     }
 
     #[test]

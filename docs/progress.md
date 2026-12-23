@@ -1316,6 +1316,15 @@
       "number": 433,
       "title": "Find why the quality limits moved",
       "branch": "docs/issue-433-missed-limits",
+      "status": "completed",
+      "pr": 435,
+      "commit": "9d11700"
+    },
+    {
+      "id": "P-42",
+      "number": 436,
+      "title": "Clear scanner light stays out of a scan's levels",
+      "branch": "feat/issue-436-clear-scanner-light",
       "status": "in_progress",
       "pr": null,
       "commit": null

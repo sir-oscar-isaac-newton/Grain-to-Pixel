@@ -1,7 +1,8 @@
 //! Negative-to-positive maths: film-base measurement, normalization, inversion, frame-area
-//! detection and the unlit carrier. Pure functions over `ImageF32` (docs/architecture.md section 3).
+//! detection, the unlit carrier and clear scanner light. Pure functions over `ImageF32` (docs/architecture.md section 3).
 
 mod auto_base;
+mod clear_light;
 mod film_base;
 mod frame_detect;
 mod invert;
@@ -9,6 +10,7 @@ mod normalize;
 mod unlit;
 
 pub use auto_base::{auto_film_base, auto_film_base_lit};
+pub use clear_light::clear_edges;
 pub use film_base::{roll_base, sample_film_base, BaseEstimate, Rect};
 pub use frame_detect::{
     detect_frame, detect_frame_with, FrameDetection, FrameHint, BLACK_LEVEL, MIN_CONFIDENCE,
@@ -19,4 +21,4 @@ pub use invert::{
     LevelPoint, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE,
 };
 pub use normalize::{normalize, EPSILON};
-pub use unlit::{unlit_edges, UnlitMask};
+pub use unlit::{unlit_edges, EdgeMask};

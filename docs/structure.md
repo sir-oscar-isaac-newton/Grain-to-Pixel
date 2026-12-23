@@ -33,7 +33,7 @@ grain-to-pixel/
 │  ├─ gtp-io/                16-bit TIFF / RAW / ICC / sidecars
 │  ├─ gtp-ingest/            file import, Coolscan LS-50 (RGB+IR) via nkscan
 │  ├─ gtp-capture/           Scanlight V4 control + camera tether, R/G/B capture sequence
-│  ├─ gtp-negative/          frame detect, film-base measure, inversion, unlit carrier
+│  ├─ gtp-negative/          frame detect, film-base measure, inversion, unlit carrier, clear scanner light
 │  ├─ gtp-edit/              colour, tone, geometry, IR dust removal
 │  ├─ gtp-catalog/           SQLite archive, tags, search
 │  └─ gtp-app/               application layer: use-case services, jobs, pipeline composition (ADR 0005)

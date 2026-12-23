@@ -193,7 +193,7 @@ fn mean(rgb: [f32; 3]) -> f32 {
 
 /// The value at `percent` of `values`, interpolated between the two nearest ranks; reorders them.
 /// 0 for an empty slice.
-fn percentile(values: &mut [f32], percent: f32) -> f32 {
+pub(crate) fn percentile(values: &mut [f32], percent: f32) -> f32 {
     if values.is_empty() {
         return 0.0;
     }

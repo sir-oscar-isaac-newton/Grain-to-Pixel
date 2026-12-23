@@ -1298,6 +1298,15 @@
       "number": 425,
       "title": "No black pictures from a wrong film base",
       "branch": "feat/issue-425-wrong-film-base",
+      "status": "completed",
+      "pr": 429,
+      "commit": "5bdf792"
+    },
+    {
+      "id": "P-40",
+      "number": 430,
+      "title": "Levels that follow the film",
+      "branch": "feat/issue-430-film-only-levels",
       "status": "in_progress",
       "pr": null,
       "commit": null

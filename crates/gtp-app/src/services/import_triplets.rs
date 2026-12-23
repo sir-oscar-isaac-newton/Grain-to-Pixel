@@ -335,14 +335,19 @@ mod tests {
     use std::path::Path;
     use std::sync::Mutex;
 
+    use gtp_core::recipe::{Geometry, Invert, OutputSpace};
     use gtp_core::testing::synthetic::{self, Params, Pattern};
-    use gtp_core::SourceRole;
-    use gtp_io::{demosaic_channel, read_tiff16, Cfa, RawLinear};
+    use gtp_core::{FilmType, Recipe, SourceRole};
+    use gtp_io::{demosaic_channel, read_tiff16, write_tiff16, Cfa, Compression, RawLinear};
 
     use super::*;
     use crate::jobs::CancelFlag;
-    use crate::services::develop::{read_scan, DevelopService};
-    use crate::services::roll_frame::{roll_create, RollInput};
+    use crate::library_fs::thumb_rel;
+    use crate::services::develop::{read_scan, save_recipe, DevelopService};
+    use crate::services::export::{export_frames, ExportColour, ExportFormat, ExportOptions};
+    use crate::services::import::import_tiffs;
+    use crate::services::roll_frame::{roll_create, roll_update, RollInput};
+    use crate::services::thumbnails::ThumbnailService;
 
     const W: u32 = 200;
     const H: u32 = 140;
@@ -513,6 +518,194 @@ mod tests {
             [&paths[0], &paths[1], &paths[2]],
             &s.fake,
         )
+    }
+
+    /// The width of the carrier down both sides of [`in_a_carrier`].
+    const CARRIER: u32 = 30;
+
+    /// One triplet of a negative with an opaque film carrier down both sides, which lets a little
+    /// light through. The top and bottom of the rebate stay in view.
+    fn in_a_carrier(label: &str) -> Setup {
+        let mut s = Setup::new(label, 1);
+        let mut seen = s.negatives[0].clone();
+        for (i, pixel) in seen.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            if !(CARRIER..W - CARRIER).contains(&(i as u32 % W)) {
+                pixel.fill(0.002);
+            }
+        }
+        for (lit, path) in s.files.clone().into_iter().enumerate() {
+            s.fake.0.insert(path, Ok(exposure(&seen, lit)));
+        }
+        s
+    }
+
+    /// The automatic points of the frame's film alone, on the base and crop of `recipe`.
+    fn film_only(s: &Setup, id: FrameId, recipe: &Recipe) -> Invert {
+        let sources = s.lib().read(|c| c.sources_of(id)).unwrap();
+        let mut image = read_scan(s.lib(), &sources, None).unwrap();
+        gtp_negative::normalize(&mut image, recipe.base.rgb).unwrap();
+        for (i, pixel) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            if !(CARRIER..W - CARRIER).contains(&(i as u32 % W)) {
+                pixel.fill(f32::NAN);
+            }
+        }
+        let geometry = Geometry {
+            crop: recipe.geometry.crop,
+            ..Geometry::default()
+        };
+        let film = gtp_edit::apply_geometry(&image, &geometry).unwrap();
+        let measure = if recipe.invert.combine.is_some() {
+            gtp_negative::auto_levels_combined
+        } else {
+            gtp_negative::auto_levels
+        };
+        measure(
+            &film,
+            gtp_negative::DEFAULT_LOW_PERCENTILE,
+            gtp_negative::DEFAULT_HIGH_PERCENTILE,
+        )
+        .unwrap()
+    }
+
+    /// The white points are those of the film, not of the carrier.
+    fn assert_of_the_film(s: &Setup, id: FrameId, got: &Recipe, context: &str) {
+        let want = film_only(s, id, got);
+        for c in 0..3 {
+            let off = (got.invert.white[c] - want.white[c]).abs();
+            assert!(off <= 0.05, "{context}: {:?}, film {want:?}", got.invert);
+        }
+    }
+
+    /// The same files and roll as frame `id`, without a saved recipe.
+    fn without_recipe(s: &Setup, id: FrameId) -> FrameId {
+        s.lib()
+            .write(|c| {
+                let mut frame = c.get_frame(id)?;
+                let sources = c.sources_of(id)?;
+                frame.id = FrameId::new();
+                frame.index_in_roll += 100;
+                c.insert_frame(&frame)?;
+                for mut source in sources {
+                    source.frame_id = frame.id;
+                    c.insert_source(&source)?;
+                }
+                Ok(frame.id)
+            })
+            .unwrap()
+    }
+
+    fn thumbnail_pixels(s: &Setup, develop: &DevelopService, id: FrameId) -> Vec<u8> {
+        let path = s.lib().resolve(&thumb_rel(id)).unwrap();
+        if path.exists() {
+            std::fs::remove_file(&path).unwrap();
+        }
+        let jpeg = ThumbnailService::default()
+            .thumbnail(develop, s.lib(), id)
+            .unwrap();
+        jpeg_decoder::Decoder::new(jpeg.as_slice())
+            .decode()
+            .unwrap()
+    }
+
+    fn exported_pixels(s: &Setup, id: FrameId, name: &str) -> Vec<u16> {
+        let options = ExportOptions {
+            format: ExportFormat::Tiff16,
+            space: OutputSpace::Srgb,
+            jpeg_quality: 90,
+            dest_dir: s.dir.join("out").display().to_string(),
+            template: name.into(),
+            write_metadata: false,
+            long_edge: None,
+            colour: ExportColour::Auto,
+        };
+        let (ctx, _) = JobCtx::standalone();
+        let result = export_frames(s.lib(), &[id], &options, true, &ctx).unwrap();
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        read_tiff16(Path::new(&result.files[0].path), &Limits::default())
+            .unwrap()
+            .data
+    }
+
+    fn set_film_type(s: &Setup, film_type: FilmType) {
+        let input = RollInput {
+            name: "Camera".into(),
+            film_type,
+            ..Default::default()
+        };
+        roll_update(s.lib(), s.roll, input).unwrap();
+    }
+
+    #[test]
+    fn every_service_leaves_the_carrier_out_of_a_triplet_and_not_out_of_a_scan() {
+        let s = in_a_carrier("carrier");
+        let id = run(&s, &s.files).unwrap().frames[0];
+        let stored = |id| s.lib().read(|c| c.load_recipe(id)).unwrap();
+        let imported = stored(id).unwrap();
+        assert_of_the_film(&s, id, &imported, "import");
+
+        let develop = DevelopService::default();
+        let found = develop.analyze(s.lib(), id, None).unwrap().auto_recipe;
+        assert_of_the_film(&s, id, &found, "develop analyze");
+
+        // A frame never edited is rendered with the automatic recipe: the same pictures as with
+        // that recipe saved.
+        let bare = without_recipe(&s, id);
+        let saved = without_recipe(&s, id);
+        save_recipe(s.lib(), saved, found).unwrap();
+        assert_eq!(
+            thumbnail_pixels(&s, &develop, bare),
+            thumbnail_pixels(&s, &develop, saved),
+            "thumbnail"
+        );
+        assert!(
+            exported_pixels(&s, bare, "bare") == exported_pixels(&s, saved, "saved"),
+            "export"
+        );
+
+        // A colour recipe on a black-and-white roll is fitted again, by each of the three that
+        // load it.
+        set_film_type(&s, FilmType::BwSilver);
+        type Load<'a> = &'a dyn Fn();
+        let by_open: Load = &|| drop(develop.open(s.lib(), id).unwrap());
+        let by_thumbnail: Load = &|| drop(thumbnail_pixels(&s, &DevelopService::default(), id));
+        let by_export: Load = &|| drop(exported_pixels(&s, id, "fitted"));
+        for (context, load) in [
+            ("open", by_open),
+            ("thumbnail", by_thumbnail),
+            ("export", by_export),
+        ] {
+            s.lib().write(|c| c.save_recipe(id, &imported)).unwrap();
+            load();
+            let fitted = stored(id).unwrap();
+            assert!(fitted.invert.combine.is_some(), "{context}");
+            assert_of_the_film(&s, id, &fitted, context);
+        }
+
+        // The very same picture from a scanner keeps the carrier, which sets its white points.
+        set_film_type(&s, FilmType::ColorNegative);
+        let sources = s.lib().read(|c| c.sources_of(id)).unwrap();
+        let merged = read_scan(s.lib(), &sources, None).unwrap();
+        let path = s.dir.join("incoming/scan.tif");
+        std::fs::create_dir_all(s.dir.join("incoming")).unwrap();
+        write_tiff16(&path, &from_f32_linear(&merged), Compression::None).unwrap();
+        let (ctx, _) = JobCtx::standalone();
+        let scanned = import_tiffs(s.lib(), s.roll, &[path], &ctx, &Events::default()).unwrap();
+        let scan = scanned.frames[0];
+        let develop = DevelopService::default();
+        for (context, recipe) in [
+            ("import", stored(scan).unwrap()),
+            (
+                "develop analyze",
+                develop.analyze(s.lib(), scan, None).unwrap().auto_recipe,
+            ),
+        ] {
+            let film = film_only(&s, scan, &recipe);
+            assert!(
+                recipe.invert.white[0] > film.white[0] + 0.5,
+                "{context}: {:?}, film {film:?}",
+                recipe.invert
+            );
+        }
     }
 
     #[test]

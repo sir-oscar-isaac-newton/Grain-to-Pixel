@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use gtp_app::{analyze, render, PipelineInput, RenderTarget};
 use gtp_core::recipe::OutputSpace;
+use gtp_core::FrameKind;
 use gtp_ingest::merge_triplet;
 use gtp_io::{encode_jpeg, Limits, RawlerDecoder};
 
@@ -41,6 +42,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         film_base_trusted: false,
         light: None,
         full_long_edge: None,
+        kind: FrameKind::RgbTriplet,
     };
     let started = Instant::now();
     let analysis = analyze(&input)?;

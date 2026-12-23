@@ -404,6 +404,7 @@ pub fn run(
                 film_base_trusted: false,
                 light: frame_light(pair, flat.as_ref()),
                 full_long_edge: None,
+                kind: pair.kind(),
             },
             hint,
         )
@@ -453,6 +454,7 @@ pub fn run(
                         film_base_trusted: given,
                         light: frame_light(pair, flat.as_ref()),
                         full_long_edge: None,
+                        kind: pair.kind(),
                     },
                     hint,
                     look,
@@ -494,6 +496,7 @@ pub fn run(
                 film_base_trusted: given,
                 light: frame_light(pair, flat.as_ref()),
                 full_long_edge: None,
+                kind: pair.kind(),
             },
             hint,
             look,
@@ -518,6 +521,7 @@ pub fn run(
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: pair.kind(),
         };
         let full = srgb_floats(&render(
             &input,
@@ -607,6 +611,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gtp_core::FrameKind;
 
     fn estimate(confidence: f32) -> BaseEstimate {
         BaseEstimate {
@@ -752,6 +757,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         let analysis = analyze_with(&input, None).unwrap();
         let mut recipe = analysis.auto_recipe;

@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use gtp_core::recipe::{BaseSource, Crop, Invert, Mixer, Noise, OutputSpace, MIXER_BANDS};
 use gtp_core::testing::synthetic::{self, Params, Pattern};
-use gtp_core::{ImageF32, Recipe};
+use gtp_core::{FrameKind, ImageF32, Recipe};
 use gtp_io::{read_tiff16, split_rgbi, to_f32_linear, to_output, Limits};
 
 use super::{analyze, render, to_rgba8_srgb, PipelineInput, RenderTarget};
@@ -461,6 +461,7 @@ fn synthetic_cases(sink: &mut Sink) {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         for strength in [Strength::Neutral, Strength::Steep, Strength::StrongMixer] {
             for stages in Stages::ALL {
@@ -556,6 +557,7 @@ fn real_cases(sink: &mut Sink) {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         let auto = analyze(&input).unwrap().auto_recipe;
         for strength in [Strength::Neutral, Strength::Steep] {

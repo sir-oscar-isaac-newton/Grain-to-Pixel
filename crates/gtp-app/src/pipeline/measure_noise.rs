@@ -12,6 +12,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use gtp_core::FrameKind;
 use gtp_io::{read_tiff16, split_rgbi, to_f32_linear, Limits};
 
 use super::{analyze, render_up_to_noise, PipelineInput, RenderTarget};
@@ -96,6 +97,7 @@ fn measure_noise_crops_of_real_scans() {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         let auto = analyze(&input).unwrap().auto_recipe;
         // The automatic recipe has both noise amounts at 0, so this is the picture the stage gets.

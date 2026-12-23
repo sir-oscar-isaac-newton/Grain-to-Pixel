@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use gtp_core::recipe::OutputSpace;
 use gtp_core::testing::synthetic::{self, Params, Pattern};
+use gtp_core::FrameKind;
 use gtp_io::to_output;
 
 use super::*;
@@ -207,6 +208,7 @@ pub(super) fn strong_render(pattern: Pattern, seed: u64, exposure_ev: f32) -> Im
         film_base_trusted: false,
         light: None,
         full_long_edge: None,
+        kind: FrameKind::ScanRgbIr,
     };
     let mut recipe = analyze(&input).unwrap().auto_recipe;
     recipe.color.saturation = 2.0;
@@ -291,6 +293,7 @@ fn the_analysis_histogram_is_the_histogram_of_to_rgba8_srgb() {
         film_base_trusted: false,
         light: None,
         full_long_edge: None,
+        kind: FrameKind::ScanRgbIr,
     };
     let analysis = analyze(&input).unwrap();
     // The scan is smaller than the proxy edge, so analyze renders the scan itself.

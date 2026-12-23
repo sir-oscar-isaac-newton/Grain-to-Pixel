@@ -23,13 +23,14 @@ mod stages;
 
 use std::sync::Arc;
 
-use gtp_core::{AppError, ErrorCode, ImageF32, Recipe};
+use gtp_core::{AppError, ErrorCode, FrameKind, ImageF32, Recipe};
 
 pub use analyze::{
     analyze, analyze_for_film, analyze_with, analyze_with_axes, analyze_with_balance,
     analyze_with_levels, analyze_with_look, apply_balance_axes, frame_hint, Analysis,
     LevelsPercentiles,
 };
+pub(crate) use analyze::{frame_levels, unlit_mask};
 pub use display::{histogram, to_rgba8_srgb, Histogram};
 pub use proxy::{
     build_plane_proxy, build_proxy, resize_plane, resize_to_long_edge, PREVIEW_EDGE, PROXY_EDGE,
@@ -56,6 +57,9 @@ pub struct PipelineInput {
     /// The long edge, in pixels, of the full scan that `rgb` was made from, when `rgb` is a proxy;
     /// `None` when `rgb` is the full scan. A render uses it to know its scale.
     pub full_long_edge: Option<u32>,
+    /// How the frame was captured. Only a camera capture has its unlit carrier left out of the
+    /// automatic values (ADR 0025). There is no default, so no caller picks the wrong one.
+    pub kind: FrameKind,
 }
 
 /// How big the result should be.
@@ -196,6 +200,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         }
     }
 
@@ -408,6 +413,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         assert_eq!(
             preview,
@@ -1064,6 +1070,7 @@ mod tests {
         // A proxy of 1000 pixels from a scan of 4000: a full render of it, and a smaller preview.
         let proxy = PipelineInput {
             full_long_edge: Some(4000),
+            kind: FrameKind::ScanRgbIr,
             ..full
         };
         assert_eq!(render_scale(800, &proxy), 0.2);
@@ -1074,6 +1081,7 @@ mod tests {
                 800,
                 &PipelineInput {
                     full_long_edge: Some(100),
+                    kind: FrameKind::ScanRgbIr,
                     ..proxy.clone()
                 }
             ),
@@ -1084,6 +1092,7 @@ mod tests {
                 800,
                 &PipelineInput {
                     full_long_edge: Some(0),
+                    kind: FrameKind::ScanRgbIr,
                     ..proxy
                 }
             ),
@@ -1099,6 +1108,7 @@ mod tests {
         // The same pixels, said to be a proxy of a scan twice as long: the scale is 0.5.
         let proxy = PipelineInput {
             full_long_edge: Some(800),
+            kind: FrameKind::ScanRgbIr,
             ..input_of(&s, None)
         };
         let got = render(&proxy, &recipe, RenderTarget::Full).unwrap();
@@ -1256,6 +1266,7 @@ mod tests {
             with_ir(&s),
             PipelineInput {
                 full_long_edge: Some(320),
+                kind: FrameKind::ScanRgbIr,
                 ..with_ir(&s)
             },
             PipelineInput {
@@ -1335,6 +1346,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         let err = render(&gray, &Recipe::default(), RenderTarget::Full).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidInput);
@@ -1607,6 +1619,7 @@ mod tests {
                         film_base_trusted: false,
                         light: None,
                         full_long_edge: None,
+                        kind: FrameKind::ScanRgbIr,
                     };
                     let started = Instant::now();
                     let mut marks = Vec::new();

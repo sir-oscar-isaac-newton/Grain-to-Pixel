@@ -689,6 +689,16 @@ export async function recipeMergeFields(
   return unwrap(await commands.recipeMergeFields(...args));
 }
 
+/**
+ * `recipe` on the film base `base`, with its black and white points moved from the base the frame
+ * is shown on, so it looks the same. Reads only: nothing is saved.
+ */
+export async function recipeChangeBase(
+  ...args: Args<'recipeChangeBase'>
+): Promise<Data<'recipeChangeBase'>> {
+  return unwrap(await commands.recipeChangeBase(...args));
+}
+
 /** A rendered preview: RGBA8 sRGB pixels, ready for `new ImageData(rgba, width, height)`. */
 export interface Preview {
   /** The sequence number of the request this answers. */

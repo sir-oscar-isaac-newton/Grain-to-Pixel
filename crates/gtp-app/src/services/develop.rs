@@ -27,8 +27,8 @@ use serde::{Deserialize, Serialize};
 
 use gtp_core::recipe::{Base, BaseSource, Color, Crop, Dust, Invert, Noise, BASE_MAX, BASE_MIN};
 use gtp_core::{
-    AppError, ErrorCode, FlatField, Frame, FrameId, ImageF32, Look, Recipe, RecipeField,
-    SourceFile, SourceRole,
+    AppError, ErrorCode, FlatField, Frame, FrameId, FrameKind, ImageF32, Look, Recipe, RecipeField,
+    RollId, SourceFile, SourceRole,
 };
 use gtp_edit::{neutral_balance, Area, BalanceMethod};
 use gtp_io::{read_tiff16, to_f32_linear, Limits};
@@ -201,6 +201,41 @@ fn current(library: &Library, frame: FrameId, recipe: &Recipe) -> Result<Current
     })
 }
 
+/// `recipe` on the film base `base`, with its black and white points moved there from the base the
+/// frame is shown on, so that the picture stays the same (ADR 0026): for "Pick film base" and "Use
+/// the roll's base" on the open edit, and to bring its undo steps and automatic levels up to date.
+/// A base from the roll is the roll's of now (`base.rgb` is not read), and where the roll has none
+/// the one the recipe carries. Reads only: nothing is saved.
+pub fn change_base(
+    library: &Library,
+    frame: FrameId,
+    recipe: &Recipe,
+    base: Base,
+) -> Result<Recipe, AppError> {
+    if base.source == BaseSource::Manual {
+        check_base(base.rgb)?;
+    }
+    together(library, |c| {
+        let roll = c.get_roll(c.get_frame(frame)?.roll_id)?;
+        let mut recipe = recipe.clone().clamped();
+        // An edit or a step held over a replaced roll base is moved with the roll first.
+        c.follow_roll_base(roll.id, &mut recipe)?;
+        // The label of a recipe that follows the roll may not be what it is shown on.
+        let on_roll = roll.film_base_rgb.unwrap_or(recipe.base.rgb);
+        let from = match recipe.base.source {
+            BaseSource::Manual => recipe.base.rgb,
+            BaseSource::Roll => on_roll,
+        };
+        let to = match base.source {
+            BaseSource::Manual => base.rgb,
+            BaseSource::Roll => on_roll,
+        };
+        recipe.move_to_base(from, to);
+        recipe.base.source = base.source;
+        Ok(recipe)
+    })
+}
+
 /// Refuses an empty list of frames or of groups of settings.
 fn check_apply_request(frames: &[FrameId], fields: &[RecipeField]) -> Result<(), AppError> {
     if frames.is_empty() {
@@ -220,11 +255,26 @@ fn check_apply_request(frames: &[FrameId], fields: &[RecipeField]) -> Result<(),
 
 /// Copies the chosen groups of `from` onto `target`. The `base.rgb` of a recipe that takes its base
 /// from the roll is not a setting: it is the base its black and white points were fitted to (ADR
-/// 0024), so it goes with the levels and not with the film base group.
-fn copy_settings(target: &mut Recipe, from: &Recipe, fields: &[RecipeField]) {
+/// 0024), so it goes with the levels and not with the film base group. `shown` is given only when
+/// both are frames of one roll, whose bases belong to the same light: it is the base the target is
+/// shown on, and levels copied without the film base, from or onto a frame with a base of its own,
+/// are moved from `from`'s base to it, so they look the same there (ADR 0026).
+fn copy_settings(
+    target: &mut Recipe,
+    from: &Recipe,
+    fields: &[RecipeField],
+    shown: Option<[f32; 3]>,
+) {
     let fitted = target.base.rgb;
+    let own = |r: &Recipe| r.base.source == BaseSource::Manual;
+    let levels_alone = fields.contains(&RecipeField::Invert)
+        && !fields.contains(&RecipeField::Base)
+        && !from.never_fitted();
+    let onto = shown.filter(|_| levels_alone && (own(from) || own(target)));
     target.copy_fields_from(from, fields);
-    if target.base.source == BaseSource::Roll {
+    if let Some(shown) = onto {
+        target.move_to_base(from.base.rgb, shown);
+    } else if target.base.source == BaseSource::Roll {
         target.base.rgb = if fields.contains(&RecipeField::Invert) {
             from.base.rgb
         } else {
@@ -234,12 +284,14 @@ fn copy_settings(target: &mut Recipe, from: &Recipe, fields: &[RecipeField]) {
 }
 
 /// Copies the chosen groups of `from` onto each of `frames` (except `skip`, and repeated ones)
-/// and saves them in one go; a frame without a saved recipe starts from the default.
+/// and saves them in one go; a frame without a saved recipe starts from the default. `of_roll` is
+/// the roll of the frame `from` is the recipe of; a preset belongs to none.
 fn copy_fields_onto(
     c: &mut gtp_catalog::Catalog,
     frames: &[FrameId],
     skip: Option<FrameId>,
     from: &Recipe,
+    of_roll: Option<RollId>,
     fields: &[RecipeField],
 ) -> Result<(), AppError> {
     let mut seen = std::collections::HashSet::new();
@@ -253,8 +305,32 @@ fn copy_fields_onto(
         let mut from = from.clone();
         c.follow_roll_base(roll, &mut from)?;
         let mut recipe = c.load_recipe(*frame)?.unwrap_or_default();
-        copy_settings(&mut recipe, &from, fields);
-        // The points copied may come from another roll's base or one set by hand.
+        // The base the target is shown on, not a label that is behind.
+        c.follow_roll_base(roll, &mut recipe)?;
+        let shown = if of_roll != Some(roll) {
+            None
+        } else if recipe.never_fitted() {
+            c.get_roll(roll)?.film_base_rgb
+        } else {
+            Some(recipe.base.rgb)
+        };
+        let had_own = recipe.base.source == BaseSource::Manual;
+        let from_own = from.base.source == BaseSource::Manual;
+        copy_settings(&mut recipe, &from, fields, shown);
+        // Points that stay as they are: those of a frame that gives up its own base, and those
+        // copied from a picked base of another roll or a preset. That base may be one the roll
+        // replaced, so it must not stay as the label, or the points would be moved.
+        let keeps_points = if fields.contains(&RecipeField::Invert) {
+            from_own && of_roll != Some(roll)
+        } else {
+            had_own
+        };
+        if keeps_points && recipe.base.source == BaseSource::Roll {
+            if let Some(rgb) = c.get_roll(roll)?.film_base_rgb {
+                recipe.base.rgb = rgb.map(|v| v.clamp(BASE_MIN, BASE_MAX));
+            }
+        }
+        // The points copied may come from another roll's base.
         c.follow_roll_base(roll, &mut recipe)?;
         updated.push((*frame, recipe));
     }
@@ -273,9 +349,9 @@ pub fn apply_recipe_to(
 ) -> Result<(), AppError> {
     check_apply_request(frames, fields)?;
     library.write(|c| {
-        c.get_frame(source)?;
+        let roll = c.get_frame(source)?.roll_id;
         let from = c.load_recipe(source)?.unwrap_or_default();
-        copy_fields_onto(c, frames, Some(source), &from, fields)
+        copy_fields_onto(c, frames, Some(source), &from, Some(roll), fields)
     })
 }
 
@@ -291,14 +367,14 @@ pub fn apply_recipe_values_to(
     check_apply_request(frames, fields)?;
     // The values come over IPC, so they are clamped here, as `save_recipe` does for an edit.
     let recipe = recipe.clone().clamped();
-    library.write(|c| copy_fields_onto(c, frames, None, &recipe, fields))
+    library.write(|c| copy_fields_onto(c, frames, None, &recipe, None, fields))
 }
 
 /// `target` with the chosen groups of settings copied from `source`, clamped into range. Pure:
 /// nothing is read or saved (the Develop view applies a preset to the open edit with it).
 pub fn merge_recipe_fields(target: Recipe, source: &Recipe, fields: &[RecipeField]) -> Recipe {
     let mut merged = target;
-    copy_settings(&mut merged, source, fields);
+    copy_settings(&mut merged, source, fields, None);
     merged.clamped()
 }
 
@@ -353,6 +429,8 @@ struct Entry {
     light: Option<Arc<ImageF32>>,
     /// The long edge of the full scan the proxy was made from, so a render knows its scale.
     full_long_edge: u32,
+    /// How the frame was captured (see [`PipelineInput::kind`]).
+    kind: FrameKind,
     /// The highest sequence number seen for this frame.
     latest: AtomicU64,
     /// One render at a time per frame, so a queue of superseded renders costs nothing.
@@ -370,6 +448,7 @@ impl Entry {
             film_base_trusted: false,
             light: self.light.clone(),
             full_long_edge: Some(self.full_long_edge),
+            kind: self.kind,
         }
     }
 
@@ -749,6 +828,7 @@ fn load(library: &Library, sources: &[SourceFile], frame: &Frame) -> Result<Entr
         has_ir: frame.has_ir,
         light,
         full_long_edge: full.width.max(full.height),
+        kind: frame.kind,
         latest: AtomicU64::new(0),
         render_lock: Mutex::new(()),
     })
@@ -1208,6 +1288,7 @@ impl DevelopService {
                     film_base_trusted: false,
                     light: None,
                     full_long_edge: None,
+                    kind: frame.kind,
                 };
                 let after_noise =
                     render_up_to_noise(&input, recipe, RenderTarget::Full, &mut |_| {})?;
@@ -3166,7 +3247,7 @@ mod tests {
     #[test]
     #[ignore = "timing run, not a check"]
     fn time_a_detail_render_from_the_kept_picture() {
-        use gtp_core::{FrameFlag, FrameKind, SourceRole};
+        use gtp_core::{FrameFlag, SourceRole};
         use gtp_io::{from_f32_linear, write_tiff16, Compression};
 
         use crate::library_fs::originals_rel;
@@ -3398,6 +3479,7 @@ mod tests {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         let start = Instant::now();
         let image = render_full(input, &recipe, None).unwrap();
@@ -4005,32 +4087,27 @@ mod tests {
     }
 
     #[test]
-    fn a_base_set_by_hand_moves_no_points() {
+    fn a_base_set_by_hand_moves_the_followers_and_the_edit_held_over_it() {
         let b = behind("behind-hand");
-        let hand = b.better.map(|v| v * 0.5);
-        // With nothing replaced, an edit saved after a hand-set base is stored as it is.
-        roll_set_film_base(&b.t.library, b.t.roll, Some(hand)).unwrap();
-        assert_eq!(b.t.stored(b.frame), Some(b.held.clone()));
-        let mut relabelled = b.held.clone();
-        relabelled.base.rgb = hand;
+        let picture = b.picture(&b.held);
+        // The new base is ten times as large, as `better` is of the guess.
+        roll_set_film_base(&b.t.library, b.t.roll, Some(b.better)).unwrap();
+        let stored = b.t.stored(b.frame).unwrap();
+        assert_moved(&stored.invert, &b.held.invert);
+        assert_eq!(stored.base.rgb, b.better);
+        assert_same_picture(&b.picture(&stored), &picture, "the stored recipe");
+        assert_same_picture(&b.picture(&b.held), &picture, "the held edit");
         assert_eq!(
             save_recipe(&b.t.library, b.frame, b.held.clone()).unwrap(),
-            relabelled
+            stored
         );
-        // A base picked on the frame and then made the roll's default.
-        let mut picked = b.held.clone();
-        picked.base = Base {
-            source: BaseSource::Manual,
-            rgb: hand,
-        };
         assert_eq!(
-            save_recipe(&b.t.library, b.frame, picked.clone()).unwrap(),
-            picked
+            save_recipe(&b.t.library, b.frame, stored.clone()).unwrap(),
+            stored
         );
-        picked.base.source = BaseSource::Roll;
         assert_eq!(
-            save_recipe(&b.t.library, b.frame, picked.clone()).unwrap(),
-            picked
+            b.t.service.open(&b.t.library, b.frame).unwrap().recipe,
+            stored
         );
     }
 
@@ -4154,28 +4231,29 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_held_over_a_replacement_and_then_a_hand_set_base_is_moved_once() {
+    fn an_edit_held_over_a_replacement_and_then_a_hand_set_base_is_moved_once_to_the_newest() {
         // The second hand-set value is the very guess that was replaced.
         for by_hand in [5.0, 1.0] {
             let b = behind(&format!("behind-then-hand-{by_hand}"));
             let guess = b.held.base.rgb;
+            let picture = b.picture(&b.held);
             b.replace();
-            let stored = b.t.stored(b.frame).unwrap();
             let hand = guess.map(|v| v * by_hand);
             roll_set_film_base(&b.t.library, b.t.roll, Some(hand)).unwrap();
 
             let opened = b.t.service.open(&b.t.library, b.frame).unwrap().recipe;
-            assert_eq!(opened.invert, stored.invert, "{by_hand}");
             assert_eq!(opened.base.rgb, hand, "{by_hand}");
+            assert_same_picture(&b.picture(&opened), &picture, "opened");
             assert_eq!(
                 save_recipe(&b.t.library, b.frame, opened.clone()).unwrap(),
                 opened
             );
-            if by_hand != 1.0 {
-                // The edit from before the replacement moves as the stored one did.
-                let saved = save_recipe(&b.t.library, b.frame, b.held.clone()).unwrap();
-                assert_eq!(saved, opened);
-                assert_moved(&saved.invert, &b.held.invert);
+            // The edit from before both changes ends up where the stored one is.
+            let saved = save_recipe(&b.t.library, b.frame, b.held.clone()).unwrap();
+            assert_same_picture(&b.picture(&saved), &picture, "held");
+            for c in 0..3 {
+                assert!((saved.invert.black[c] - opened.invert.black[c]).abs() < 1e-4);
+                assert!((saved.invert.white[c] - opened.invert.white[c]).abs() < 1e-4);
             }
         }
     }
@@ -4214,6 +4292,542 @@ mod tests {
             detail_pixels_of(&waited),
             detail_pixels_of(&before),
             "the detail that waited",
+        );
+    }
+
+    /// Two frames of one scan that follow their roll's film base, stored with edits that act after
+    /// the inversion and one level set by hand; and another base, as a pick on the film gives it.
+    struct Rebased {
+        t: Fixture,
+        /// Edited.
+        first: FrameId,
+        /// As an import left it.
+        second: FrameId,
+        held: Recipe,
+        hand: [f32; 3],
+    }
+
+    fn rebased(label: &str, film_type: gtp_core::FilmType) -> Rebased {
+        let t = Fixture::new(label);
+        t.library
+            .write(|c| {
+                let mut roll = c.get_roll(t.roll)?;
+                roll.film_type = film_type;
+                c.update_roll(&roll)
+            })
+            .unwrap();
+        let first = t.imported(&scan_params(), &Recipe::default());
+        let auto = t.service.analyze(&t.library, first, None).unwrap();
+        ensure_guess(&t, auto.base_rgb, 0.9);
+        let mut recipe = t
+            .service
+            .analyze(&t.library, first, None)
+            .unwrap()
+            .auto_recipe;
+        assert_eq!(
+            recipe.invert.combine.is_some(),
+            film_type.is_black_and_white()
+        );
+        recipe.tone.contrast = 25.0;
+        recipe.noise.luminance = 40.0;
+        recipe.color.split_tone.shadow_hue = 220.0;
+        recipe.color.split_tone.shadow_strength = 30.0;
+        recipe.invert.white[0] += 0.2;
+        let second = t.imported(&scan_params(), &recipe);
+        let held = save_recipe(&t.library, first, recipe).unwrap();
+        let hand = [
+            auto.base_rgb[0] * 0.6,
+            auto.base_rgb[1] * 0.7,
+            auto.base_rgb[2] * 0.8,
+        ];
+        Rebased {
+            t,
+            first,
+            second,
+            held,
+            hand,
+        }
+    }
+
+    fn scan_params() -> Params {
+        Params {
+            width: 600,
+            height: 420,
+            rebate: [42; 4],
+            ..Params::default()
+        }
+    }
+
+    const FILM_TYPES: [gtp_core::FilmType; 2] = [
+        gtp_core::FilmType::ColorNegative,
+        gtp_core::FilmType::BwSilver,
+    ];
+
+    fn picture_of(t: &Fixture, frame: FrameId, recipe: &Recipe) -> Vec<u8> {
+        let bytes = t.service.render(&t.library, frame, recipe, 512, 1).unwrap();
+        bytes[HEADER_BYTES..].to_vec()
+    }
+
+    impl Rebased {
+        fn picture(&self, recipe: &Recipe) -> Vec<u8> {
+            picture_of(&self.t, self.first, recipe)
+        }
+
+        /// What "Pick film base" and "Use the roll's base" do with the open edit.
+        fn on(&self, recipe: &Recipe, source: BaseSource, rgb: [f32; 3]) -> Recipe {
+            change_base(&self.t.library, self.first, recipe, Base { source, rgb }).unwrap()
+        }
+
+        fn picked(&self) -> Recipe {
+            self.on(&self.held, BaseSource::Manual, self.hand)
+        }
+
+        /// Undo or redo: the step is shown and saved as the screen holds it.
+        fn shows_and_saves(&self, step: &Recipe, want: &[u8], label: &str) {
+            assert_same_picture(&self.picture(step), want, label);
+            let saved = save_recipe(&self.t.library, self.first, step.clone()).unwrap();
+            assert_same_picture(&self.picture(&saved), want, label);
+        }
+    }
+
+    #[test]
+    fn a_base_picked_on_a_frame_moves_its_points_and_leaves_the_picture() {
+        for film_type in FILM_TYPES {
+            let r = rebased("pick-moves", film_type);
+            let picture = r.picture(&r.held);
+            let picked = r.picked();
+            assert_eq!(picked.base.source, BaseSource::Manual);
+            assert_eq!(picked.base.rgb, r.hand);
+            assert_ne!(picked.invert, r.held.invert);
+            // Nothing but the base and the points changes.
+            let mut rest = r.held.clone();
+            rest.base = picked.base;
+            rest.invert = picked.invert;
+            assert_eq!(picked, rest);
+            // It only reads.
+            assert_eq!(r.t.stored(r.first), Some(r.held.clone()));
+            r.shows_and_saves(&picked, &picture, "picked");
+            r.shows_and_saves(&r.held, &picture, "undone");
+            r.shows_and_saves(&picked, &picture, "redone");
+        }
+    }
+
+    #[test]
+    fn use_the_rolls_base_moves_the_points_back() {
+        for film_type in FILM_TYPES {
+            let r = rebased("use-roll", film_type);
+            let picture = r.picture(&r.held);
+            let picked = save_recipe(&r.t.library, r.first, r.picked()).unwrap();
+            let back = r.on(&picked, BaseSource::Roll, picked.base.rgb);
+            assert_eq!(back.base, r.held.base);
+            for c in 0..3 {
+                assert!((back.invert.black[c] - r.held.invert.black[c]).abs() < 1e-4);
+                assert!((back.invert.white[c] - r.held.invert.white[c]).abs() < 1e-4);
+            }
+            r.shows_and_saves(&back, &picture, "back on the roll's base");
+            r.shows_and_saves(&picked, &picture, "undone");
+            r.shows_and_saves(&back, &picture, "redone");
+        }
+    }
+
+    #[test]
+    fn a_picked_base_made_the_rolls_default_keeps_every_picture() {
+        for film_type in FILM_TYPES {
+            let r = rebased("default-moves", film_type);
+            let picture = r.picture(&r.held);
+            let second = picture_of(&r.t, r.second, &r.held);
+            let picked = save_recipe(&r.t.library, r.first, r.picked()).unwrap();
+
+            roll_set_film_base(&r.t.library, r.t.roll, Some(picked.base.rgb)).unwrap();
+
+            let follower = r.t.stored(r.second).unwrap();
+            assert_eq!(follower.base.source, BaseSource::Roll);
+            assert_eq!(follower.base.rgb, r.hand);
+            assert!(!r.t.edited(r.second), "a follower is not marked edited");
+            assert_same_picture(&picture_of(&r.t, r.second, &follower), &second, "follower");
+            // The frame the base was picked on has its own: nothing about it changes.
+            assert_eq!(r.t.stored(r.first), Some(picked.clone()));
+
+            // Undo of the pick: the screen moves its step with the roll's base.
+            let undone = r.on(&r.held, r.held.base.source, r.held.base.rgb);
+            assert_eq!(undone.base.rgb, r.hand);
+            for c in 0..3 {
+                assert!((undone.invert.black[c] - picked.invert.black[c]).abs() < 1e-4);
+                assert!((undone.invert.white[c] - picked.invert.white[c]).abs() < 1e-4);
+            }
+            r.shows_and_saves(&undone, &picture, "undone, moved");
+            r.shows_and_saves(&picked, &picture, "redone");
+            // A step the screen did not move is moved as it is shown and saved.
+            r.shows_and_saves(&r.held, &picture, "undone, not moved");
+        }
+    }
+
+    #[test]
+    fn a_frame_open_in_develop_keeps_its_picture_when_the_rolls_base_is_set() {
+        for film_type in FILM_TYPES {
+            let r = rebased("open-moves", film_type);
+            let open = r.t.service.open(&r.t.library, r.second).unwrap().recipe;
+            let picture = picture_of(&r.t, r.second, &open);
+            roll_set_film_base(&r.t.library, r.t.roll, Some(r.hand)).unwrap();
+            assert_same_picture(&picture_of(&r.t, r.second, &open), &picture, "held");
+            let mut edit = open.clone();
+            edit.tone.exposure_ev = 0.5;
+            let saved = save_recipe(&r.t.library, r.second, edit.clone()).unwrap();
+            assert_eq!(saved.base.rgb, r.hand);
+            assert_same_picture(
+                &picture_of(&r.t, r.second, &saved),
+                &picture_of(&r.t, r.second, &edit),
+                "saved",
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_imported_while_the_rolls_base_is_set_looks_as_it_was_analyzed() {
+        for film_type in FILM_TYPES {
+            let r = rebased("import-moves", film_type);
+            // Analyzed on the old base, inserted after the new one.
+            let analyzed = r.t.stored(r.second).unwrap();
+            let mut pinned = analyzed.clone();
+            pinned.base.source = BaseSource::Manual;
+            roll_set_film_base(&r.t.library, r.t.roll, Some(r.hand)).unwrap();
+            let late = r.t.imported(&scan_params(), &analyzed);
+            let stored = r.t.stored(late).unwrap();
+            assert_eq!(stored.base.rgb, r.hand);
+            assert!(!r.t.edited(late));
+            assert_same_picture(
+                &picture_of(&r.t, late, &stored),
+                &picture_of(&r.t, late, &pinned),
+                "imported late",
+            );
+        }
+    }
+
+    #[test]
+    fn a_roll_base_set_and_set_back_keeps_every_picture() {
+        let r = rebased("a-b-a", gtp_core::FilmType::ColorNegative);
+        let (a, picture) = (r.held.base.rgb, r.picture(&r.held));
+        roll_set_film_base(&r.t.library, r.t.roll, Some(r.hand)).unwrap();
+        let on_b = r.t.stored(r.first).unwrap();
+        r.shows_and_saves(&on_b, &picture, "on B");
+        roll_set_film_base(&r.t.library, r.t.roll, Some(a)).unwrap();
+        let on_a = r.t.stored(r.first).unwrap();
+        assert_eq!(on_a.base.rgb, a);
+        for c in 0..3 {
+            assert!((on_a.invert.black[c] - r.held.invert.black[c]).abs() < 1e-4);
+            assert!((on_a.invert.white[c] - r.held.invert.white[c]).abs() < 1e-4);
+        }
+        // Held from before, and held from while the roll had the other base.
+        r.shows_and_saves(&r.held, &picture, "held on A");
+        r.shows_and_saves(&on_b, &picture, "held on B");
+    }
+
+    #[test]
+    fn the_points_move_from_the_base_shown_and_not_from_the_label() {
+        let r = rebased("shown-base", gtp_core::FilmType::ColorNegative);
+        let roll_base = r.held.base.rgb;
+
+        // Never fitted: shown on the roll's base, labelled with the default one.
+        let never = Recipe::default();
+        let moved = r.on(&never, BaseSource::Manual, r.hand);
+        assert_same_picture(&r.picture(&moved), &r.picture(&never), "never fitted");
+
+        // A stale label.
+        let stale = mislabelled(&r.held);
+        let moved = r.on(&stale, BaseSource::Manual, r.hand);
+        assert_eq!(moved, r.picked());
+
+        // From one base picked by hand to another: the old one is the recipe's own.
+        let other = r.hand.map(|v| v * 1.2);
+        let again = r.on(&r.picked(), BaseSource::Manual, other);
+        assert_eq!(again.base.rgb, other);
+        assert_same_picture(&r.picture(&again), &r.picture(&r.held), "manual to manual");
+
+        // Back to a roll with no base: the frame stays on the base it was on.
+        roll_set_film_base(&r.t.library, r.t.roll, None).unwrap();
+        let picked = r.picked();
+        let back = r.on(&picked, BaseSource::Roll, roll_base);
+        assert_eq!(back.base.source, BaseSource::Roll);
+        assert_eq!(back.base.rgb, picked.base.rgb);
+        assert_eq!(back.invert, picked.invert);
+
+        let err = change_base(
+            &r.t.library,
+            r.first,
+            &r.held,
+            Base {
+                source: BaseSource::Manual,
+                rgb: [0.8, f32::NAN, 0.3],
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        let err = change_base(&r.t.library, FrameId::new(), &r.held, r.held.base).unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn one_level_reset_on_a_picked_base_is_the_automatic_level_of_that_base() {
+        for film_type in FILM_TYPES {
+            let r = rebased("reset-level", film_type);
+            let auto =
+                r.t.service
+                    .analyze(&r.t.library, r.first, None)
+                    .unwrap()
+                    .auto_recipe;
+            let on_hand = r.on(&auto, BaseSource::Manual, r.hand);
+            let at_hand =
+                r.t.service
+                    .analyze(&r.t.library, r.first, Some(r.hand))
+                    .unwrap()
+                    .auto_recipe;
+            for c in 0..3 {
+                let black = on_hand.invert.black[c] - at_hand.invert.black[c];
+                let white = on_hand.invert.white[c] - at_hand.invert.white[c];
+                assert!(black.abs() < 1e-3 && white.abs() < 1e-3, "{black} {white}");
+            }
+        }
+    }
+
+    #[test]
+    fn levels_copied_without_the_film_base_to_or_from_a_picked_frame_look_the_same() {
+        let levels = [RecipeField::Invert, RecipeField::Tone];
+        for film_type in FILM_TYPES {
+            let r = rebased("copy-levels", film_type);
+            let picture = r.picture(&r.held);
+            let picked = save_recipe(&r.t.library, r.first, r.picked()).unwrap();
+
+            // From the picked frame onto one that follows the roll, and back.
+            apply_recipe_to(&r.t.library, &[r.second], r.first, &levels).unwrap();
+            let got = r.t.stored(r.second).unwrap();
+            assert_eq!(got.base, r.held.base);
+            assert_same_picture(&picture_of(&r.t, r.second, &got), &picture, "from picked");
+            apply_recipe_to(&r.t.library, &[r.first], r.second, &levels).unwrap();
+            let got = r.t.stored(r.first).unwrap();
+            assert_eq!(got.base, picked.base);
+            assert_same_picture(&r.picture(&got), &picture, "onto picked");
+
+            // A target with another picked base keeps it.
+            let other = r.hand.map(|v| v * 1.3);
+            let mine = r.on(&picked, BaseSource::Manual, other);
+            save_recipe(&r.t.library, r.second, mine.clone()).unwrap();
+            apply_recipe_to(&r.t.library, &[r.second], r.first, &levels).unwrap();
+            let got = r.t.stored(r.second).unwrap();
+            assert_eq!(got.base, mine.base);
+            assert_same_picture(
+                &picture_of(&r.t, r.second, &got),
+                &picture,
+                "picked to picked",
+            );
+        }
+    }
+
+    /// A second roll of `r`'s library with its own base, and on it a frame that follows that
+    /// base and one with a base of its own.
+    fn other_roll(r: &Rebased) -> ([f32; 3], FrameId, FrameId) {
+        use crate::services::roll_frame::{roll_create, RollInput};
+        let input = RollInput {
+            name: "Other".into(),
+            ..RollInput::default()
+        };
+        let roll = roll_create(&r.t.library, input).unwrap().id;
+        // Captured with half the light.
+        let base = r.held.base.rgb.map(|v| v * 0.5);
+        roll_set_film_base(&r.t.library, roll, Some(base)).unwrap();
+        let add = |recipe: &Recipe| {
+            crate::services::testkit::add_imported_frame(&r.t.library, roll, &scan_params(), recipe)
+        };
+        let mut recipe = r.held.clone();
+        recipe.base.rgb = base;
+        let follower = add(&recipe);
+        recipe.base.source = BaseSource::Manual;
+        recipe.base.rgb = base.map(|v| v * 1.2);
+        let own = add(&recipe);
+        (base, follower, own)
+    }
+
+    /// Only between frames of one roll do both bases belong to the same light.
+    #[test]
+    fn levels_copied_to_another_roll_are_copied_as_they_are() {
+        let r = rebased("copy-across", gtp_core::FilmType::ColorNegative);
+        save_recipe(&r.t.library, r.first, r.picked()).unwrap();
+        let (base, follower, own) = other_roll(&r);
+        let mine = r.t.stored(own).unwrap().base;
+        let levels = [RecipeField::Invert, RecipeField::Tone];
+
+        for (source, context) in [(r.first, "picked"), (r.second, "follows")] {
+            let want = r.t.stored(source).unwrap().invert;
+            apply_recipe_to(&r.t.library, &[follower, own], source, &levels).unwrap();
+            let got = r.t.stored(follower).unwrap();
+            assert_eq!(got.invert, want, "{context}");
+            assert_eq!((got.base.source, got.base.rgb), (BaseSource::Roll, base));
+            let got = r.t.stored(own).unwrap();
+            assert_eq!(got.invert, want, "{context}");
+            assert_eq!(got.base, mine, "{context}");
+        }
+    }
+
+    /// A preset carries no roll, so it cannot be known which light its base belongs to.
+    #[test]
+    fn levels_of_a_preset_are_applied_as_they_are() {
+        let r = rebased("copy-preset", gtp_core::FilmType::ColorNegative);
+        let picked = save_recipe(&r.t.library, r.first, r.picked()).unwrap();
+        let levels = [RecipeField::Invert, RecipeField::Tone];
+
+        apply_recipe_values_to(&r.t.library, &[r.second], &picked, &levels).unwrap();
+        let got = r.t.stored(r.second).unwrap();
+        assert_eq!((got.invert, got.base), (picked.invert, r.held.base));
+        apply_recipe_values_to(&r.t.library, &[r.first], &r.held, &levels).unwrap();
+        let got = r.t.stored(r.first).unwrap();
+        assert_eq!((got.invert, got.base), (r.held.invert, picked.base));
+
+        // Onto the open edit: the label goes with the levels onto a frame that follows the
+        // roll, and is given the roll's base when the edit is saved.
+        let merged = merge_recipe_fields(r.held.clone(), &picked, &levels);
+        assert_eq!(merged.invert, picked.invert);
+        assert_eq!(
+            (merged.base.source, merged.base.rgb),
+            (BaseSource::Roll, picked.base.rgb)
+        );
+        let merged = merge_recipe_fields(picked.clone(), &r.held, &levels);
+        assert_eq!((merged.invert, merged.base), (r.held.invert, picked.base));
+    }
+
+    /// The picked base of the preset here is one the roll had and gave up since: the levels must
+    /// not be moved along with that replacement, which is only remembered until a restart.
+    #[test]
+    fn levels_of_a_preset_picked_on_a_replaced_base_are_applied_as_they_are() {
+        let r = rebased("copy-preset-replaced", gtp_core::FilmType::ColorNegative);
+        let preset = save_recipe(&r.t.library, r.first, r.picked()).unwrap();
+        roll_set_film_base(&r.t.library, r.t.roll, Some(preset.base.rgb)).unwrap();
+        let next = r.hand.map(|v| v * 1.5);
+        roll_set_film_base(&r.t.library, r.t.roll, Some(next)).unwrap();
+
+        let levels = [RecipeField::Invert];
+        apply_recipe_values_to(&r.t.library, &[r.second], &preset, &levels).unwrap();
+        let got = r.t.stored(r.second).unwrap();
+        assert_eq!(got.invert, preset.invert);
+        assert_eq!((got.base.source, got.base.rgb), (BaseSource::Roll, next));
+        assert_eq!(
+            save_recipe(&r.t.library, r.second, got.clone()).unwrap(),
+            got
+        );
+    }
+
+    /// The picked base of the frame here is one the roll had and gave up since: its points must
+    /// not be moved along with that replacement, which is only remembered until a restart.
+    #[test]
+    fn the_film_base_alone_copied_onto_a_picked_frame_never_moves_its_points() {
+        let r = rebased("copy-base-only", gtp_core::FilmType::ColorNegative);
+        let picked = save_recipe(&r.t.library, r.first, r.picked()).unwrap();
+        roll_set_film_base(&r.t.library, r.t.roll, Some(picked.base.rgb)).unwrap();
+        let next = r.hand.map(|v| v * 1.5);
+        roll_set_film_base(&r.t.library, r.t.roll, Some(next)).unwrap();
+        assert_eq!(r.t.stored(r.first), Some(picked.clone()));
+
+        let follower = r.t.stored(r.second).unwrap();
+        for preset in [false, true] {
+            r.t.library
+                .write(|c| c.save_recipe(r.first, &picked))
+                .unwrap();
+            let base = [RecipeField::Base];
+            if preset {
+                apply_recipe_values_to(&r.t.library, &[r.first], &follower, &base).unwrap();
+            } else {
+                apply_recipe_to(&r.t.library, &[r.first], r.second, &base).unwrap();
+            }
+            let got = r.t.stored(r.first).unwrap();
+            assert_eq!(got.invert, picked.invert, "preset {preset}");
+            assert_eq!((got.base.source, got.base.rgb), (BaseSource::Roll, next));
+            assert_eq!(
+                save_recipe(&r.t.library, r.first, got.clone()).unwrap(),
+                got
+            );
+        }
+    }
+
+    #[test]
+    fn a_base_set_after_clearing_the_rolls_keeps_every_picture() {
+        for film_type in FILM_TYPES {
+            let r = rebased("after-clear", film_type);
+            let picture = r.picture(&r.held);
+            let analyzed = r.t.stored(r.second).unwrap();
+            let second = picture_of(&r.t, r.second, &analyzed);
+            roll_set_film_base(&r.t.library, r.t.roll, None).unwrap();
+            assert_same_picture(&r.picture(&r.held), &picture, "cleared");
+
+            roll_set_film_base(&r.t.library, r.t.roll, Some(r.hand)).unwrap();
+
+            let stored = r.t.stored(r.first).unwrap();
+            assert_eq!(stored.base.rgb, r.hand);
+            r.shows_and_saves(&stored, &picture, "stored");
+            r.shows_and_saves(&r.held, &picture, "held over both");
+            let follower = r.t.stored(r.second).unwrap();
+            assert_same_picture(&picture_of(&r.t, r.second, &follower), &second, "follower");
+            // Analyzed before the clearing, inserted after the new base.
+            let late = r.t.imported(&scan_params(), &analyzed);
+            let got = r.t.stored(late).unwrap();
+            assert_eq!((got.base, got.invert), (follower.base, follower.invert));
+        }
+    }
+
+    #[test]
+    fn a_stale_label_and_a_never_edited_frame_do_not_mislead_the_copy() {
+        let r = rebased("copy-label", gtp_core::FilmType::ColorNegative);
+        let picture = r.picture(&r.held);
+        let picked = save_recipe(&r.t.library, r.first, r.picked()).unwrap();
+        let levels = [RecipeField::Invert, RecipeField::Tone];
+
+        // A stored label that is not the base the frame is shown on, as source and as target.
+        let stale = mislabelled(&r.held);
+        r.t.library
+            .write(|c| c.save_recipe(r.second, &stale))
+            .unwrap();
+        apply_recipe_to(&r.t.library, &[r.first], r.second, &levels).unwrap();
+        let got = r.t.stored(r.first).unwrap();
+        assert_same_picture(&r.picture(&got), &picture, "stale source");
+
+        // A frame with no recipe follows the roll.
+        let bare = r.t.bare(9);
+        apply_recipe_to(&r.t.library, &[bare], r.first, &levels).unwrap();
+        let got = r.t.stored(bare).unwrap();
+        assert_eq!(got.base, r.held.base);
+        for c in 0..3 {
+            assert!((got.invert.black[c] - r.held.invert.black[c]).abs() < 1e-4);
+            assert!((got.invert.white[c] - r.held.invert.white[c]).abs() < 1e-4);
+        }
+
+        // A source that was never fitted has no points to move: copied as they are.
+        let empty = r.t.bare(10);
+        apply_recipe_to(&r.t.library, &[r.first], empty, &[RecipeField::Invert]).unwrap();
+        let got = r.t.stored(r.first).unwrap();
+        assert_eq!(got.invert, Recipe::default().invert);
+        assert_eq!(got.base, picked.base);
+    }
+
+    #[test]
+    fn the_film_base_group_and_copies_between_followers_are_as_before() {
+        let r = rebased("copy-rest", gtp_core::FilmType::ColorNegative);
+        let picked = r.picked();
+
+        // The film base without the levels: the target keeps its points.
+        let merged = merge_recipe_fields(r.held.clone(), &picked, &[RecipeField::Base]);
+        assert_eq!(merged.base, picked.base);
+        assert_eq!(merged.invert, r.held.invert);
+        // Both together: an exact copy.
+        let both = [RecipeField::Base, RecipeField::Invert];
+        let merged = merge_recipe_fields(r.held.clone(), &picked, &both);
+        assert_eq!(merged.base, picked.base);
+        assert_eq!(merged.invert, picked.invert);
+        // Between frames that follow a roll the points are copied as they are.
+        let mut elsewhere = r.held.clone();
+        elsewhere.base.rgb = [0.5, 0.4, 0.3];
+        elsewhere.invert.white[1] += 0.3;
+        let merged = merge_recipe_fields(r.held.clone(), &elsewhere, &[RecipeField::Invert]);
+        assert_eq!(merged.invert, elsewhere.invert);
+        assert_eq!(
+            merged.base, elsewhere.base,
+            "the label goes with the levels"
         );
     }
 }

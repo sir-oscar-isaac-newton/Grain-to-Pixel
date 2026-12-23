@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
@@ -1562,7 +1562,11 @@ describe('DevelopView', () => {
         // The frame now has its own base, picking is over, and the picture is back.
         expect(await screen.findByText('Picked on this frame.')).toBeInTheDocument();
         expect(screen.getByText('Red 0.800, green 0.500, blue 0.300')).toBeInTheDocument();
-        expect(screen.getByText('Film base picked from that area.')).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            'Film base picked from that area. The levels were kept; “Re-run auto levels” fits them again.',
+          ),
+        ).toBeInTheDocument();
         expect(pickButton()).toHaveAttribute('aria-pressed', 'false');
         await canvasNamed('Frame 1');
 
@@ -1646,10 +1650,17 @@ describe('DevelopView', () => {
         // The frame is read again, so what follows the roll's base uses the new one.
         await waitFor(() => expect(ipc.developOpen.mock.calls.length).toBeGreaterThanOrEqual(2));
         expect(
-          await screen.findByText('This film base is now the roll’s default.'),
+          await screen.findByText(
+            'This film base is now the roll’s default. The other frames that follow the roll keep their look; “Re-run auto levels” on a frame fits its levels again.',
+          ),
         ).toBeInTheDocument();
 
         await user.click(screen.getByRole('button', { name: 'Use the roll’s base' }));
+        expect(
+          await screen.findByText(
+            'This frame follows the roll’s film base again. The levels were kept; “Re-run auto levels” fits them again.',
+          ),
+        ).toBeInTheDocument();
         expect(
           await screen.findByText('Following the roll’s film base.', { exact: false }),
         ).toBeInTheDocument();
@@ -1668,6 +1679,221 @@ describe('DevelopView', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(
           'The roll’s film base could not be set: The roll is gone.',
         );
+      });
+    });
+
+    describe('the points move with a base set by hand', () => {
+      const lastSaved = () => state.saved[state.saved.length - 1]?.recipe as never;
+      const level = (name: string) =>
+        Number(screen.getByRole('slider', { name }).getAttribute('aria-valuenow'));
+      const redPoints = () => [level('Black point, red'), level('White point, red')];
+      /** The red points of the frame as saved (0.1 and 0.9) on a base `by` times as large. */
+      const expectMovedBy = (by: number, points = redPoints()) => {
+        expect(points[0]).toBeCloseTo(0.1 + Math.log10(by), 6);
+        expect(points[1]).toBeCloseTo(0.9 + Math.log10(by), 6);
+      };
+      const click = () => {
+        press(300, 200);
+        release(300, 200);
+      };
+      /** An answer the test gives when it likes. */
+      function deferred<T>() {
+        let resolve: (value: T) => void = () => {};
+        const promise = new Promise<T>((yes) => {
+          resolve = yes;
+        });
+        return { promise, resolve };
+      }
+      const picked = /Film base picked from that area/;
+
+      it('moves them with a picked base, as one step that undo and redo take back', async () => {
+        const user = await startPicking();
+        click();
+        await screen.findByText(picked);
+        // From the recipe's base of 1 to 0.8 (red).
+        expectMovedBy(0.8);
+        expect(ipc.recipeChangeBase).toHaveBeenNthCalledWith(
+          1,
+          'summer-f00001',
+          expect.anything(),
+          { source: 'manual', rgb: [0.8, 0.5, 0.3] },
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Undo' }));
+        await waitFor(() => expectMovedBy(1));
+        expect(screen.getByText(/The roll has no film base yet/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
+
+        await user.click(screen.getByRole('button', { name: 'Redo' }));
+        await waitFor(() => expectMovedBy(0.8));
+        expect(screen.getByText('Picked on this frame.')).toBeInTheDocument();
+      });
+
+      it('moves them back with “Use the roll’s base”, as one step', async () => {
+        state.rollBase = [0.5, 0.5, 0.5];
+        state.recipes['summer-f00001'] = makeRecipe('saved', {
+          base: { source: 'roll', rgb: [0.5, 0.5, 0.5] },
+        });
+        const user = await startPicking();
+        click();
+        await screen.findByText(picked);
+        expectMovedBy(1.6);
+
+        await user.click(screen.getByRole('button', { name: 'Use the roll’s base' }));
+        await screen.findByText(/This frame follows the roll’s film base again/);
+        expectMovedBy(1);
+        await waitFor(
+          () => expect(baseOf(lastSaved())).toEqual({ source: 'roll', rgb: [0.5, 0.5, 0.5] }),
+          { timeout: SAVE_DELAY_MS * 4 },
+        );
+        await user.click(screen.getByRole('button', { name: 'Undo' }));
+        await waitFor(() => expectMovedBy(1.6));
+        await user.click(screen.getByRole('button', { name: 'Redo' }));
+        await waitFor(() => expectMovedBy(1));
+      });
+
+      it('moves the undo and redo steps that follow the roll with a new default', async () => {
+        state.rollBase = [0.5, 0.5, 0.5];
+        state.recipes['summer-f00001'] = makeRecipe('saved', {
+          base: { source: 'roll', rgb: [0.5, 0.5, 0.5] },
+        });
+        const user = await startPicking();
+        click();
+        await screen.findByText(picked);
+        await user.click(screen.getByRole('button', { name: 'Use as the roll’s default' }));
+        await screen.findByText(/is now the roll’s default/);
+        // The open frame has its own base and stays as it is.
+        expectMovedBy(1.6);
+
+        // The step from before the pick follows the roll: it has the new base's points now.
+        await user.click(screen.getByRole('button', { name: 'Undo' }));
+        await waitFor(() =>
+          expect(
+            screen.getByText('Following the roll’s film base.', { exact: false }),
+          ).toBeInTheDocument(),
+        );
+        expectMovedBy(1.6);
+        await user.click(screen.getByRole('button', { name: 'Redo' }));
+        await waitFor(() => expect(screen.getByText('Picked on this frame.')).toBeInTheDocument());
+        expectMovedBy(1.6);
+      });
+
+      it('keeps the controls off while a pick is answered', async () => {
+        const sample = deferred<[number, number, number]>();
+        ipc.developSampleBase.mockImplementationOnce(() => sample.promise);
+        await startPicking();
+        click();
+        await waitFor(() => expect(pickButton()).toBeDisabled());
+        expect(screen.getByRole('slider', { name: 'Contrast' })).toHaveAttribute('data-disabled');
+        // Nor does a second click pick again.
+        click();
+        expect(ipc.developSampleBase).toHaveBeenCalledTimes(1);
+        await act(async () => sample.resolve([0.8, 0.5, 0.3]));
+        await screen.findByText(picked);
+        expect(pickButton()).toBeEnabled();
+      });
+
+      it('applies the pick to the recipe as it is by then, not as it was at the click', async () => {
+        const sample = deferred<[number, number, number]>();
+        ipc.developSampleBase.mockImplementationOnce(() => sample.promise);
+        const first = deferred<never>();
+        state.rollBase = [0.1, 0.1, 0.1];
+        state.rollBaseConfidence = 0.2;
+        await startPicking();
+        ipc.recipeChangeBase.mockImplementationOnce(() => first.promise);
+        click();
+        await act(async () => sample.resolve([0.8, 0.5, 0.3]));
+        await waitFor(() => expect(ipc.recipeChangeBase).toHaveBeenCalledTimes(1));
+
+        // An import gives the roll a surer base while the answer is on its way: read again.
+        state.recipes['summer-f00001'] = makeRecipe('saved', {
+          base: { source: 'roll', rgb: [0.4, 0.4, 0.4] },
+          invert: { black: [0.7, 0.2, 0.3], white: [1.5, 0.8, 0.7] },
+        });
+        state.rollBase = [0.4, 0.4, 0.4];
+        state.rollBaseConfidence = 0.9;
+        state.rolls = state.rolls.map((r) => ({
+          ...r,
+          film_base_rgb: [0.4, 0.4, 0.4],
+          film_base_confidence: 0.9,
+        }));
+        act(() => useLibraryStore.setState({ rolls: state.rolls }));
+        await waitFor(() => expect(level('Black point, red')).toBeCloseTo(0.7, 6));
+
+        // The answer for the old recipe is not used.
+        await act(async () => first.resolve(makeRecipe('old') as never));
+        await screen.findByText(picked);
+        expect(level('Black point, red')).toBeCloseTo(0.7 + Math.log10(0.8 / 0.4), 6);
+      });
+
+      it('drops the answer to a pick once another frame is open', async () => {
+        for (const late of ['the sample', 'the moved recipe']) {
+          const answer = deferred<never>();
+          const command = late === 'the sample' ? ipc.developSampleBase : ipc.recipeChangeBase;
+          command.mockImplementationOnce(() => answer.promise);
+          const user = await startPicking();
+          click();
+          await waitFor(() => expect(command).toHaveBeenCalled());
+          await user.keyboard(']');
+          await canvasNamed('Frame 2');
+          await act(async () =>
+            answer.resolve(
+              (late === 'the sample'
+                ? [0.8, 0.5, 0.3]
+                : makeRecipe('late', {
+                    base: { source: 'manual', rgb: [0.8, 0.5, 0.3] },
+                  })) as never,
+            ),
+          );
+          await new Promise((r) => setTimeout(r, SAVE_DELAY_MS * 2));
+          expect(state.saved).toEqual([]);
+          expect(screen.queryByText('Picked on this frame.')).not.toBeInTheDocument();
+          expect(screen.queryByText(picked)).not.toBeInTheDocument();
+          expect(pickButton()).toBeEnabled();
+          cleanup();
+          command.mockClear();
+        }
+      });
+
+      it('drops a late “Use the roll’s base” once another frame is open', async () => {
+        state.recipes['summer-f00001'] = makeRecipe('saved', {
+          base: { source: 'manual', rgb: [0.3, 0.3, 0.3] },
+        });
+        const answer = deferred<never>();
+        const user = userEvent.setup();
+        openLibrary();
+        open(1);
+        render(<DevelopView />);
+        await canvas();
+        // The automatic recipe moved to the picked base, asked for as the frame opens.
+        await waitFor(() => expect(ipc.recipeChangeBase).toHaveBeenCalledTimes(1));
+        ipc.recipeChangeBase.mockImplementationOnce(() => answer.promise);
+        await user.click(screen.getByRole('button', { name: 'Use the roll’s base' }));
+        await user.keyboard(']');
+        await canvasNamed('Frame 2');
+        await act(async () => answer.resolve(makeRecipe('late') as never));
+        await new Promise((r) => setTimeout(r, SAVE_DELAY_MS * 2));
+        expect(state.saved).toEqual([]);
+        expect(screen.queryByText(/follows the roll’s film base again/)).not.toBeInTheDocument();
+      });
+
+      it('says when the roll’s base could not be used, and changes nothing', async () => {
+        state.recipes['summer-f00001'] = makeRecipe('saved', {
+          base: { source: 'manual', rgb: [0.3, 0.3, 0.3] },
+        });
+        const user = userEvent.setup();
+        openLibrary();
+        open(1);
+        render(<DevelopView />);
+        await canvas();
+        await waitFor(() => expect(ipc.recipeChangeBase).toHaveBeenCalledTimes(1));
+        ipc.recipeChangeBase.mockRejectedValueOnce(new Error('The frame is gone.'));
+        await user.click(screen.getByRole('button', { name: 'Use the roll’s base' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+          'The roll’s film base could not be used: The frame is gone.',
+        );
+        expect(screen.getByText('Picked on this frame.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
       });
     });
 

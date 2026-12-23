@@ -68,7 +68,7 @@ fn require_rgb(image: &ImageF32) -> Result<(), AppError> {
 }
 
 /// Density of a transmittance. A sample that is not finite counts as the film base (density 0).
-fn density(transmittance: f32) -> f32 {
+pub(crate) fn density(transmittance: f32) -> f32 {
     let t = if transmittance.is_finite() {
         transmittance.max(TRANSMITTANCE_FLOOR)
     } else {
@@ -179,7 +179,8 @@ fn sample_step(image: &ImageF32) -> usize {
 
 /// Estimates the black and white points of a normalized scan: per channel, the densities at the
 /// `low_percent` and `high_percent` percentiles. Pass the cropped frame, not the rebate, which
-/// would otherwise pull the black point down. The result is within the Recipe's ranges.
+/// would otherwise pull the black point down. Samples that are not finite are left out, which is
+/// how the unlit carrier is ([`crate::unlit_edges`]). The result is within the Recipe's ranges.
 pub fn auto_levels(
     image: &ImageF32,
     low_percent: f32,

@@ -9,12 +9,6 @@ use super::{not_found, parse_col, NOW};
 use crate::db::db_error;
 use crate::Catalog;
 
-/// True when `recipe` still has the default base and points: nothing was ever fitted to it.
-fn never_fitted(recipe: &Recipe) -> bool {
-    let default = Recipe::default();
-    recipe.base == default.base && recipe.invert == default.invert
-}
-
 /// Writes one recipe and stamps the frame's `edited_at`, inside the caller's transaction.
 fn save_in(tx: &Transaction<'_>, frame: FrameId, recipe: &Recipe) -> Result<(), AppError> {
     let json = serde_json::to_string(recipe).map_err(|err| {
@@ -58,15 +52,25 @@ fn update_in(tx: &Transaction<'_>, frame: FrameId, recipe: &Recipe) -> Result<()
     Ok(())
 }
 
+/// What [`move_recipes_to_base`] did besides moving points.
+#[derive(Default)]
+pub(super) struct Moved {
+    /// The frames whose recipe could not be read (made by a newer version), with the reason.
+    pub(super) skipped: Vec<(FrameId, AppError)>,
+    /// With no `from`: the bases recipes were moved from, each once.
+    pub(super) from: Vec<[f32; 3]>,
+}
+
 /// Moves the black and white points of every frame of `roll` that takes its base from the roll, as
-/// the roll's base goes from `from` to `to` (ADR 0024), inside the caller's transaction. A recipe
-/// that cannot be read (made by a newer version) is left as it is and returned with the reason.
+/// the roll's base goes from `from` to `to` (ADR 0024), inside the caller's transaction. With no
+/// `from` (the roll had no base) each recipe is moved from the base it carries, which it was shown
+/// on, unless nothing was ever fitted to it (ADR 0026).
 pub(super) fn move_recipes_to_base(
     tx: &Transaction<'_>,
     roll: RollId,
-    from: [f32; 3],
+    from: Option<[f32; 3]>,
     to: [f32; 3],
-) -> Result<Vec<(FrameId, AppError)>, AppError> {
+) -> Result<Moved, AppError> {
     let stored: Vec<(FrameId, String)> = tx
         .prepare(
             "SELECT recipe.frame_id, recipe.json FROM recipe
@@ -79,30 +83,40 @@ pub(super) fn move_recipes_to_base(
         .map_err(db_error)?
         .collect::<Result<_, _>>()
         .map_err(db_error)?;
-    let mut skipped = Vec::new();
+    let mut moved = Moved::default();
     for (frame, json) in stored {
         match migrate(&json) {
             Ok(mut recipe) if recipe.base.source == BaseSource::Roll => {
-                recipe.move_to_base(from, to);
+                match from {
+                    Some(from) => recipe.move_to_base(from, to),
+                    None if recipe.never_fitted() || recipe.base.rgb == to => continue,
+                    None => {
+                        let own = recipe.base.rgb;
+                        if !moved.from.contains(&own) {
+                            moved.from.push(own);
+                        }
+                        recipe.move_to_base(own, to);
+                    }
+                }
                 update_in(tx, frame, &recipe)?;
             }
             // A base sampled for the frame itself does not change with the roll's.
             Ok(_) => {}
-            Err(err) => skipped.push((frame, err)),
+            Err(err) => moved.skipped.push((frame, err)),
         }
     }
-    Ok(skipped)
+    Ok(moved)
 }
 
 impl Catalog {
-    /// Moves a recipe that is still fitted to a film base the roll has since replaced, as the
-    /// stored recipes of the roll were moved; true when it did. For a recipe that comes from
-    /// outside the catalog: an open edit, an undo step or a preset. A recipe with a base of its
-    /// own, or fitted to any other base, is left alone, and so is one with the default base and
-    /// points, which were never fitted (an all-black frame can give the roll that same base as a
-    /// guess). Only the writer knows what was replaced.
+    /// Moves a recipe that is still fitted to a film base the roll has since replaced (by a surer
+    /// measurement or by hand), as the stored recipes of the roll were moved; true when it did. For
+    /// a recipe that comes from outside the catalog: an open edit, an undo step or a preset. A
+    /// recipe with a base of its own, or fitted to any other base, is left alone, and so is one
+    /// with the default base and points, which were never fitted (an all-black frame can give the
+    /// roll that same base as a guess). Only the writer knows what was replaced.
     pub fn follow_replaced_base(&self, roll: RollId, recipe: &mut Recipe) -> bool {
-        if recipe.base.source != BaseSource::Roll || never_fitted(recipe) {
+        if recipe.base.source != BaseSource::Roll || recipe.never_fitted() {
             return false;
         }
         let Some((from, to)) = self.replaced_bases.replacement(roll, recipe.base.rgb) else {
@@ -120,7 +134,7 @@ impl Catalog {
     /// that comes from outside the catalog or goes to the screen; true when it was moved.
     pub fn follow_roll_base(&self, roll: RollId, recipe: &mut Recipe) -> Result<bool, AppError> {
         let moved = self.follow_replaced_base(roll, recipe);
-        if recipe.base.source == BaseSource::Roll && !never_fitted(recipe) {
+        if recipe.base.source == BaseSource::Roll && !recipe.never_fitted() {
             if let Some(rgb) = self.get_roll(roll)?.film_base_rgb {
                 recipe.base.rgb = rgb.map(|v| v.clamp(BASE_MIN, BASE_MAX));
             }

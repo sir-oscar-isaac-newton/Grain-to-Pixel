@@ -36,7 +36,7 @@ pub use frontier::{
     frontier_code, frontier_curve, FrontierParams, FRONTIER_GAMMA, FRONTIER_PIVOT,
     FRONTIER_SATURATION, FRONTIER_SLOPE, GAMMA_RANGE, PIVOT_RANGE, SATURATION_RANGE, SLOPE_RANGE,
 };
-pub use geometry::{apply_geometry, output_size};
+pub use geometry::{apply_geometry, crop_edges, output_size};
 pub use look::{
     film_log_code, film_log_curve, gen5_decode, gen5_encode, look_values, range_stops, srgb_decode,
     LookValues, CURVE_TOLERANCE, FILM_GAMMA, GEN5_A, GEN5_B, GEN5_C, GEN5_D, GEN5_E, GEN5_LIN_CUT,

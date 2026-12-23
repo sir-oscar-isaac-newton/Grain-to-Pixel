@@ -7,7 +7,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use gtp_core::recipe::{Crop, OutputSpace};
-use gtp_core::{AppError, ErrorCode};
+use gtp_core::{AppError, ErrorCode, FrameKind};
 use gtp_ingest::{CancelToken, RollPreview, ScannerSource};
 use gtp_io::{encode_jpeg_bytes, to_f32_linear, Tiff16};
 use serde::Serialize;
@@ -63,6 +63,7 @@ pub fn make_preview(preview: &RollPreview) -> Result<RollPreviewImage, AppError>
         film_base_trusted: false,
         light: None,
         full_long_edge: None,
+        kind: FrameKind::ScanRgbIr,
     };
     // The automatic recipe over the whole strip: its base and levels, but no crop (the strip is the
     // whole roll, rebate and all).

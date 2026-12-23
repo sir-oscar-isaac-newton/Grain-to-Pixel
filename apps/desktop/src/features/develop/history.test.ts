@@ -20,6 +20,29 @@ describe('EditHistory', () => {
     expect(h.undo(0)).toBeNull();
   });
 
+  it('puts other recipes in the place of the undo and redo steps', () => {
+    const h = new EditHistory<number>();
+    h.record(0, 1, false);
+    h.record(1, 2, false);
+    h.record(2, 3, false);
+    expect(h.undo(3)).toBe(2);
+    expect([...h.steps].sort()).toEqual([0, 1, 3]);
+    h.replaceSteps((step) => step + 10);
+    expect(h.depth).toBe(2);
+    expect(h.redo(2)).toBe(13);
+    expect(h.undo(13)).toBe(2);
+    expect(h.undo(2)).toBe(11);
+    expect(h.undo(11)).toBe(10);
+  });
+
+  it('does not let a reset fold into a step from before the steps were replaced', () => {
+    const h = new EditHistory<{ a: number }>(HISTORY_LIMIT, () => 0);
+    h.record({ a: 0 }, { a: 1 }, false);
+    h.replaceSteps((step) => step);
+    h.record({ a: 1 }, { a: 0 }, false, true);
+    expect(h.depth).toBe(2);
+  });
+
   it('folds a drag and its release into one step that goes back to before the first update', () => {
     const h = new EditHistory<number>();
     expect(h.record(0, 1, true)).toBe(false);

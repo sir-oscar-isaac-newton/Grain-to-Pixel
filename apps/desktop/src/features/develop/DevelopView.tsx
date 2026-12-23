@@ -9,6 +9,7 @@ import {
   developSampleLevels,
   developSampleNeutral,
   frameGet,
+  recipeChangeBase,
   recipeMergeFields,
   recipeSave,
   rollSetFilmBase,
@@ -64,7 +65,6 @@ import {
   colourOf,
   levelsIn,
   triple,
-  withBase,
   withFittedBase,
   geometryOf,
   withColour,
@@ -73,6 +73,7 @@ import {
   withAutoLevels,
   withLevels,
   isBlackAndWhite,
+  type BaseSetting,
 } from './recipe-parts';
 import { useCompare } from './use-compare';
 import { useDetail, type FullSize } from './use-detail';
@@ -295,7 +296,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   const summary = frames.frameAt(frame.index);
   // An import may give the roll a better film base while this frame is open. Its saved points are
   // then moved with the base (ADR 0024), so the frame is read again. The store's rolls follow the
-  // library's changes; a base picked by hand moves nothing.
+  // library's changes; a base set by hand is set from this view, which moves what it holds itself.
   const rollId = summary?.id === frame.id ? summary.roll_id : null;
   const roll = useLibraryStore((s) => s.rolls.find((r) => r.id === rollId));
   const measuredBase =
@@ -334,6 +335,54 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   const setAnswer = (next: Recipe) => {
     if (onScreen.current === frame.id) setRecipe(next);
   };
+  // The recipe as it is now, for what is applied to it once an answer has come.
+  const newest = useRef(recipe);
+  newest.current = recipe;
+
+  /**
+   * Puts the open edit on another film base, its black and white points moved with it so that the
+   * picture stays the same, as one undo step. An edit that changed while the answer was on its way
+   * is asked for again, so nothing is lost. False when the frame is no longer open.
+   */
+  const changeBase = async (base: BaseSetting): Promise<boolean> => {
+    for (;;) {
+      const held = newest.current;
+      if (!held || onScreen.current !== frame.id) return false;
+      const moved = await recipeChangeBase(frame.id, held, base);
+      if (newest.current !== held) continue;
+      setAnswer(moved);
+      return onScreen.current === frame.id;
+    }
+  };
+
+  // The automatic recipe is fitted to the roll's base. A single level of a frame with a picked base
+  // is reset to it on that base, asked for ahead so that the reset is immediate.
+  const [onPicked, setOnPicked] = useState<{ auto: Recipe; base: string; recipe: Recipe } | null>(
+    null,
+  );
+  const pickedKey = recipe ? (pickedBase(recipe)?.join(' ') ?? null) : null;
+  useEffect(() => {
+    const held = newest.current;
+    if (!auto || !held || pickedKey === null) return;
+    let alive = true;
+    recipeChangeBase(frame.id, auto, baseOf(held)).then(
+      (moved) => {
+        if (alive) setOnPicked({ auto, base: pickedKey, recipe: moved });
+      },
+      () => {
+        // The reset of a single level then stays off.
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [frame.id, auto, pickedKey]);
+  const levelAuto =
+    pickedKey === null
+      ? auto
+      : onPicked?.auto === auto && onPicked.base === pickedKey
+        ? onPicked.recipe
+        : null;
 
   /** A region of the shown picture as the sample commands take it (see pick-geometry.ts). */
   const toFrame = (region: Fractions, recipe: Recipe): Fractions | null =>
@@ -341,17 +390,22 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
 
   /** A click or box on the whole scan: the film base of this frame becomes what is under it. */
   const picked = async (region: Fractions) => {
-    if (!recipe || !scan) return;
+    // One pick at a time: the picture stays up while the answer is on its way.
+    if (!recipe || !scan || working) return;
+    setWorking(true);
     try {
       const rgb = await developSampleBase(frame.id, regionToScan(region, geometryOf(recipe), scan));
-      setAnswer(withBase(recipe, { source: 'manual', rgb: triple(rgb, 1) }));
+      if (!(await changeBase({ source: 'manual', rgb: triple(rgb, 1) }))) return;
       setPick(null);
       setNotice({ tone: 'info', text: t('develop.base.picked') });
     } catch (error) {
+      if (onScreen.current !== frame.id) return;
       setNotice({
         tone: 'error',
         text: t('develop.base.pickFailed', { message: messageOf(error) }),
       });
+    } finally {
+      setWorking(false);
     }
   };
   /** A click or box on the frame: the colour axes are set so that what is under it is grey. */
@@ -446,6 +500,24 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
     }
   };
 
+  /** Puts a frame with a picked base back on the roll's, with the picture as it was. */
+  const followRollBase = async () => {
+    if (!recipe) return;
+    setWorking(true);
+    try {
+      if (!(await changeBase({ source: 'roll', rgb: baseOf(recipe).rgb }))) return;
+      setNotice({ tone: 'info', text: t('develop.base.rollBaseUsed') });
+    } catch (error) {
+      if (onScreen.current !== frame.id) return;
+      setNotice({
+        tone: 'error',
+        text: t('develop.base.useRollFailed', { message: messageOf(error) }),
+      });
+    } finally {
+      setWorking(false);
+    }
+  };
+
   /** Makes this frame's picked base the roll's, which the frames that follow the roll then use. */
   const makeRollDefault = async () => {
     if (!recipe) return;
@@ -454,7 +526,17 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
       const rollId =
         summary?.id === frame.id ? summary.roll_id : (await frameGet(frame.id)).roll_id;
       await rollSetFilmBase(rollId, baseOf(recipe).rgb);
+      // The frames that follow the roll were moved with its base; so are this frame's undo and redo
+      // steps that follow it. One that cannot be moved here is moved when it is shown or saved.
+      if (onScreen.current === frame.id) {
+        await develop.moveHistory((step) =>
+          baseOf(step).source === 'roll'
+            ? recipeChangeBase(frame.id, step, baseOf(step)).catch(() => step)
+            : Promise.resolve(step),
+        );
+      }
       await develop.refresh();
+      refreshReference();
       setNotice({ tone: 'info', text: t('develop.base.rollDefaultSet') });
     } catch (error) {
       setNotice({
@@ -530,8 +612,6 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   // The keys of the view (the user's own, from the settings). Typing in a field is left alone, and
   // so is anything while a dialog is open: its keys are the dialog's.
   const keyMap = useKeyMap();
-  const newest = useRef(recipe);
-  newest.current = recipe;
   const repeating = useRef(false);
   useEffect(() => {
     /** A colour key moves its slider; holding it repeats with a lighter preview. */
@@ -962,6 +1042,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
               <BaseInvertPanel
                 recipe={recipe}
                 auto={auto}
+                levelAuto={levelAuto}
                 rollBase={info?.roll_base ? triple(info.roll_base, 1) : null}
                 rollBaseConfidence={info?.roll_base_confidence ?? null}
                 readOnly={readOnly}
@@ -971,6 +1052,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                 onPickChange={setPick}
                 onChange={(next, options) => setRecipe(next, options)}
                 onAutoLevels={() => void autoLevels()}
+                onUseRollBase={() => void followRollBase()}
                 onUseAsRollDefault={() => void makeRollDefault()}
               />
               {info?.has_ir && (

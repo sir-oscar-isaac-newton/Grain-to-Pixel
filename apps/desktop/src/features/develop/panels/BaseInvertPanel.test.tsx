@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { expectNoA11yViolations } from '../../../test-support';
 import { makeRecipe } from '../../library/fake-ipc';
-import { baseOf, levelsOf } from '../recipe-parts';
+import { levelsOf } from '../recipe-parts';
 import { BaseInvertPanel } from './BaseInvertPanel';
 
 type Props = Parameters<typeof BaseInvertPanel>[0];
@@ -13,6 +13,7 @@ function setup(over: Partial<Props> = {}) {
     onPickChange: vi.fn(),
     onChange: vi.fn(),
     onAutoLevels: vi.fn(),
+    onUseRollBase: vi.fn(),
     onUseAsRollDefault: vi.fn(),
   };
   const props: Props = {
@@ -91,7 +92,7 @@ describe('BaseInvertPanel', () => {
       expect(screen.queryByText('Preparing the whole scan…')).not.toBeInTheDocument();
     });
 
-    it('goes back to the roll’s base, keeping the picked values, only when one was picked', async () => {
+    it('asks for the roll’s base, only when one was picked on the frame', async () => {
       const user = userEvent.setup();
       const { props, mocks, rerender } = setup();
       expect(screen.getByRole('button', { name: 'Use the roll’s base' })).toBeDisabled();
@@ -99,19 +100,9 @@ describe('BaseInvertPanel', () => {
 
       rerender(<BaseInvertPanel {...props} recipe={manual} />);
       await user.click(screen.getByRole('button', { name: 'Use the roll’s base' }));
-      expect(mocks.onChange).toHaveBeenCalledTimes(1);
-      const [recipe, options] = mocks.onChange.mock.calls[0] ?? [];
-      expect(baseOf(recipe)).toEqual({ source: 'roll', rgb: [0.8, 0.5, 0.3] });
-      expect(options).toEqual({ dragging: false });
-    });
-
-    it('writes the roll’s base into the recipe, so its points say what they are shown on', async () => {
-      const user = userEvent.setup();
-      const { mocks } = setup({ recipe: manual, rollBase: [0.9, 0.6, 0.4] });
-      await user.click(screen.getByRole('button', { name: 'Use the roll’s base' }));
-      const [recipe] = mocks.onChange.mock.calls[0] ?? [];
-      expect(baseOf(recipe)).toEqual({ source: 'roll', rgb: [0.9, 0.6, 0.4] });
-      expect(levelsOf(recipe)).toEqual(levelsOf(manual));
+      expect(mocks.onUseRollBase).toHaveBeenCalledTimes(1);
+      // The points move with the base, which the view does: nothing is changed here.
+      expect(mocks.onChange).not.toHaveBeenCalled();
     });
 
     it('makes the picked base the roll’s default', async () => {
@@ -204,6 +195,28 @@ describe('BaseInvertPanel', () => {
       const { mocks } = setup();
       await user.click(screen.getByRole('button', { name: 'Re-run auto levels' }));
       expect(mocks.onAutoLevels).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('resetting one level', () => {
+    const auto = makeRecipe('auto', { invert: { black: [0.05, 0, 0], white: [1, 1, 1] } });
+    const onBase = makeRecipe('auto', { invert: { black: [-0.25, 0, 0], white: [1, 1, 1] } });
+
+    it('takes the automatic value on the frame’s own base', async () => {
+      const user = userEvent.setup();
+      const { mocks } = setup({ recipe: manual, auto, levelAuto: onBase });
+      screen.getByRole('slider', { name: 'Black point, red' }).focus();
+      await user.keyboard('{Delete}');
+      const [recipe] = mocks.onChange.mock.calls[0] ?? [];
+      expect(levelsOf(recipe).black[0]).toBe(-0.25);
+    });
+
+    it('is off until that value is known', async () => {
+      const user = userEvent.setup();
+      const { mocks } = setup({ recipe: manual, auto, levelAuto: null });
+      screen.getByRole('slider', { name: 'Black point, red' }).focus();
+      await user.keyboard('{Delete}');
+      expect(mocks.onChange).not.toHaveBeenCalled();
     });
   });
 

@@ -1,9 +1,17 @@
-//! Moving the black and white points from one film base to another, so that a frame whose roll got
-//! a better base keeps its picture (ADR 0024).
+//! Moving the black and white points from one film base to another, so that a frame keeps its
+//! picture when its film base changes: a better base for its roll (ADR 0024) or one set by hand
+//! (ADR 0026).
 
 use super::{Recipe, BASE_MAX, BASE_MIN, INVERT_MAX, INVERT_MIN};
 
 impl Recipe {
+    /// Whether this recipe has the default base and points, so they were never fitted to a scan
+    /// and say nothing about the base it is shown on.
+    pub fn never_fitted(&self) -> bool {
+        let default = Recipe::default();
+        self.base == default.base && self.invert == default.invert
+    }
+
     /// Moves the black and white points from the film base `from`, which they were fitted to, to
     /// the film base `to`, so that the picture stays the same, and records `to` as the recipe's
     /// base. Whether the recipe should follow (its base comes from the roll) is for the caller.
@@ -132,6 +140,18 @@ mod tests {
         let mut r = levels([0.1; 3], [1.0; 3], None);
         r.move_to_base([BASE_MAX; 3], [1e9; 3]);
         assert_eq!((r.invert.black, r.invert.white), ([0.1; 3], [1.0; 3]));
+    }
+
+    #[test]
+    fn only_the_default_base_and_points_were_never_fitted() {
+        let mut r = Recipe::default();
+        r.tone.contrast = 10.0;
+        assert!(r.never_fitted());
+        r.base.source = crate::recipe::BaseSource::Manual;
+        assert!(!r.never_fitted());
+        let mut r = Recipe::default();
+        r.invert.white[2] = 1.5;
+        assert!(!r.never_fitted());
     }
 
     #[test]

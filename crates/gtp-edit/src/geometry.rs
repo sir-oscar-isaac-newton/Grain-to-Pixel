@@ -16,7 +16,7 @@
 //! Taps that fall outside the image repeat its edge pixels, and results are limited to be at
 //! least 0 (bicubic can overshoot).
 
-use gtp_core::recipe::Geometry;
+use gtp_core::recipe::{Crop, Geometry};
 use gtp_core::{AppError, ErrorCode, ImageF32};
 use rayon::prelude::*;
 
@@ -44,6 +44,18 @@ struct Plan {
     rotation: Option<(f64, f64)>,
 }
 
+/// The pixel columns and rows `[left, top, right, bottom]` that `crop` cuts out of an image of
+/// `width` by `height` pixels; right and bottom are one past the last.
+pub fn crop_edges(width: u32, height: u32, crop: &Crop) -> [usize; 4] {
+    let (w, h) = (f64::from(width), f64::from(height));
+    let edge =
+        |fraction: f32, size: f64| (f64::from(fraction) * size).round().clamp(0.0, size) as usize;
+    let (x0, y0) = (edge(crop.x, w), edge(crop.y, h));
+    let x1 = edge(crop.x + crop.w, w).max(x0);
+    let y1 = edge(crop.y + crop.h, h).max(y0);
+    [x0, y0, x1, y1]
+}
+
 fn plan(width: u32, height: u32, geometry: &Geometry) -> Result<Plan, AppError> {
     let crop = geometry.crop;
     let fractions = [crop.x, crop.y, crop.w, crop.h];
@@ -53,12 +65,7 @@ fn plan(width: u32, height: u32, geometry: &Geometry) -> Result<Plan, AppError> 
             format!("{crop:?}, angle {}", geometry.angle_deg),
         ));
     }
-    let (w, h) = (f64::from(width), f64::from(height));
-    let edge =
-        |fraction: f32, size: f64| (f64::from(fraction) * size).round().clamp(0.0, size) as usize;
-    let (x0, y0) = (edge(crop.x, w), edge(crop.y, h));
-    let x1 = edge(crop.x + crop.w, w).max(x0);
-    let y1 = edge(crop.y + crop.h, h).max(y0);
+    let [x0, y0, x1, y1] = crop_edges(width, height, &crop);
     let (crop_w, crop_h) = (x1 - x0, y1 - y0);
     if crop_w == 0 || crop_h == 0 {
         return Err(invalid(

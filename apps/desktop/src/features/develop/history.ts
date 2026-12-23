@@ -40,6 +40,21 @@ export class EditHistory<T> {
     return this.past.length;
   }
 
+  /** Every recipe undo and redo can go to, in no particular order. */
+  get steps(): T[] {
+    return [...this.past, ...this.future];
+  }
+
+  /**
+   * Puts `next(step)` in the place of each of those, for a change under the history (the roll's
+   * film base set by hand). A later reset does not fold into a step recorded before.
+   */
+  replaceSteps(next: (step: T) => T): void {
+    this.past = this.past.map(next);
+    this.future = this.future.map(next);
+    this.last = null;
+  }
+
   /**
    * Notes that `before` became `after`. While `dragging` nothing is a step yet: the first update
    * remembers `before`. The release (`dragging` false) closes the step with the recipe from before

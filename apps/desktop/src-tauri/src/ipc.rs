@@ -73,6 +73,7 @@ pub fn builder<R: tauri::Runtime>() -> Builder<R> {
             commands::develop::recipe_apply_to,
             commands::develop::recipe_apply_values_to,
             commands::develop::recipe_merge_fields,
+            commands::develop::recipe_change_base,
             commands::tags::tag_list,
             commands::tags::roll_tags,
             commands::tags::frames_own_tags,

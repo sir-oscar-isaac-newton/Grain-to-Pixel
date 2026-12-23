@@ -670,12 +670,176 @@ fn replacing_a_guess_moves_the_frames_that_follow_the_roll_and_marks_none_edited
     assert_eq!(cat.get_frame(plain).unwrap().edited_at, None);
     assert_eq!(cat.get_frame(edited).unwrap().edited_at, edited_at);
 
-    // Setting the base by hand moves nothing.
+    // Writing the whole roll (its name, stock or frame size) moves nothing, also when the base in
+    // it differs: only a base set by hand through its own method does.
     let mut by_hand = cat.get_roll(r.id).unwrap();
     by_hand.film_base_rgb = Some([0.4, 0.4, 0.4]);
     by_hand.film_base_confidence = None;
     cat.update_roll(&by_hand).unwrap();
     assert_moved_by_one(levels(&cat, plain), new, "after a hand-set base");
+}
+
+#[test]
+fn a_base_set_by_hand_moves_the_followers_and_marks_none_edited() {
+    use gtp_core::recipe::BaseSource;
+    let dir = TempDir::new("base-by-hand");
+    let mut cat = Catalog::open(&dir.db()).unwrap();
+    let r = cat.insert_roll(&roll("R")).unwrap();
+    let other = cat.insert_roll(&roll("Other")).unwrap();
+    let (old, new) = ([0.08, 0.05, 0.03], [0.8, 0.5, 0.3]);
+    for id in [r.id, other.id] {
+        cat.improve_roll_film_base(id, old, Some(0.9)).unwrap();
+    }
+    let add = |cat: &mut Catalog, roll: RollId, recipe: &Recipe| {
+        cat.insert_imported_frame(&frame(roll, 1), &[], recipe)
+            .unwrap()
+            .id
+    };
+    let plain = add(&mut cat, r.id, &fitted_to(old));
+    let edited = add(&mut cat, r.id, &fitted_to(old));
+    cat.save_recipe(edited, &fitted_to(old)).unwrap();
+    let mut own = fitted_to(old);
+    own.base.source = BaseSource::Manual;
+    let manual = add(&mut cat, r.id, &own);
+    let elsewhere = add(&mut cat, other.id, &fitted_to(old));
+    let newer = add(&mut cat, r.id, &fitted_to(old));
+    Connection::open(dir.db())
+        .unwrap()
+        .execute(
+            "UPDATE recipe SET schema_v = 99, json = ?2 WHERE frame_id = ?1",
+            [newer.to_string(), r#"{"v":99}"#.to_owned()],
+        )
+        .unwrap();
+    let edited_at = cat.get_frame(edited).unwrap().edited_at;
+    assert!(edited_at.is_some());
+
+    // Also a confident base gives way to one set by hand.
+    let (got, skipped) = cat.set_roll_film_base_by_hand(r.id, Some(new)).unwrap();
+    assert_eq!(
+        (got.film_base_rgb, got.film_base_confidence),
+        (Some(new), None)
+    );
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].0, newer);
+    assert_moved_by_one(levels(&cat, plain), new, "unedited");
+    assert_moved_by_one(levels(&cat, edited), new, "edited");
+    assert_eq!(cat.load_recipe(manual).unwrap(), Some(own.clone()));
+    assert_eq!(cat.load_recipe(elsewhere).unwrap(), Some(fitted_to(old)));
+    assert_eq!(cat.get_frame(plain).unwrap().edited_at, None);
+    assert_eq!(cat.get_frame(edited).unwrap().edited_at, edited_at);
+    // The same base again moves nothing.
+    cat.set_roll_film_base_by_hand(r.id, Some(new)).unwrap();
+    assert_moved_by_one(levels(&cat, plain), new, "set again");
+
+    let err = cat
+        .set_roll_film_base_by_hand(r.id, Some([0.8, 0.0, 0.3]))
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    let err = cat
+        .set_roll_film_base_by_hand(RollId::new(), Some(new))
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn the_first_base_after_clearing_moves_each_follower_from_the_base_it_carries() {
+    use gtp_core::recipe::BaseSource;
+    let dir = TempDir::new("base-after-clear");
+    let mut cat = Catalog::open(&dir.db()).unwrap();
+    let r = cat.insert_roll(&roll("R")).unwrap();
+    let (old, behind, new) = ([0.08, 0.05, 0.03], [0.16, 0.1, 0.06], [0.8, 0.5, 0.3]);
+    cat.improve_roll_film_base(r.id, old, Some(0.9)).unwrap();
+    let add = |cat: &mut Catalog, recipe: &Recipe| {
+        cat.insert_imported_frame(&frame(r.id, 1), &[], recipe)
+            .unwrap()
+            .id
+    };
+    let plain = add(&mut cat, &fitted_to(old));
+    // Stored with a label that is not the roll's, as after a flat field.
+    let stale = add(&mut cat, &fitted_to(old));
+    cat.save_recipe(stale, &fitted_to(behind)).unwrap();
+    let never = add(&mut cat, &fitted_to(old));
+    cat.save_recipe(never, &Recipe::default()).unwrap();
+    let mut own = fitted_to(old);
+    own.base.source = BaseSource::Manual;
+    let manual = add(&mut cat, &own);
+
+    let (got, _) = cat.set_roll_film_base_by_hand(r.id, None).unwrap();
+    assert_eq!(got.film_base_rgb, None);
+    assert_eq!(
+        cat.load_recipe(plain).unwrap(),
+        Some(fitted_to(old)),
+        "cleared"
+    );
+    cat.set_roll_film_base_by_hand(r.id, Some(new)).unwrap();
+
+    let moved = |from: [f32; 3]| {
+        let mut r = fitted_to(from);
+        r.move_to_base(from, new);
+        Some(r)
+    };
+    assert_eq!(cat.load_recipe(plain).unwrap(), moved(old));
+    assert_eq!(cat.load_recipe(stale).unwrap(), moved(behind));
+    assert_eq!(cat.load_recipe(never).unwrap(), Some(Recipe::default()));
+    assert_eq!(cat.load_recipe(manual).unwrap(), Some(own));
+    assert_eq!(cat.get_frame(plain).unwrap().edited_at, None);
+
+    // What was held or analyzed on either base is moved in the same way.
+    for from in [old, behind] {
+        let mut held = fitted_to(from);
+        assert!(cat.follow_roll_base(r.id, &mut held).unwrap(), "{from:?}");
+        assert_eq!(Some(held), moved(from));
+    }
+    let late = add(&mut cat, &fitted_to(old));
+    assert_eq!(cat.load_recipe(late).unwrap(), moved(old), "inserted late");
+}
+
+#[test]
+fn a_recipe_held_over_a_hand_set_base_is_moved_and_a_base_set_back_leaves_it_alone() {
+    let dir = TempDir::new("base-by-hand-held");
+    let mut cat = Catalog::open(&dir.db()).unwrap();
+    let r = cat.insert_roll(&roll("R")).unwrap();
+    let (a, b) = ([0.08, 0.05, 0.03], [0.8, 0.5, 0.3]);
+    cat.set_roll_film_base_by_hand(r.id, Some(a)).unwrap();
+    let held_a = fitted_to(a);
+    cat.set_roll_film_base_by_hand(r.id, Some(b)).unwrap();
+    let mut got = held_a.clone();
+    assert!(cat.follow_roll_base(r.id, &mut got).unwrap(), "behind");
+    assert_moved_by_one(
+        (got.invert.black, got.invert.white, got.base.rgb),
+        b,
+        "A to B",
+    );
+    let held_b = got;
+
+    // Back to A: what was fitted to A is current again, what was fitted to B moves back.
+    cat.set_roll_film_base_by_hand(r.id, Some(a)).unwrap();
+    let mut got = held_a.clone();
+    assert!(!cat.follow_roll_base(r.id, &mut got).unwrap());
+    assert_eq!(got, held_a);
+    let mut got = held_b;
+    assert!(cat.follow_roll_base(r.id, &mut got).unwrap());
+    for c in 0..3 {
+        assert!((got.invert.black[c] - held_a.invert.black[c]).abs() < 1e-5);
+        assert!((got.invert.white[c] - held_a.invert.white[c]).abs() < 1e-5);
+    }
+    assert_eq!(got.base.rgb, a);
+}
+
+#[test]
+fn a_frame_analyzed_before_a_hand_set_base_is_stored_fitted_to_it() {
+    let dir = TempDir::new("base-by-hand-insert");
+    let mut cat = Catalog::open(&dir.db()).unwrap();
+    let r = cat.insert_roll(&roll("R")).unwrap();
+    let (old, new) = ([0.08, 0.05, 0.03], [0.8, 0.5, 0.3]);
+    cat.improve_roll_film_base(r.id, old, Some(0.9)).unwrap();
+    // An import analyzed its frame on `old`; the user sets the base before the insert.
+    cat.set_roll_film_base_by_hand(r.id, Some(new)).unwrap();
+    let late = cat
+        .insert_imported_frame(&frame(r.id, 1), &[], &fitted_to(old))
+        .unwrap()
+        .id;
+    assert_moved_by_one(levels(&cat, late), new, "inserted late");
 }
 
 #[test]

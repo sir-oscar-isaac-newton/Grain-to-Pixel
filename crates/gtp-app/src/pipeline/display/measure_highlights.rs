@@ -23,6 +23,7 @@ use super::against_export::strong_render;
 use super::*;
 use crate::pipeline::{analyze, render, PipelineInput, RenderTarget};
 use gtp_core::testing::synthetic::Pattern;
+use gtp_core::FrameKind;
 
 /// Oklab chroma below which the source colour has no hue worth measuring.
 const MIN_TRUE_CHROMA: f32 = 0.02;
@@ -266,6 +267,7 @@ fn measure_rules_on_real_renders() {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: FrameKind::ScanRgbIr,
         };
         let auto = analyze(&input).unwrap().auto_recipe;
         let target = RenderTarget::Preview {

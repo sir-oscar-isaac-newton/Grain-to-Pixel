@@ -32,9 +32,10 @@ export const commands = {
 	/**  All rolls, newest first. */
 	rollList: () => typedError<Roll_Serialize[], AppError_Serialize>(__TAURI_INVOKE("roll_list")),
 	/**
-	 *  Sets the roll's film base (three linear values above 0), or clears it with `null`. The frames
-	 *  that follow the roll's base look different now, so their thumbnails are regenerated in the
-	 *  background (a frame with a base picked by hand does not change).
+	 *  Sets the roll's film base (three linear values above 0), or clears it with `null`. The black and
+	 *  white points of the frames that follow the roll's base move with it, so they look the same; their
+	 *  thumbnails are still regenerated in the background, which covers frames with no saved recipe
+	 *  (a frame with a base picked by hand does not change).
 	 */
 	rollSetFilmBase: (id: RollId, base: [(number | null), (number | null), (number | null)] | null) => typedError<Roll_Serialize, AppError_Serialize>(__TAURI_INVOKE("roll_set_film_base", { id, base })),
 	/**
@@ -280,6 +281,12 @@ export const commands = {
 	 *  nothing: the Develop view applies a preset to the open edit with it.
 	 */
 	recipeMergeFields: (target: Recipe_Deserialize, source: Recipe_Deserialize, fields: RecipeField[]) => typedError<Recipe_Serialize, AppError_Serialize>(__TAURI_INVOKE("recipe_merge_fields", { target, source, fields })),
+	/**
+	 *  `recipe` on the film base `base`, with its black and white points moved from the base the frame
+	 *  is shown on, so it looks the same. A base from the roll is the roll's of now. Saves nothing: the
+	 *  Develop view makes the change one step of the open edit with it.
+	 */
+	recipeChangeBase: (frameId: FrameId, recipe: Recipe_Deserialize, base: Base_Deserialize) => typedError<Recipe_Serialize, AppError_Serialize>(__TAURI_INVOKE("recipe_change_base", { frameId, recipe, base })),
 	/**  All tags, in name order. */
 	tagList: () => typedError<Tag[], AppError_Serialize>(__TAURI_INVOKE("tag_list")),
 	/**  The tags of a roll, in name order. */

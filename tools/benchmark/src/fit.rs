@@ -15,7 +15,7 @@ use gtp_app::{
     LevelsPercentiles, PipelineInput, RenderTarget,
 };
 use gtp_core::recipe::{Crop, Invert};
-use gtp_core::{AppError, ErrorCode, FilmFormat, ImageF32, Look, Recipe};
+use gtp_core::{AppError, ErrorCode, FilmFormat, FrameKind, ImageF32, Look, Recipe};
 
 use crate::manifest::Manifest;
 use crate::register::{crop_resample, luma, register_oriented, Window};
@@ -131,6 +131,8 @@ struct FrameData {
     name: String,
     proxy: Arc<ImageF32>,
     base: [f32; 3],
+    /// How the frame was captured.
+    kind: FrameKind,
     /// Where the reference sits in our render of the whole capture.
     window: Window,
     reference: ImageF32,
@@ -161,6 +163,7 @@ impl FrameData {
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: self.kind,
         };
         let ours = srgb_floats(&render(&input, &recipe.clamped(), RenderTarget::Full)?)?;
         let ours = crop_resample(
@@ -283,6 +286,7 @@ pub fn run_with_budget(
                         film_base_trusted: false,
                         light: frame_light(pair, flat.as_ref()),
                         full_long_edge: None,
+                        kind: pair.kind(),
                     };
                     estimates.push(
                         analyze_with_levels(
@@ -317,6 +321,7 @@ pub fn run_with_budget(
             film_base_trusted: manifest.film_base.is_some(),
             light: frame_light(pair, flat.as_ref()),
             full_long_edge: None,
+            kind: pair.kind(),
         };
         let proxy = Arc::new(build_proxy(&input.rgb, FIT_PROXY_EDGE)?);
         let mut levels = Vec::new();
@@ -339,6 +344,7 @@ pub fn run_with_budget(
             film_base_trusted: false,
             light: None,
             full_long_edge: None,
+            kind: input.kind,
         };
         let full = srgb_floats(&render(&proxy_input, &neutral, RenderTarget::Full)?)?;
         let found = register_oriented(&luma(&full), &luma(&stored))
@@ -348,6 +354,7 @@ pub fn run_with_budget(
                 name: pair.name.clone(),
                 proxy,
                 base,
+                kind: input.kind,
                 window: registration.window,
                 reference: orientation.apply_image(&stored)?,
                 levels,
@@ -520,6 +527,7 @@ mod tests {
                 film_base_trusted: false,
                 light: None,
                 full_long_edge: None,
+                kind: FrameKind::ScanRgbIr,
             };
             let levels =
                 analyze_with_levels(&input, None, Look::Neutral, LevelsPercentiles::DEFAULT)

@@ -333,6 +333,7 @@ Machine: AMD Ryzen 5 5600X (6 cores, 12 threads), 32 GB, Windows 10, release bui
 
 Invocation: `cargo build --release -p gtp-benchmark`, then
 `target/release/benchmark report --manifest <file> --look neutral|frontier --balance off|roll_median`.
+The files are `manifest-flat.json` for the triplets and `manifest-ls50-all.json` for the scans (see P-41 below).
 
 Each run below uses the setting the app uses: no balance for camera triplets, and grey world per frame followed by the roll median for scans (`crates/gtp-app/src/services/import.rs`).
 
@@ -352,3 +353,80 @@ Decisions:
 3. The section 11 budget values stay unchanged, and the reference machine stays the 4-core/8 GB 2020-class laptop. The desktop numbers are recorded as measured. Still open before release: the run on the reference laptop, and the budgets not measured at all (cold start, idle memory, installer size, export encode and write, full-resolution dust removal, peak export memory, guided capture, colour switch, grid scrolling at 5,000 frames, search over 50,000 frames).
 
 Not part of Q-03, proposed as follow-ups: the three LS-50 frames that do not register under the Frontier look (Ek160 0002, V250D 0001, V250D 0004); triplet frame 15 under Frontier (20.8 against a median of 8.8, 15.4 % crop gap).
+
+## Why the limits moved (P-41)
+
+Measured on 2026-12-22 at commit fdd1039 (after P-40), on the machine of Q-03. No app code was changed: the runs below that force a film base, a crop or a floor used a temporary build.
+
+**The file lists matter.** The limits hold for these runs only:
+
+```text
+benchmark report --manifest manifest-flat.json --look frontier|neutral --balance off
+benchmark report --manifest manifest-ls50-all.json --look neutral|frontier --balance roll_median
+```
+
+`manifest.json` holds the same 15 triplets without the flat field. It gives 10.7 / 23.1 with the Frontier look, which first looked like a missed limit and is not one.
+
+| Set and look | Limit set at (Q-03) | Before P-39 | Now | Guard | Result |
+|---|---|---|---|---|---|
+| Triplets, Frontier | 8.8 / 23.3, 15 of 15 | 10.3 / 75.0 | 9.4 / 22.9, 15 of 15 | <= 10 / <= 25 | inside |
+| Triplets, Neutral | 16.9 / 44.5, 15 of 15 | 19.7 / 43.6 | 17.7 / 45.0, 15 of 15 | <= 18 / <= 46 | inside |
+| LS-50, Neutral | 16.0 / 27.0, 11 of 12 | 16.1 / 27.0 | 15.6 / **31.6**, 11 of 12 | <= 17 / <= 29 | **p95 missed** |
+| LS-50, Frontier | 22.8 / 48.3, 9 of 12 | 22.8 / 48.3 | 22.7 / 47.4, **8 of 12** | <= 24 / <= 50, 9 frames | **one frame short** |
+
+### Cause 1: clear scanner light sets the black point (Ektacolor400 0002)
+
+The frame went from 17.3 / 28.8 to 28.9 / 45.4 with P-39. The expected causes, the new film base and the new crop, are not it. P-39 also lowered the floor of the automatic points from 0 to -10 ([ADR 0024](../../decisions/0024-film-base-and-negative-points.md)), and that is nearly all of the change (Neutral, roll balance measured again in each run):
+
+| Film base, crop | Floor 0 (as before P-39) | Floor -10 (now) |
+|---|---|---|
+| old, old | 17.3 / 28.8 | 28.9 / 45.4 |
+| old, new | 17.3 / 28.8 | 28.9 / 45.4 |
+| new, old | 17.7 / 28.4 | 28.9 / 45.4 |
+| new, new | 17.7 / 28.4 | 28.9 / 45.4 |
+
+So the base accounts for +0.4, the crop for 0.0 and the floor for +11.2. About 0.7 % of the scan, its last rows, is the scanner's light with no film in front of it. That is brighter than the film base, so its density is negative. Black is the 0.5th percentile, so it lands in that light: -0.02 / -0.30 / -0.50 in red, green and blue instead of 0. The three channels move by different amounts, which gives a strong teal cast. With the crop ended just above the light the frame gives 16.8 / 26.7.
+
+By eye the frame is clearly worse than before: teal shadows and faded colours. The new crop is the better one: it starts where the picture starts, and the old one took in the rebate. Its larger crop gap (2.6 % against 0.3 %) is not a fault, because the gap is measured against Nikon Scan's positive, which covers nearly the whole scan. Neither crop leaves out the clear light.
+
+The same floor adds a smaller teal cast to Vision3 250D 0004 (7.6 before P-39, 9.8 with the new base and crop, 11.4 with the floor too). With only the floor put back, the whole Neutral set gives 15.6 / 26.3, inside its limit.
+
+With the Frontier look, Ektacolor400 0002 improves in number (24.0 / 48.5 to 22.8 / 36.9), but only because our Frontier render of the scans is much too dark and the wrong black point lifts it.
+
+**Recommendation: fix the code** in an issue of its own. Light that did not pass through film must not set a scan's automatic levels. The floor itself should stay: it is what keeps camera frames with a wrong film base from going black. P-40 left the scans as they were on purpose, so this fix reopens that choice.
+
+### Cause 2: a better crop costs a match (Vision3 250D 0003, Frontier)
+
+The match fell from 0.805 to 0.796, under the 0.8 a pair needs. Compared all the same, over an identical window, the frame goes from 22.6 / 49.3 to 23.0 / 51.1, so the picture is slightly further off as well, not only the matching. The new crop does it alone: it leaves out 20 of 1024 rows of rebate that had held the black point at 0, and black is now 0.03 to 0.05. By eye the two Frontier renders are nearly the same, and both are much too dark. With the Neutral look the same frame improves (16.1 / 26.2 to 14.9 / 25.4).
+
+**Recommendation: change the limit** to 8 of 12 compared frames for LS-50 with the Frontier look. The frame sat 0.005 above the threshold, and the change that moved it is a correct one. The fix of cause 1 does not bring the frame back: with the floor at 0 it is still 8 of 12.
+
+### Cause 3: the film carrier inside the crop (camera frames 01 and 02)
+
+One change blackened both frames: P-35 (923b923), the flat field that ignores the film carrier. Its parent still gives 8.8 / 23.3. No other change before P-39 moved a frame's numbers.
+
+Before P-35 the flat field brightened the carrier up to 20 times; since then it stays black. The search by rebate now finds no left or right edge on these two frames and returns the full width with a confidence of 0.74 and 0.63. That is above the 0.5 it needs, so the search by frame size never runs. The black carrier inside the crop then set the white point.
+
+| Frame | At the limit | After P-35 | After P-39 | Now (P-40) |
+|---|---|---|---|---|
+| 01 | 7.1 / 16.9, gap 1.0 % | 77.9 / 79.0 | 77.7 / 78.7 | 7.5 / 26.0, gap 8.2 % |
+| 02 | 10.5 / 22.6, gap 1.4 % | 59.4 / 76.8 | 59.4 / 76.8 | 12.5 / 29.1, gap 9.4 % |
+
+P-39 did not fix them, P-40 did: it leaves the carrier out of the levels. **The crop is still wrong.** The carrier is in the picture as white strips, about 6 % of the width on the left and 2 % on the right. ΔE does not show it, because only the area the reference covers is compared; the crop gap does. With the old crops on these two frames, today's code gives the numbers of the day the limit was set, and the set gives 9.2 / 21.3. This was measured in the benchmark, not with an import in the app.
+
+**Recommendation: fix the code** in an issue of its own: a full-width result with carrier inside it must not count as a found frame.
+
+### The rest of 8.8 to 9.4 (camera captures)
+
+| Frame | At the limit | Now | Cause |
+|---|---|---|---|
+| 03 | 10.2 | 13.2 | P-35 |
+| 04 | 9.2 | 10.3 | P-35 |
+| 09 | 7.6 | 11.8 | P-35 (+3.3), P-39 (+0.9) |
+| 15 | 20.8 | 16.2 | P-35 |
+
+The other frames moved by 0.7 or less, apart from 02 above. All of it comes from where the crop lands. For 03, 04 and 09 the crop got better (gap 2.3 to 2.9 % before, 0.6 to 1.4 % now): the old one held a sliver of the film's edge, which raised the white point and made the picture darker, nearer to the reference. The frames are now lighter than the reference, 03 and 09 visibly so.
+
+**Recommendation: leave the code and the limit as they are.** The set is inside its limit, and the crops are right.
+
+Q-03 noted a crop gap of 15.4 % for triplet frame 15. It does not reproduce: the build of that day gives 1.2 % with the flat field.

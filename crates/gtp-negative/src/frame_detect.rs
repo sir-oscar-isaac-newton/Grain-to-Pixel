@@ -11,6 +11,10 @@
 //! axis. The frame edge is the inner end of each band; a side without a band keeps the full
 //! extent, so rebate on one to four sides works. The confidence is the share of the outside area
 //! that really is rebate times the share of the inside area that is not.
+//!
+//! When that is not enough and the frame's size or format is known, a window of that size is placed
+//! on the film ([`detect_frame_with`]); a camera capture also takes it when the rebate's rectangle
+//! still holds the unlit carrier ([`detect_camera_frame`], ADR 0029).
 
 use gtp_core::recipe::Crop;
 use gtp_core::{AppError, ErrorCode, ImageF32};
@@ -156,10 +160,31 @@ pub fn detect_frame(image: &ImageF32) -> Result<FrameDetection, AppError> {
 
 /// Like [`detect_frame`], and when the rebate is not enough and a `hint` is given, treats near-black
 /// pixels as outside the film and slides a window of the frame's size to where it fits the picture
-/// best. Without a hint this is exactly [`detect_frame`].
+/// best. Without a hint this is exactly [`detect_frame`]. This is the detection of a scan.
 pub fn detect_frame_with(
     image: &ImageF32,
     hint: Option<FrameHint>,
+) -> Result<FrameDetection, AppError> {
+    detect(image, hint, false)
+}
+
+/// The detection of a camera capture: like [`detect_frame_with`], but with a `hint` a confident
+/// rebate rectangle that still has the unlit carrier along its sides ([`crate::unlit_edges`]) does
+/// not count as found, and the window of the frame's size is taken instead if its confidence is at
+/// least [`MIN_CONFIDENCE`], even when that is below the rebate's. A window that holds carrier
+/// itself, or is less than half the rebate rectangle, is not taken. A scan is not judged like this:
+/// its dark holder strips would pass for carrier.
+pub fn detect_camera_frame(
+    image: &ImageF32,
+    hint: Option<FrameHint>,
+) -> Result<FrameDetection, AppError> {
+    detect(image, hint, true)
+}
+
+fn detect(
+    image: &ImageF32,
+    hint: Option<FrameHint>,
+    camera: bool,
 ) -> Result<FrameDetection, AppError> {
     if image.channels != 3 {
         return Err(AppError::new(
@@ -172,15 +197,49 @@ pub fn detect_frame_with(
     let Some(hint) = hint else {
         return Ok(by_rebate);
     };
-    if by_rebate.confidence >= MIN_CONFIDENCE {
-        return Ok(by_rebate);
+    if by_rebate.confidence < MIN_CONFIDENCE {
+        let windowed = detect_by_window(image, hint);
+        return Ok(if windowed.confidence > by_rebate.confidence {
+            windowed
+        } else {
+            by_rebate
+        });
     }
-    let windowed = detect_by_window(image, hint);
-    Ok(if windowed.confidence > by_rebate.confidence {
-        windowed
-    } else {
-        by_rebate
-    })
+    if camera && holds_carrier(image, by_rebate.rect)? {
+        let windowed = detect_by_window(image, hint);
+        let area = |rect: Crop| rect.w * rect.h;
+        if windowed.confidence >= MIN_CONFIDENCE
+            && area(windowed.rect) >= MIN_WINDOW_SHARE * area(by_rebate.rect)
+            && !holds_carrier(image, windowed.rect)?
+        {
+            return Ok(windowed);
+        }
+    }
+    Ok(by_rebate)
+}
+
+/// A window put in the place of a rebate rectangle with carrier in it covers at least this share of
+/// that rectangle's area. One much smaller comes from a wrong frame size: any window that lies on
+/// picture is confident, whatever its size.
+const MIN_WINDOW_SHARE: f32 = 0.5;
+
+/// Whether `rect`, cut out of the base-normalized `image`, has unlit carrier along its sides.
+fn holds_carrier(image: &ImageF32, rect: Crop) -> Result<bool, AppError> {
+    let (w, h) = (image.width as usize, image.height as usize);
+    // Where a span of fractions starts and how long it is, in pixels, inside an axis of `len`.
+    let span = |from: f32, size: f32, len: usize| {
+        let start = ((from * len as f32).round() as usize).min(len.saturating_sub(1));
+        let count = ((size * len as f32).round() as usize).min(len - start);
+        (start, count)
+    };
+    let (left, width) = span(rect.x, rect.w, w);
+    let (top, height) = span(rect.y, rect.h, h);
+    let mut data = Vec::with_capacity(width * height * 3);
+    for row in image.data.chunks_exact(w * 3).skip(top).take(height) {
+        data.extend_from_slice(&row[left * 3..(left + width) * 3]);
+    }
+    let cut = ImageF32::new(width as u32, height as u32, 3, data)?;
+    Ok(crate::unlit_edges(&cut, image, [left as u32, top as u32]).is_some())
 }
 
 /// Without the roll's frame size, the window is this share of the largest one of the format's aspect
@@ -627,6 +686,7 @@ mod tests {
         let plain = detect_frame(&image).unwrap();
         let hinted = detect_frame_with(&image, Some(HINT_645)).unwrap();
         assert_eq!(plain, hinted);
+        assert_eq!(plain, detect_camera_frame(&image, Some(HINT_645)).unwrap());
         let size = plain.measured_size.unwrap();
         assert!((size[0] - plain.rect.w).abs() < 1e-6 && (size[1] - plain.rect.h).abs() < 1e-6);
     }
@@ -646,6 +706,214 @@ mod tests {
             detect_frame_with(&image, Some(bad)).unwrap().rect,
             Crop::default()
         );
+    }
+
+    /// [`camera_capture`] with picture over the whole width of the film (columns 40 to 260),
+    /// unexposed film `rebate` rows deep above and below it, and beyond that carrier `carrier` rows
+    /// deep over the whole width. No rebate runs down the sides, so the rebate search keeps the
+    /// full width, carrier and all.
+    fn carried_frame(carrier: usize, rebate: usize) -> ImageF32 {
+        let mut image = camera_capture(40, 220);
+        for (at, pixel) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (x, y) = (at % 300, at / 300);
+            let from_end = y.min(199 - y);
+            if from_end < carrier {
+                pixel.fill(0.003);
+            } else if from_end < carrier + rebate && (40..260).contains(&x) {
+                pixel.fill(1.0);
+            }
+        }
+        image
+    }
+
+    fn sized(width: usize, height: usize) -> FrameHint {
+        FrameHint {
+            aspect: 1.34,
+            size: Some([width as f32 / 300.0, height as f32 / 200.0]),
+        }
+    }
+
+    #[test]
+    fn a_camera_crop_with_carrier_in_it_gives_way_to_the_window_of_the_frames_size() {
+        // Carrier left and right only, then on all four sides.
+        for (carrier, rebate) in [(0, 30), (6, 29)] {
+            let image = carried_frame(carrier, rebate);
+            let top = carrier + rebate;
+            let by_rebate = detect_frame_with(&image, Some(sized(220, 200 - 2 * top))).unwrap();
+            assert!(by_rebate.confidence >= MIN_CONFIDENCE);
+            assert_eq!((by_rebate.rect.x, by_rebate.rect.w), (0.0, 1.0));
+
+            let found = detect_camera_frame(&image, Some(sized(220, 200 - 2 * top))).unwrap();
+            let want = [40.0, top as f32, 260.0, (200 - top) as f32];
+            let want = [
+                want[0] / 300.0,
+                want[1] / 200.0,
+                want[2] / 300.0,
+                want[3] / 200.0,
+            ];
+            for (got, want) in found_edges(found.rect).iter().zip(want) {
+                assert!((got - want).abs() <= 0.005, "{carrier}: {:?}", found.rect);
+            }
+            assert!(found.measured_size.is_none());
+
+            // Without the roll's size, the window of the format's aspect.
+            let found = detect_camera_frame(&image, Some(HINT_645)).unwrap();
+            assert!(found.confidence >= MIN_CONFIDENCE, "{}", found.confidence);
+            let [left, _, right, _] = found_edges(found.rect);
+            assert!(
+                left >= 40.0 / 300.0 - 1e-6 && right <= 260.0 / 300.0 + 1e-6,
+                "{carrier}: {:?}",
+                found.rect
+            );
+        }
+    }
+
+    #[test]
+    fn the_window_is_taken_over_carrier_even_when_less_sure_than_the_rebate() {
+        let image = carried_frame(0, 30);
+        // A window of the whole height takes the rebate in, which lowers its confidence.
+        let hint = Some(sized(220, 200));
+        let by_rebate = detect_frame_with(&image, hint).unwrap();
+        let found = detect_camera_frame(&image, hint).unwrap();
+        assert!(found.confidence >= MIN_CONFIDENCE);
+        assert!(found.confidence < by_rebate.confidence);
+        assert!(
+            (found.rect.x - 40.0 / 300.0).abs() <= 0.005,
+            "{:?}",
+            found.rect
+        );
+        assert!(
+            (found.rect.w - 220.0 / 300.0).abs() <= 0.005,
+            "{:?}",
+            found.rect
+        );
+    }
+
+    #[test]
+    fn a_window_too_weak_to_use_leaves_the_rebates_crop_over_the_carrier() {
+        // A third of the picture reads as black, which is not picture to the window.
+        let mut image = carried_frame(0, 30);
+        for (at, pixel) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (x, y) = (at % 300, at / 300);
+            if (40..260).contains(&x) && (30..170).contains(&y) && (x + y) % 3 == 0 {
+                pixel.fill(0.01);
+            }
+        }
+        let hint = sized(220, 200);
+        let windowed = detect_by_window(&image, hint);
+        assert!(
+            windowed.confidence < MIN_CONFIDENCE,
+            "{}",
+            windowed.confidence
+        );
+        let by_rebate = detect_frame_with(&image, Some(hint)).unwrap();
+        assert!(by_rebate.confidence >= MIN_CONFIDENCE);
+        assert_eq!(detect_camera_frame(&image, Some(hint)).unwrap(), by_rebate);
+    }
+
+    #[test]
+    fn a_dense_sky_at_one_side_is_not_read_as_carrier() {
+        // Film over the whole image, with a sky as dark as carrier along the left side only.
+        let mut image = carried_frame(0, 30);
+        for (at, pixel) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (x, y) = (at % 300, at / 300);
+            pixel.fill(if !(30..170).contains(&y) {
+                1.0
+            } else if x < 60 {
+                0.01
+            } else {
+                0.3 + 0.4 * ((x * 7 + y * 3) % 10) as f32 / 10.0
+            });
+        }
+        for hint in [sized(220, 140), HINT_645] {
+            let by_rebate = detect_frame_with(&image, Some(hint)).unwrap();
+            assert!(by_rebate.confidence >= MIN_CONFIDENCE);
+            // The window would be confident and somewhere else.
+            let windowed = detect_by_window(&image, hint);
+            assert!(windowed.confidence >= MIN_CONFIDENCE && windowed.rect != by_rebate.rect);
+            assert_eq!(detect_camera_frame(&image, Some(hint)).unwrap(), by_rebate);
+        }
+    }
+
+    #[test]
+    fn dense_bands_with_lit_film_beyond_them_are_not_read_as_carrier() {
+        // Unexposed film all round, and a picture as dark as carrier along its top and bottom.
+        let mut image = carried_frame(0, 30);
+        for (at, pixel) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (x, y) = (at % 300, at / 300);
+            pixel.fill(if !(30..170).contains(&y) || !(40..260).contains(&x) {
+                1.0
+            } else if !(50..150).contains(&y) {
+                0.05
+            } else {
+                0.3 + 0.4 * ((x * 7 + y * 3) % 10) as f32 / 10.0
+            });
+        }
+        // On its own, without the film around it, the picture would pass for one with carrier.
+        let by_rebate = detect_frame_with(&image, Some(HINT_645)).unwrap();
+        assert!(by_rebate.confidence >= MIN_CONFIDENCE);
+        let data = (30..170)
+            .flat_map(|y| image.data[(y * 300 + 40) * 3..(y * 300 + 260) * 3].to_vec())
+            .collect();
+        let cut = ImageF32::new(220, 140, 3, data).unwrap();
+        assert!(crate::unlit_edges(&cut, &cut, [0, 0]).is_some());
+        for hint in [sized(180, 130), HINT_645] {
+            let windowed = detect_by_window(&image, hint);
+            assert!(windowed.confidence >= MIN_CONFIDENCE && windowed.rect != by_rebate.rect);
+            assert_eq!(detect_camera_frame(&image, Some(hint)).unwrap(), by_rebate);
+        }
+    }
+
+    #[test]
+    fn a_window_that_still_holds_carrier_leaves_the_rebates_crop() {
+        // Stray light on the carrier: too bright to be black to the window, which then takes it for
+        // picture, sits in the middle of the capture and would cut the picture on one side.
+        let mut image = carried_frame(0, 30);
+        for (at, pixel) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (x, y) = (at % 300, at / 300);
+            pixel.fill(if !(15..275).contains(&x) {
+                0.04
+            } else if !(30..170).contains(&y) {
+                1.0
+            } else {
+                0.3 + 0.4 * ((x * 7 + y * 3) % 10) as f32 / 10.0
+            });
+        }
+        let hint = sized(290, 140);
+        let by_rebate = detect_frame_with(&image, Some(hint)).unwrap();
+        assert!(by_rebate.confidence >= MIN_CONFIDENCE);
+        assert!(holds_carrier(&image, by_rebate.rect).unwrap());
+        assert!(detect_by_window(&image, hint).confidence >= MIN_CONFIDENCE);
+        assert_eq!(detect_camera_frame(&image, Some(hint)).unwrap(), by_rebate);
+    }
+
+    #[test]
+    fn a_window_of_a_wrong_small_size_leaves_the_rebates_crop() {
+        let image = carried_frame(0, 30);
+        let hint = sized(120, 90);
+        let by_rebate = detect_frame_with(&image, Some(hint)).unwrap();
+        assert!(by_rebate.confidence >= MIN_CONFIDENCE);
+        assert!(detect_by_window(&image, hint).confidence >= MIN_CONFIDENCE);
+        assert_eq!(detect_camera_frame(&image, Some(hint)).unwrap(), by_rebate);
+    }
+
+    #[test]
+    fn without_a_hint_or_a_rebate_a_camera_frame_is_detected_as_a_scan() {
+        for image in [carried_frame(0, 30), carried_frame(6, 29)] {
+            let plain = detect_frame(&image).unwrap();
+            assert!(plain.confidence >= MIN_CONFIDENCE);
+            assert_eq!(detect_camera_frame(&image, None).unwrap(), plain);
+        }
+        // Carrier on two and on four sides with no rebate in view: the window, as for a scan.
+        for image in [carried_frame(0, 0), carried_frame(20, 0)] {
+            assert!(detect_frame(&image).unwrap().confidence < MIN_CONFIDENCE);
+            for hint in [None, Some(HINT_645), Some(sized(220, 160))] {
+                assert_eq!(
+                    detect_camera_frame(&image, hint).unwrap(),
+                    detect_frame_with(&image, hint).unwrap()
+                );
+            }
+        }
     }
 
     #[test]

@@ -32,5 +32,6 @@ Architecture Decision Records (ADRs), numbered, immutable once accepted (superse
 | [0026](0026-hand-set-bases-move-the-points.md) | A film base set by hand moves the black and white points, so the picture stays the same; only auto levels fit them again | Accepted |
 | [0027](0027-compared-frames-guard.md) | The quality guard for LS-50 scans with the Frontier look asks for 8 of 12 compared frames instead of 9 | Accepted |
 | [0028](0028-clear-light-on-scans.md) | Scans leave clear scanner light along the sides of the crop out of the automatic levels and balance when the film base can be relied on; holder strips still count | Accepted |
+| [0029](0029-camera-crop-without-carrier.md) | A confident rebate crop of a camera capture with the unlit carrier in it gives way to the window of the frame's size; scans are detected as before | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, add a row above.

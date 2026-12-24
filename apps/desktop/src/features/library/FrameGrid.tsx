@@ -16,10 +16,22 @@ import { useTranslation } from 'react-i18next';
 import type { FrameFlag, FrameSummary } from '../../shared/ipc';
 import styles from './library.module.css';
 import { exportState } from './export-state';
-import { CELL_GAP, ROW_HEIGHT, columnsFor, rangeBetween, targetIndex } from './grid-navigation';
+import { keepRendered } from './keep-rendered';
+import {
+  CELL_GAP,
+  GRID_MARGIN,
+  columnsFor,
+  rangeBetween,
+  rootFontSize,
+  rowHeightFor,
+  targetIndex,
+} from './grid-navigation';
 import { useLibraryStore } from './library-store';
 import { useFrames, type PageFetcher } from './use-frames';
 import { useThumbnail } from './use-thumbnail';
+
+/** Rows drawn beyond each end of what is in view. */
+const OVERSCAN = 3;
 
 /** The width of an element, kept up to date as it is resized. */
 function useElementWidth(ref: RefObject<HTMLElement | null>): number {
@@ -174,33 +186,51 @@ export function FrameGrid({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const width = useElementWidth(scrollRef);
-  const columns = columnsFor(width);
+  const columns = columnsFor(width - 2 * GRID_MARGIN);
   const rowCount = Math.ceil(total / columns);
+  const [focus, setFocus] = useState(0);
+  const anchor = useRef(0);
+  const focusRow = Math.floor(focus / columns);
+  // The row of the focused frame stays in the page, however far the grid is scrolled.
+  const rowHeight = rowHeightFor(rootFontSize());
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 3,
+    estimateSize: () => rowHeight,
+    overscan: OVERSCAN,
+    rangeExtractor: keepRendered(focusRow),
   });
+  // The virtualizer remembers the sizes: measure again when the text size changed.
+  useLayoutEffect(() => virtualizer.measure(), [virtualizer, rowHeight]);
   const visible = virtualizer.getVirtualItems();
-  const firstRow = visible[0]?.index ?? 0;
-  const lastRow = visible[visible.length - 1]?.index ?? 0;
+  // What is in view (the focused row may be far from it, so it is not counted here).
+  const firstRow = Math.max(0, (virtualizer.range?.startIndex ?? 0) - OVERSCAN);
+  const lastRow = Math.max(
+    0,
+    Math.min(rowCount - 1, (virtualizer.range?.endIndex ?? 0) + OVERSCAN),
+  );
   const pageRows = Math.max(
     1,
-    Math.floor((scrollRef.current?.clientHeight ?? ROW_HEIGHT) / ROW_HEIGHT),
+    Math.floor((scrollRef.current?.clientHeight ?? rowHeight) / rowHeight),
   );
 
   // Load what is on screen.
   useEffect(() => {
     if (total > 0) ensure(firstRow * columns, (lastRow + 1) * columns - 1);
   }, [ensure, total, firstRow, lastRow, columns]);
+  useEffect(() => {
+    if (focus < total) ensure(focus, focus);
+  }, [ensure, total, focus]);
 
-  const [focus, setFocus] = useState(0);
-  const anchor = useRef(0);
   useEffect(() => {
     setFocus(0);
     anchor.current = 0;
   }, [queryKey]);
+  // Frames that were deleted: the focus stays on the last one left.
+  useEffect(() => {
+    if (total > 0 && focus >= total) setFocus(total - 1);
+    if (total > 0 && anchor.current >= total) anchor.current = total - 1;
+  }, [total, focus]);
 
   const rollNames = useMemo(() => new Map(rolls.map((r) => [r.id, r.name])), [rolls]);
 
@@ -345,7 +375,7 @@ export function FrameGrid({
                 className={styles.row}
                 style={{
                   transform: `translateY(${row.start}px)`,
-                  height: ROW_HEIGHT - CELL_GAP,
+                  height: rowHeight - CELL_GAP,
                   gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
                 }}
               >
@@ -366,6 +396,7 @@ export function FrameGrid({
                       key={`pending-${index}`}
                       role="gridcell"
                       aria-busy="true"
+                      data-focused={index === focus}
                       className={styles.cell}
                     />
                   );

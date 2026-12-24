@@ -144,7 +144,7 @@ describe('Capture flat field', () => {
     it('is off while the flat field itself runs', async () => {
       const { user } = await ready();
       await startFlatField(user);
-      expect(flatButton()).toBeDisabled();
+      expect(flatButton()).toHaveAttribute('aria-disabled', 'true');
     });
   });
 

@@ -296,7 +296,7 @@ describe('Develop presets', () => {
 
       await user.click(button('Undo'));
       await waitFor(() => expect(value('Contrast')).toBe(0));
-      expect(button('Undo'), 'it was one step').toBeDisabled();
+      expect(button('Undo'), 'it was one step').toHaveAttribute('aria-disabled', 'true');
       expect(button('Redo')).toBeEnabled();
     });
 

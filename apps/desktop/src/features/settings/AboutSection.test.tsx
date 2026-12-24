@@ -50,6 +50,13 @@ describe('AboutSection', () => {
 
   it('has no accessibility violations', async () => {
     const { container } = render(<AboutSection load={() => Promise.resolve('text')} />);
+    // The long texts scroll, so they can be reached to scroll them with the keyboard.
+    const texts = container.querySelectorAll('pre');
+    expect(texts.length).toBeGreaterThan(0);
+    for (const text of texts) {
+      expect(text).toHaveAttribute('tabindex', '0');
+      expect(text).toHaveAccessibleName();
+    }
     await expectNoA11yViolations(container);
   });
 });

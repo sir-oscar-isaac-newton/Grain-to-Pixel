@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,6 +12,7 @@ import {
   overridesOf,
   type ActionId,
 } from '../../shared/keymap';
+import { Status } from '../../shared/announce/Status';
 import styles from './settings.module.css';
 
 /** Keys that only modify another key: pressing one alone does not choose anything. */
@@ -43,6 +45,12 @@ export function KeyboardSettings({ overrides, onSave, busy }: KeyboardSettingsPr
     const onKey = (event: KeyboardEvent) => {
       // A modifier on its own is the start of a combination: wait for the key itself.
       if (MODIFIERS.includes(event.key)) return;
+      // Tab is not a shortcut key: it gives up the choice and moves on.
+      if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        setPicking(null);
+        setMessage(null);
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       if (event.key === 'Escape') {
@@ -90,8 +98,7 @@ export function KeyboardSettings({ overrides, onSave, busy }: KeyboardSettingsPr
             <span className={styles.changed}>
               {map[id] !== DEFAULT_KEYS[id] && t('settings.keys.changed')}
             </span>
-            <button
-              type="button"
+            <HeldButton
               aria-pressed={picking === id}
               aria-label={t('settings.keys.changeFor', { action: nameOf(id) })}
               disabled={busy}
@@ -101,7 +108,7 @@ export function KeyboardSettings({ overrides, onSave, busy }: KeyboardSettingsPr
               }}
             >
               {t('settings.keys.change')}
-            </button>
+            </HeldButton>
           </li>
         ))}
       </ul>
@@ -120,14 +127,12 @@ export function KeyboardSettings({ overrides, onSave, busy }: KeyboardSettingsPr
       <p className={styles.muted}>{t('settings.keys.intro')}</p>
       {group('develop', develop)}
       {group('colour', colour, t('settings.keys.colourNote'))}
-      {picking !== null && (
-        <p role="status">{t('settings.keys.press', { action: nameOf(picking) })}</p>
-      )}
+      {picking !== null && <Status>{t('settings.keys.press', { action: nameOf(picking) })}</Status>}
       {message && <p role="alert">{message}</p>}
       <div className={styles.buttons}>
-        <button type="button" disabled={!differs || busy} onClick={() => void onSave({})}>
+        <HeldButton disabled={!differs || busy} onClick={() => void onSave({})}>
           {t('settings.keys.reset')}
-        </button>
+        </HeldButton>
       </div>
     </section>
   );

@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { flatFieldList, type FlatFieldSummary, type Roll } from '../../shared/ipc';
 import { formatAperture } from '../import/capture/exposure';
+import { useReturnFocus } from '../../shared/focus/focus';
 import styles from './library.module.css';
 import { messageOf } from './library-store';
 
@@ -19,6 +20,7 @@ interface UseFlatFieldDialogProps {
  * roll (H-26). Says so when that replaces the flat field the roll has.
  */
 export function UseFlatFieldDialog({ roll, onClose, onCopy }: UseFlatFieldDialogProps) {
+  const returnFocus = useReturnFocus(roll !== null);
   const { t, i18n } = useTranslation();
   const [list, setList] = useState<FlatFieldSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +69,7 @@ export function UseFlatFieldDialog({ roll, onClose, onCopy }: UseFlatFieldDialog
     <Dialog.Root open={roll !== null} onOpenChange={(open) => !open && !busy && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className={styles.overlay} />
-        <Dialog.Content className={styles.dialog}>
+        <Dialog.Content onCloseAutoFocus={returnFocus} className={styles.dialog}>
           <Dialog.Title>{t('library.useFlatField.title')}</Dialog.Title>
           <Dialog.Description>
             {t('library.useFlatField.description', { roll: roll?.name ?? '' })}

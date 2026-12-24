@@ -17,10 +17,13 @@ export function clipClass(r: number, g: number, b: number): ClipClass {
   return CLIP_NONE;
 }
 
-/** The overlay colours as [r, g, b]: red for clipped highlights, blue for clipped shadows. */
+/**
+ * The overlay colours as [r, g, b]: red for clipped highlights, blue for clipped shadows. The blue
+ * is dark, so the two differ in lightness too and not by hue alone (at least 3:1).
+ */
 export const CLIP_COLOURS = {
   white: [255, 45, 45],
-  black: [60, 120, 255],
+  black: [0, 0, 200],
 } as const;
 
 /** The overlay of an RGBA8 buffer: RGBA pixels, opaque where clipped and transparent elsewhere. */

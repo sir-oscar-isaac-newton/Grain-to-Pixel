@@ -47,6 +47,17 @@ export function fitZoom(stage: Size, image: Size): number {
 }
 
 /**
+ * The room for the picture while it is cropped: the stage less `margin` on every side, so the crop's
+ * handles and focus ring at the picture's edge are inside the stage, which cuts off what is not.
+ */
+export function roomFor(stage: Size, margin: number): Size {
+  return {
+    width: Math.max(0, stage.width - 2 * margin),
+    height: Math.max(0, stage.height - 2 * margin),
+  };
+}
+
+/**
  * The zoom at which one pixel of the full-size picture is one screen pixel (1:1), given the long
  * edge of that picture in pixels. The zoom's unit is the picture at `PROXY_EDGE`, so it is the ratio
  * of the two. CSS pixels count as screen pixels, as they do for 100%.
@@ -186,4 +197,28 @@ export function linkedView(
     zoom: view.zoom,
     offset: clampOffset(offset, view.zoom, referenceStage, referenceImage),
   };
+}
+
+/** How far an arrow key moves a zoomed picture, in screen pixels; Shift moves further. */
+export const PAN_STEP = 40;
+export const PAN_BIG_STEP = 200;
+
+/**
+ * The move an arrow key makes on a zoomed picture, or null for another key. The arrow says which
+ * way to look, so the picture moves the other way.
+ */
+export function panDelta(key: string, shift: boolean): Point | null {
+  const step = shift ? PAN_BIG_STEP : PAN_STEP;
+  switch (key) {
+    case 'ArrowLeft':
+      return { x: step, y: 0 };
+    case 'ArrowRight':
+      return { x: -step, y: 0 };
+    case 'ArrowUp':
+      return { x: 0, y: step };
+    case 'ArrowDown':
+      return { x: 0, y: -step };
+    default:
+      return null;
+  }
 }

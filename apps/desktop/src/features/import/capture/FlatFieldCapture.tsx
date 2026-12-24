@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { captureFlatField, jobCancel, type Levels, type Roll } from '../../../shared/ipc';
 import libraryStyles from '../../library/library.module.css';
 import { messageOf, useLibraryStore } from '../../library/library-store';
+import { useClaimJob } from '../../../shared/announce/announce';
+import { Status } from '../../../shared/announce/Status';
+import { useReturnFocus } from '../../../shared/focus/focus';
 import styles from '../import.module.css';
 import { CaptureSteps, useCaptureSteps } from './CaptureSteps';
 import { formatAperture } from './exposure';
@@ -33,6 +36,7 @@ export function FlatFieldCapture({ ready, roll, levels, onBusyChange }: FlatFiel
   const reloadRolls = useLibraryStore((s) => s.reloadRolls);
 
   const [asking, setAsking] = useState(false);
+  const returnFocus = useReturnFocus(asking);
   const [jobId, setJobId] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [steps, resetSteps] = useCaptureSteps();
@@ -41,6 +45,8 @@ export function FlatFieldCapture({ ready, roll, levels, onBusyChange }: FlatFiel
   const job = useLibraryStore((s) => s.jobs.find((j) => j.id === jobId));
   const jobState = job?.state;
   const running = starting || jobState === 'running';
+  // How it ends is told here, with the aperture and levels used.
+  useClaimJob(jobId);
   // The job calibrates the light first (its calibration shots also send steps, which say nothing
   // about the flat field), then shoots the three pictures: the steps show for those only.
   const capturing = job?.stage === CAPTURE_STAGE;
@@ -101,7 +107,13 @@ export function FlatFieldCapture({ ready, roll, levels, onBusyChange }: FlatFiel
   return (
     <div className={styles.captureNextBox}>
       <div className={styles.buttons}>
-        <button type="button" disabled={!canStart} onClick={() => setAsking(true)}>
+        {/* While its own capture runs it stays focusable: focus returns here from the question. */}
+        <button
+          type="button"
+          disabled={!canStart && !running}
+          aria-disabled={running || undefined}
+          onClick={running ? undefined : () => setAsking(true)}
+        >
           {t('import.capture.flatField.label')}
         </button>
         {jobState === 'running' && jobId && (
@@ -112,17 +124,17 @@ export function FlatFieldCapture({ ready, roll, levels, onBusyChange }: FlatFiel
       </div>
       {readOnly && <p role="status">{t('import.capture.flatField.readOnly')}</p>}
 
-      {running && job?.stage && <p role="status">{job.stage}</p>}
+      {running && job?.stage && <Status>{job.stage}</Status>}
       {running && capturing && <CaptureSteps steps={steps} />}
 
       {error && <p role="alert">{error}</p>}
-      {jobState === 'cancelled' && <p role="status">{t('import.capture.flatField.cancelled')}</p>}
-      {jobState === 'done' && <p role="status">{doneText}</p>}
+      {jobState === 'cancelled' && <Status>{t('import.capture.flatField.cancelled')}</Status>}
+      {jobState === 'done' && <Status>{doneText}</Status>}
 
       <AlertDialog.Root open={asking} onOpenChange={setAsking}>
         <AlertDialog.Portal>
           <AlertDialog.Overlay className={libraryStyles.overlay} />
-          <AlertDialog.Content className={libraryStyles.dialog}>
+          <AlertDialog.Content onCloseAutoFocus={returnFocus} className={libraryStyles.dialog}>
             <AlertDialog.Title>{t('import.capture.flatField.title')}</AlertDialog.Title>
             <AlertDialog.Description>{t('import.capture.flatField.body')}</AlertDialog.Description>
             {roll?.has_flat_field && <p>{t('import.capture.flatField.replace')}</p>}

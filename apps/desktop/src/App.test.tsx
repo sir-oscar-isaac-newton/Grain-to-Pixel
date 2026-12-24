@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -8,7 +8,9 @@ const crashNotesTake = vi.fn();
 const updateCheck = vi.fn();
 vi.mock('./features/library/LibraryView', async () => {
   const { createElement } = await import('react');
-  return { LibraryView: () => createElement('h2', null, 'Library') };
+  return {
+    LibraryView: () => createElement('h2', { tabIndex: -1, 'data-view-heading': true }, 'Library'),
+  };
 });
 
 vi.mock('./features/import/ImportView', async () => {
@@ -27,6 +29,10 @@ vi.mock('./shared/ipc', () => ({
   updateCheck: () => updateCheck(),
   updateInstall: () => Promise.resolve(),
   updateRestart: () => Promise.resolve(),
+  onLibraryChanged: () => Promise.resolve(() => {}),
+  onJobProgress: () => Promise.resolve(() => {}),
+  onJobDone: () => Promise.resolve(() => {}),
+  onJobError: () => Promise.resolve(() => {}),
 }));
 
 describe('App shell', () => {
@@ -45,6 +51,16 @@ describe('App shell', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('closed unexpectedly');
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('keeps focus on the page when the crash notice is dismissed', async () => {
+    crashNotesTake.mockResolvedValue([{ file: 'crash-1-2.txt' }]);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2, name: 'Library' })).toHaveFocus(),
+    );
   });
 
   it('shows no crash notice when the previous run was clean', async () => {

@@ -13,7 +13,7 @@ export function ImportView() {
 
   return (
     <section aria-labelledby="import-title" className={styles.view}>
-      <h2 id="import-title" className={styles.title}>
+      <h2 id="import-title" className={styles.title} tabIndex={-1} data-view-heading>
         {t('import.title')}
       </h2>
       {ready ? <ImportGuide /> : <p role="status">{t('import.needsLibrary')}</p>}

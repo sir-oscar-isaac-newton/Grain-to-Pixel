@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUiStore } from '../../app/store';
 import { frameDelete } from '../../shared/ipc';
+import { useReturnFocus } from '../../shared/focus/focus';
 import styles from './library.module.css';
 import { messageOf, useLibraryStore } from './library-store';
 
@@ -15,6 +16,9 @@ interface DeleteFramesDialogProps {
 
 /** Asks before deleting frames, saying that their original files go too and cannot come back. */
 export function DeleteFramesDialog({ frameIds, open, onClose }: DeleteFramesDialogProps) {
+  const returnFocus = useReturnFocus(open, () =>
+    document.querySelector<HTMLElement>('[role="grid"]'),
+  );
   const { t } = useTranslation();
   const reloadRolls = useLibraryStore((s) => s.reloadRolls);
   const setSelected = useLibraryStore((s) => s.setSelected);
@@ -51,7 +55,7 @@ export function DeleteFramesDialog({ frameIds, open, onClose }: DeleteFramesDial
     <AlertDialog.Root open={open} onOpenChange={(next) => !next && !busy && onClose()}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className={styles.overlay} />
-        <AlertDialog.Content className={styles.dialog}>
+        <AlertDialog.Content onCloseAutoFocus={returnFocus} className={styles.dialog}>
           <AlertDialog.Title>{t('deleteFrames.title')}</AlertDialog.Title>
           <AlertDialog.Description>
             {t('deleteFrames.body', { count: frameIds.length })}

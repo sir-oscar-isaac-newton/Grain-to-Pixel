@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -188,9 +189,9 @@ export function GuideControls({ guides }: { guides: GuidesState }) {
           >
             {t('import.capture.liveView.guides.adjust')}
           </button>
-          <button type="button" disabled={!guides.isAdjusted} onClick={guides.reset}>
+          <HeldButton disabled={!guides.isAdjusted} onClick={guides.reset}>
             {t('import.capture.liveView.guides.reset')}
-          </button>
+          </HeldButton>
         </>
       )}
       <label>

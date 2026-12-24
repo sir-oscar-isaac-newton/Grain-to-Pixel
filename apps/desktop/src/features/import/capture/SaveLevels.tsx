@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -8,6 +9,7 @@ import {
   type Levels,
 } from '../../../shared/ipc';
 import { messageOf } from '../../library/library-store';
+import { Status } from '../../../shared/announce/Status';
 import styles from '../import.module.css';
 import { exposureDiffers } from './exposure';
 
@@ -73,18 +75,18 @@ export function SaveLevels({
   return (
     <div className={styles.captureTest}>
       <div className={styles.buttons}>
-        <button type="button" disabled={!canSave} onClick={() => void save('default')}>
+        <HeldButton disabled={!canSave} onClick={() => void save('default')}>
           {t('import.capture.levels.saveDefault')}
-        </button>
+        </HeldButton>
         {stock && (
-          <button type="button" disabled={!canSave} onClick={() => void save({ stock })}>
+          <HeldButton disabled={!canSave} onClick={() => void save({ stock })}>
             {t('import.capture.levels.saveStock', { stock })}
-          </button>
+          </HeldButton>
         )}
       </div>
       {shot === null && <p className={styles.muted}>{t('import.capture.levels.needTest')}</p>}
-      {differs && <p role="status">{t('import.capture.levels.exposureDiffers')}</p>}
-      {done && <p role="status">{t('import.capture.levels.saved')}</p>}
+      {differs && <Status>{t('import.capture.levels.exposureDiffers')}</Status>}
+      {done && <Status>{t('import.capture.levels.saved')}</Status>}
       {error && <p role="alert">{error}</p>}
     </div>
   );

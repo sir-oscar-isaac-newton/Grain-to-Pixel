@@ -252,6 +252,8 @@ describe('Scanner steps', () => {
     const image = await screen.findByRole('img', { name: /36 frames side by side/ });
     expect(image).toHaveAttribute('src', expect.stringMatching(/^data:image\/jpeg;base64,/));
     expect(image).toHaveAttribute('width', '5149');
+    // The strip scrolls, so it can be reached to scroll it with the keyboard.
+    expect(screen.getByRole('region', { name: 'Scan preview' })).toHaveAttribute('tabindex', '0');
     expect(screen.getByText(/36 frames found/)).toBeInTheDocument();
     expect(ipc.scanPreview).toHaveBeenCalledWith('usb:1');
   });
@@ -305,7 +307,7 @@ describe('Scanner steps', () => {
     let started: (id: string) => void = () => undefined;
     ipc.scanStart.mockImplementationOnce(() => new Promise((resolve) => (started = resolve)));
     await user.dblClick(start());
-    expect(start()).toBeDisabled();
+    expect(start()).toHaveAttribute('aria-disabled', 'true');
     act(() => started('job-1'));
     await waitFor(() => expect(ipc.scanStart).toHaveBeenCalledTimes(1));
   });

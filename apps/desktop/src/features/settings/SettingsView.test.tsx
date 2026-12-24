@@ -200,7 +200,10 @@ describe('SettingsView', () => {
         { flags: { triplet_import: true, dev_overlay: false } },
       ]);
       expect(flag(/Developer overlay/)).not.toBeChecked();
-      expect(screen.getByRole('button', { name: 'Reset flags to their defaults' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Reset flags to their defaults' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
     });
 
     it('has nothing to reset at the defaults', async () => {

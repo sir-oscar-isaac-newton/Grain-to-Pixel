@@ -189,7 +189,7 @@ describe('ExportDialog presets', () => {
       await user.selectOptions(size(), 'full');
       expect(button('Update')).toBeEnabled();
       await user.click(button('Update'));
-      await waitFor(() => expect(button('Update')).toBeDisabled());
+      await waitFor(() => expect(button('Update')).toHaveAttribute('aria-disabled', 'true'));
       expect(state.exportPresets[1]?.options.long_edge).toBeNull();
 
       await user.selectOptions(presetSelect(), 'Archive (TIFF 16-bit)');
@@ -210,7 +210,7 @@ describe('ExportDialog presets', () => {
       await user.click(d.getByRole('radio', { name: 'Always RGB' }));
       expect(button('Update')).toBeEnabled();
       await user.click(button('Update'));
-      await waitFor(() => expect(button('Update')).toBeDisabled());
+      await waitFor(() => expect(button('Update')).toHaveAttribute('aria-disabled', 'true'));
       expect(state.exportPresets[0]?.options.colour).toBe('rgb');
 
       await user.selectOptions(presetSelect(), 'Share (JPEG sRGB)');
@@ -365,7 +365,7 @@ describe('ExportDialog presets', () => {
     await user.selectOptions(colourSpace(), 'adobe_rgb');
     await user.click(button('Update'));
 
-    await waitFor(() => expect(button('Update')).toBeDisabled());
+    await waitFor(() => expect(button('Update')).toHaveAttribute('aria-disabled', 'true'));
     expect(state.exportPresets.map((p) => p.name)).toEqual([
       'Archive (TIFF 16-bit)',
       'Share (JPEG sRGB)',

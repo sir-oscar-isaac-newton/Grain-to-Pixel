@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
+import { HeldButton, useHeld } from './HeldButton';
 import styles from './TagChips.module.css';
 
 /** The glyph on the remove button; its meaning is in the button's label. */
@@ -45,12 +46,16 @@ export function TagChips({
 }: TagChipsProps) {
   const listId = useId();
   const [draft, setDraft] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const field = useHeld(disabled);
 
   const submit = () => {
     const name = draft.trim();
     if (name === '' || !onAdd) return;
     onAdd(name);
     setDraft('');
+    // The Add button turns unavailable with the field empty: back to the field, for the next tag.
+    input.current?.focus();
   };
 
   return (
@@ -63,15 +68,14 @@ export function TagChips({
             <li key={tag.id} className={styles.chip}>
               <span>{tag.name}</span>
               {onRemove && removeLabel && (
-                <button
-                  type="button"
+                <HeldButton
                   className={styles.remove}
                   aria-label={removeLabel(tag.name)}
                   disabled={disabled}
                   onClick={() => onRemove(tag)}
                 >
                   <span aria-hidden="true">{CROSS}</span>
-                </button>
+                </HeldButton>
               )}
             </li>
           ))}
@@ -81,17 +85,22 @@ export function TagChips({
         // Not a <form>: this sits inside forms (the roll editor), which cannot nest.
         <div className={styles.add}>
           <input
+            ref={input}
             type="text"
             list={listId}
             aria-label={addLabel}
             value={draft}
-            disabled={disabled}
+            disabled={field.disabled}
+            aria-disabled={field.ariaDisabled}
+            readOnly={field.blocked}
+            onFocus={field.onFocus}
+            onBlur={field.onBlur}
             maxLength={64}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key !== 'Enter') return;
               e.preventDefault();
-              submit();
+              if (!field.blocked) submit();
             }}
           />
           <datalist id={listId}>
@@ -99,9 +108,9 @@ export function TagChips({
               <option key={name} value={name} />
             ))}
           </datalist>
-          <button type="button" disabled={disabled || draft.trim() === ''} onClick={submit}>
+          <HeldButton disabled={disabled || draft.trim() === ''} onClick={submit}>
             {addButtonLabel}
-          </button>
+          </HeldButton>
         </div>
       )}
     </div>

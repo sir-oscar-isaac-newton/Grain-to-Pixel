@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
-import { Histogram } from '@gtp/ui';
+import { HeldButton, Histogram } from '@gtp/ui';
 import { useUiStore, type DevelopFrame } from '../../app/store';
 import {
   developAnalyze,
@@ -25,8 +32,12 @@ import {
   COLOUR_FINE_STEP,
   COLOUR_STEP,
   actionForKey,
+  keyLabel,
   type ColourAxis,
 } from '../../shared/keymap';
+import { announce } from '../../shared/announce/announce';
+import { Status } from '../../shared/announce/Status';
+import a11y from '../../shared/styles/a11y.module.css';
 import { useLibraryStore } from '../library/library-store';
 import { useFrames } from '../library/use-frames';
 import { ApplySettingsDialog } from '../library/ApplySettingsDialog';
@@ -57,6 +68,7 @@ import { DustPanel } from './panels/DustPanel';
 import { GeometryPanel } from './panels/GeometryPanel';
 import { DetailPanel } from './panels/DetailPanel';
 import { TonePanel } from './panels/TonePanel';
+import { PickCursor } from './PickCursor';
 import type { Fractions } from './picker';
 import { regionToFrame, regionToScan } from './pick-geometry';
 import {
@@ -78,10 +90,17 @@ import {
 import { useCompare } from './use-compare';
 import { useDetail, type FullSize } from './use-detail';
 import { useDevelop, type PickView } from './use-develop';
+import { useFrameTags } from './use-frame-tags';
 import { useKeyMap } from './use-keymap';
 import { usePicker } from './use-picker';
 import { useViewport } from './use-viewport';
-import { MAX_ZOOM, ceilingFor, isOneToOne, oneToOneZoom } from './viewport';
+import { MAX_ZOOM, ceilingFor, isOneToOne, oneToOneZoom, panDelta } from './viewport';
+
+/** Room kept around the picture while cropping, for the handles and the focus ring at its edges. */
+export const CROP_MARGIN = 8;
+
+/** "Saved" is said once the edit has rested this long, not after every change. */
+export const SAVED_QUIET_MS = 1500;
 
 /** What is being picked on the picture: the film base, the white or black point, or a neutral grey. */
 type PickTarget = 'base' | 'neutral' | 'crop' | LevelsPoint;
@@ -102,9 +121,11 @@ export function DevelopView() {
   const { t } = useTranslation();
   const frame = useUiStore((s) => s.developFrame);
   const setView = useUiStore((s) => s.setView);
+  // Jobs started elsewhere are followed here too (an open frame listens by itself).
+  useLibraryEvents(!frame);
   return (
     <section aria-labelledby="develop-title" className={styles.view}>
-      <h2 id="develop-title" className={styles.title}>
+      <h2 id="develop-title" className={styles.title} tabIndex={-1} data-view-heading>
         {t('develop.title')}
       </h2>
       {frame ? (
@@ -190,6 +211,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
     preview ? { width: preview.width, height: preview.height } : null,
     pick === null,
     oneToOne > 0 ? ceilingFor(oneToOne) : MAX_ZOOM,
+    pick === 'crop' ? CROP_MARGIN : 0,
   );
   // The clipping overlay is for one frame: another frame opens with it off. Not saved anywhere.
   const [clippingFrame, setClippingFrame] = useState<string | null>(null);
@@ -450,18 +472,26 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
       });
     }
   };
-  const pickBox = usePicker({
-    stageRef: viewport.stageRef,
-    active:
-      pick === 'base'
-        ? develop.showingBase
-        : pick !== null && pick !== 'crop' && develop.showingFrame,
-    onPick: (region) => {
-      if (pick === 'base') void picked(region);
-      else if (pick === 'neutral') void pickedNeutral(region);
-      else if (pick === 'white' || pick === 'black') void pickedLevel(region, pick);
-    },
-  });
+  const picking =
+    pick === 'base'
+      ? develop.showingBase
+      : pick !== null && pick !== 'crop' && develop.showingFrame;
+  /** A region chosen with the mouse or the keyboard, for whatever is being picked. */
+  const onRegion = (region: Fractions) => {
+    if (pick === 'base') void picked(region);
+    else if (pick === 'neutral') void pickedNeutral(region);
+    else if (pick === 'white' || pick === 'black') void pickedLevel(region, pick);
+  };
+  const pickBox = usePicker({ stageRef: viewport.stageRef, active: picking, onPick: onRegion });
+  /** The arrow keys on the picture itself move it, as a drag does. */
+  const panKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget || viewport.fitting || pick !== null) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const delta = panDelta(event.key, event.shiftKey);
+    if (!delta) return;
+    event.preventDefault();
+    viewport.pan(delta);
+  };
 
   /** Finds the levels again, for the film base in use, and replaces the black and white points. */
   const autoLevels = async () => {
@@ -600,7 +630,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   };
   const { total, load } = frames;
   const step = useCallback(
-    async (delta: -1 | 1) => {
+    async (delta: number) => {
       const index = frame.index + delta;
       if (index < 0 || index >= total) return;
       const [next] = await load(index, index);
@@ -757,6 +787,43 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editable, undo, redo]);
+  const tags = useFrameTags(frame.id, rollId, revision);
+  const frameName =
+    tags.length > 0
+      ? t('develop.canvasTagged', {
+          frame: label,
+          tags: new Intl.ListFormat(i18n.language, { style: 'short' }).format(tags),
+        })
+      : label;
+
+  // What is read out. "Updating" and "Saving" come with every edit, so they are only shown.
+  const stateText = develop.beforeUnavailable
+    ? t('develop.beforeUnavailable')
+    : develop.showBefore && !develop.showingBefore
+      ? t('develop.beforeLoading')
+      : develop.showingBefore
+        ? t('develop.showingBefore')
+        : '';
+  useEffect(() => {
+    if (stateText) announce(stateText);
+  }, [stateText]);
+  useEffect(() => {
+    if (notice?.tone === 'info') announce(notice.text);
+  }, [notice]);
+  const detailShown = detail.layer !== null && detail.layer !== undefined;
+  const detailSaid = useRef<string | null>(null);
+  useEffect(() => {
+    if (!detailShown || detailSaid.current === frame.id) return;
+    detailSaid.current = frame.id;
+    announce(t('develop.detailNotice'));
+  }, [detailShown, frame.id, t]);
+  useEffect(() => {
+    if (develop.saveStatus !== 'saved') return;
+    const timer = setTimeout(() => announce(t('develop.save.saved')), SAVED_QUIET_MS);
+    return () => clearTimeout(timer);
+  }, [develop.saveStatus, t]);
+  const escapeKey = keyLabel(keyMap['develop.backToLibrary']);
+
   const bins = useMemo(() => (preview ? computeHistogram(preview.rgba) : null), [preview]);
   const lost = bins ? clippingShare(bins) : null;
   const zoomText = isOneToOne(viewport.view.zoom, oneToOne)
@@ -765,32 +832,31 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
 
   return (
     <div className={styles.frameView}>
-      <div className={styles.toolbar} role="toolbar" aria-label={t('develop.toolbar')}>
+      <div className={styles.toolbar} role="group" aria-label={t('develop.toolbar')}>
         <button type="button" onClick={() => setView('library')}>
           {t('develop.toLibrary')}
         </button>
         <span className={styles.frameName}>{label}</span>
-        <button
-          type="button"
+        <HeldButton
           aria-pressed={develop.showBefore}
           disabled={develop.status !== 'ready'}
           onClick={toggleBefore}
         >
           {t('develop.before')}
-        </button>
-        <button
-          type="button"
+        </HeldButton>
+        <HeldButton
           aria-pressed={clipping}
           disabled={develop.status !== 'ready'}
           onClick={toggleClipping}
         >
           {t('develop.clipping.toggle')}
-        </button>
+        </HeldButton>
         {clipping && (
           <span className={styles.clipLegend}>
             <span>
               <span
                 className={styles.clipMark}
+                data-keep-colours
                 style={{ background: `rgb(${CLIP_COLOURS.white.join(' ')})` }}
                 aria-hidden="true"
               />
@@ -799,6 +865,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
             <span>
               <span
                 className={styles.clipMark}
+                data-keep-colours
                 style={{ background: `rgb(${CLIP_COLOURS.black.join(' ')})` }}
                 aria-hidden="true"
               />
@@ -831,44 +898,39 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
         <button type="button" onClick={() => setPresetsOpen(true)}>
           {t('develop.presets.open')}
         </button>
-        <button type="button" disabled={!editable || !develop.canUndo} onClick={undo}>
+        <HeldButton disabled={!editable || !develop.canUndo} onClick={undo}>
           {t('develop.undo')}
-        </button>
-        <button type="button" disabled={!editable || !develop.canRedo} onClick={redo}>
+        </HeldButton>
+        <HeldButton disabled={!editable || !develop.canRedo} onClick={redo}>
           {t('develop.redo')}
-        </button>
-        <button type="button" disabled={!editable || !auto} onClick={resetAll}>
+        </HeldButton>
+        <HeldButton disabled={!editable || !auto} onClick={resetAll}>
           {t('develop.resetAll')}
-        </button>
+        </HeldButton>
         <span className={styles.spacer} />
         <button type="button" onClick={zoomOut} aria-label={t('develop.zoomOut')}>
           {t('develop.zoomOutText')}
         </button>
-        <span className={styles.zoom} aria-label={t('develop.zoomLevel')}>
-          {zoomText}
+        <span className={styles.zoom}>
+          <span className={a11y.visuallyHidden}>{t('develop.zoomLevel')} </span>
+          <span>{zoomText}</span>
         </span>
         <button type="button" onClick={zoomIn} aria-label={t('develop.zoomIn')}>
           {t('develop.zoomInText')}
         </button>
-        <button type="button" onClick={fit} disabled={viewport.fitting}>
+        <HeldButton onClick={fit} disabled={viewport.fitting}>
           {t('develop.fit')}
-        </button>
+        </HeldButton>
         <button type="button" onClick={actual}>
           {t('develop.actual')}
         </button>
-        <button
-          type="button"
-          disabled={develop.status !== 'ready' || pick !== null}
-          onClick={goOneToOne}
-        >
+        <HeldButton disabled={develop.status !== 'ready' || pick !== null} onClick={goOneToOne}>
           {t('develop.oneToOne')}
-        </button>
+        </HeldButton>
       </div>
 
       {armed && !reference && (
-        <p role="status" className={styles.compareHint}>
-          {t('develop.compare.hint')}
-        </p>
+        <Status className={styles.compareHint}>{t('develop.compare.hint')}</Status>
       )}
       <div className={styles.body}>
         <div className={styles.panes}>
@@ -876,8 +938,15 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
             {reference && (
               <p className={styles.paneCaption}>{t('develop.compare.current', { frame: label })}</p>
             )}
+            {/* The picture takes focus so that the arrow keys can move it when it is zoomed. No
+                standard widget role does that; while there is something to move, the application
+                role says that it handles those keys. */}
             <div
               ref={viewport.stageRef}
+              role={viewport.fitting || pick !== null ? 'group' : 'application'}
+              tabIndex={0}
+              aria-label={t('develop.picture')}
+              onKeyDown={panKey}
               className={`${styles.stage} ${viewport.fitting || pick !== null ? '' : styles.pannable} ${
                 pick !== null && pick !== 'crop' && (develop.showingBase || develop.showingFrame)
                   ? styles.picking
@@ -890,12 +959,12 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                   preview={preview}
                   label={
                     develop.showingScan
-                      ? t('develop.cropLabel')
+                      ? t('develop.cropLabel', { frame: frameName })
                       : develop.showingBase
-                        ? t('develop.base.scanLabel')
+                        ? t('develop.base.scanLabel', { frame: frameName })
                         : develop.showingFrame
-                          ? t('develop.pickFrameLabel')
-                          : label
+                          ? t('develop.pickFrameLabel', { frame: frameName })
+                          : frameName
                   }
                   view={viewport.view}
                 />
@@ -925,8 +994,17 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
               {preview && guide && pick === null && (
                 <div
                   className={styles.guide}
+                  data-keep-colours
                   style={pictureStyle(preview, viewport.view)}
                   aria-hidden="true"
+                />
+              )}
+              {preview && picking && (
+                <PickCursor
+                  picture={preview}
+                  style={pictureStyle(preview, viewport.view)}
+                  onPick={onRegion}
+                  onCancel={() => setPick(null)}
                 />
               )}
               {pickBox && <div className={styles.pickBox} style={pickBox} />}
@@ -934,9 +1012,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                 <span className={styles.badge}>{t('develop.beforeBadge')}</span>
               )}
               {develop.status === 'opening' && (
-                <p role="status" className={styles.message}>
-                  {t('develop.opening')}
-                </p>
+                <Status className={styles.message}>{t('develop.opening')}</Status>
               )}
               {develop.status === 'error' && (
                 <p role="alert" className={styles.message}>
@@ -944,9 +1020,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                 </p>
               )}
               {develop.status === 'ready' && !preview && (
-                <p role="status" className={styles.message}>
-                  {t('develop.rendering')}
-                </p>
+                <Status className={styles.message}>{t('develop.rendering')}</Status>
               )}
             </div>
           </div>
@@ -976,19 +1050,12 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
             }
           />
           <div className={styles.statusArea}>
-            <p role="status" className={styles.state}>
-              {develop.beforeUnavailable
-                ? t('develop.beforeUnavailable')
-                : develop.showBefore && !develop.showingBefore
-                  ? t('develop.beforeLoading')
-                  : develop.showingBefore
-                    ? t('develop.showingBefore')
-                    : develop.busy && preview
-                      ? t('develop.updating')
-                      : ''}
+            {/* Shown here, and read out by the effects above (`aria-live="off"`). */}
+            <p role="status" aria-live="off" className={styles.state}>
+              {stateText || (develop.busy && preview ? t('develop.updating') : '')}
             </p>
             {detail.rendering && (
-              <p role="status" className={styles.state}>
+              <p role="status" aria-live="off" className={styles.state}>
                 {t('develop.detailRendering')}
               </p>
             )}
@@ -1003,21 +1070,30 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                 {t('develop.renderFailed', { message: develop.renderError })}
               </p>
             )}
-            {notice && (
-              <p role={notice.tone === 'error' ? 'alert' : 'status'} className={styles.state}>
+            {notice?.tone === 'info' && (
+              <p role="status" aria-live="off" className={styles.state}>
+                {notice.text}
+              </p>
+            )}
+            {notice?.tone === 'error' && (
+              <p role="alert" className={styles.state}>
                 {notice.text}
               </p>
             )}
             {readOnly && <p className={styles.state}>{t('develop.readOnly')}</p>}
-            <p role={develop.saveStatus === 'error' ? 'alert' : 'status'} className={styles.state}>
-              {develop.saveStatus === 'saving'
-                ? t('develop.save.saving')
-                : develop.saveStatus === 'saved'
-                  ? t('develop.save.saved')
-                  : develop.saveStatus === 'error'
-                    ? t('develop.save.failed', { message: develop.saveError })
+            {develop.saveStatus === 'error' ? (
+              <p key="failed" role="alert" className={styles.state}>
+                {t('develop.save.failed', { message: develop.saveError })}
+              </p>
+            ) : (
+              <p key="state" role="status" aria-live="off" className={styles.state}>
+                {develop.saveStatus === 'saving'
+                  ? t('develop.save.saving')
+                  : develop.saveStatus === 'saved'
+                    ? t('develop.save.saved')
                     : ''}
-            </p>
+              </p>
+            )}
           </div>
           {recipe && (
             <>
@@ -1028,6 +1104,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                 cropping={pick === 'crop'}
                 cropReady={develop.showingScan}
                 onCroppingChange={(on) => setPick(on ? 'crop' : null)}
+                escapeKey={escapeKey}
                 auto={auto}
                 onUseAsRollFrameSize={() => void makeRollFrameSize()}
                 detected={develop.detected}
@@ -1040,6 +1117,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                 }
               />
               <BaseInvertPanel
+                escapeKey={escapeKey}
                 recipe={recipe}
                 auto={auto}
                 levelAuto={levelAuto}
@@ -1075,6 +1153,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                 />
               ) : (
                 <ColourPanel
+                  escapeKey={escapeKey}
                   recipe={recipe}
                   auto={auto}
                   readOnly={readOnly}
@@ -1133,6 +1212,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
         currentIndex={frame.index}
         referenceId={reference?.id ?? null}
         onOpen={pickFromStrip}
+        choosing={armed && !reference}
         onStep={(delta) => void step(delta)}
       />
     </div>

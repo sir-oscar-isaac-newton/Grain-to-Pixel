@@ -35,7 +35,7 @@ function openLibrary() {
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
-const zoomText = () => screen.getByLabelText('Zoom level').textContent;
+const zoomText = () => screen.getByText('Zoom level').nextElementSibling?.textContent;
 const NOTICE = 'Full size, with output sharpening as in a full-size export.';
 const RENDERING = 'Rendering detail…';
 /** The full-size layer, once it is on screen. */

@@ -175,7 +175,10 @@ describe('the Keyboard section of Settings', () => {
     await waitFor(() => expect(keyOf('Add red')).toBe('Q'));
     expect(state.settingsPatches).toEqual([{ keys: {} }]);
     expect(keyOf('Fit to the window')).toBe('0');
-    expect(section.getByRole('button', { name: 'Reset keyboard to defaults' })).toBeDisabled();
+    expect(section.getByRole('button', { name: 'Reset keyboard to defaults' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
   });
 
   it('has no accessibility violations: at rest, picking a key, and with a message', async () => {
@@ -186,5 +189,16 @@ describe('the Keyboard section of Settings', () => {
     await user.keyboard('a');
     await section.findByRole('alert');
     await expectNoA11yViolations(document.body);
+  });
+
+  it.each(['{Tab}', '{Shift>}{Tab}{/Shift}'])('stops picking and moves on with %s', async (tab) => {
+    const { user } = await openSettings();
+    await user.click(change('Add red'));
+    await user.keyboard(tab);
+    expect(change('Add red')).toHaveAttribute('aria-pressed', 'false');
+    expect(change('Add red')).not.toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(keyOf('Add red')).toBe('Q');
   });
 });

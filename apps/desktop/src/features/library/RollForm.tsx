@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { TagChips } from '@gtp/ui';
+import { HeldButton, TagChips } from '@gtp/ui';
 import {
   rollCreate,
   rollTags,
@@ -127,6 +127,10 @@ export function RollForm({ roll, submitLabel, onSaved, onCancel }: RollFormProps
   const [errors, setErrors] = useState<Errors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The fields that can be wrong, so that a refused submit goes to the first one that is.
+  const nameField = useRef<HTMLInputElement>(null);
+  const isoBoxField = useRef<HTMLInputElement>(null);
+  const isoShotField = useRef<HTMLInputElement>(null);
 
   const earlier = useMemo(() => {
     const distinct = (pick: (r: Roll) => string | null) =>
@@ -143,7 +147,11 @@ export function RollForm({ roll, submitLabel, onSaved, onCancel }: RollFormProps
     if (box === undefined) found.isoBox = t('rollEditor.isoInvalid');
     if (shot === undefined) found.isoShot = t('rollEditor.isoInvalid');
     setErrors(found);
-    if (Object.keys(found).length > 0) return;
+    const invalid = found.name ? nameField : found.isoBox ? isoBoxField : isoShotField;
+    if (Object.keys(found).length > 0) {
+      invalid.current?.focus();
+      return;
+    }
 
     const input: RollInput = {
       name: name.trim(),
@@ -184,6 +192,8 @@ export function RollForm({ roll, submitLabel, onSaved, onCancel }: RollFormProps
         {(props) => (
           <input
             {...props}
+            ref={nameField}
+            aria-required="true"
             type="text"
             value={name}
             maxLength={200}
@@ -264,6 +274,7 @@ export function RollForm({ roll, submitLabel, onSaved, onCancel }: RollFormProps
               {...props}
               type="text"
               inputMode="numeric"
+              ref={isoBoxField}
               value={isoBox}
               onChange={(e) => setIsoBox(e.target.value)}
             />
@@ -275,6 +286,7 @@ export function RollForm({ roll, submitLabel, onSaved, onCancel }: RollFormProps
               {...props}
               type="text"
               inputMode="numeric"
+              ref={isoShotField}
               value={isoShot}
               onChange={(e) => setIsoShot(e.target.value)}
             />
@@ -340,13 +352,13 @@ export function RollForm({ roll, submitLabel, onSaved, onCancel }: RollFormProps
       {failure && <p role="alert">{failure}</p>}
       <div className={styles.buttons}>
         {onCancel && (
-          <button type="button" disabled={busy} onClick={onCancel}>
+          <HeldButton disabled={busy} onClick={onCancel}>
             {t('rollEditor.cancel')}
-          </button>
+          </HeldButton>
         )}
-        <button type="submit" disabled={busy}>
+        <HeldButton type="submit" disabled={busy}>
           {busy ? t('rollEditor.saving') : (submitLabel ?? t('rollEditor.save'))}
-        </button>
+        </HeldButton>
       </div>
     </form>
   );

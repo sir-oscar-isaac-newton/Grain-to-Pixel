@@ -35,9 +35,11 @@
 .track {
   position: relative;
   flex: 1;
-  height: 4px;
+  height: 6px;
   background: var(--border);
-  border-radius: 2px;
+  /* The fill alone is too faint against the panel (WCAG 1.4.11); the edge is what shows the track. */
+  border: 1px solid var(--control-edge);
+  border-radius: 3px;
 }
 
 .range {
@@ -80,6 +82,7 @@
 /* A gradient track (--track-gradient): the range would hide it, so it is transparent. */
 .track[data-gradient] {
   height: 8px;
+  border: 0;
   background: var(--track-gradient);
   border-radius: 4px;
 }

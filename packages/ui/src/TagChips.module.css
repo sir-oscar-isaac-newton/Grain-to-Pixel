@@ -38,7 +38,7 @@
   cursor: pointer;
 }
 
-.remove:hover:not(:disabled) {
+.remove:hover:not(:disabled, [aria-disabled='true']) {
   color: var(--text);
 }
 

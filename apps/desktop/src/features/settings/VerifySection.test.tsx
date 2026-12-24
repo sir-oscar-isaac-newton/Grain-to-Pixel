@@ -88,7 +88,7 @@ describe('verifying the library from Settings', () => {
       openLibrary();
       await start();
       expect(ipc.libraryVerify).toHaveBeenCalledTimes(1);
-      expect(verifyButton()).toBeDisabled();
+      expect(verifyButton()).toHaveAttribute('aria-disabled', 'true');
       act(() =>
         listeners.progress.forEach((cb) =>
           cb({ id: 'job-verify-1', stage: 'verify', fraction: 0.4 }),

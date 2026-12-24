@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatBytes } from '../../shared/format';
 import { folderCheck, pickFolder, type FolderCheck } from '../../shared/ipc';
+import { useReturnFocus } from '../../shared/focus/focus';
 import styles from './library.module.css';
 import { messageOf, useLibraryStore } from './library-store';
 
@@ -28,6 +29,8 @@ export function FirstRunDialog() {
   const [check, setCheck] = useState<FolderCheck | null>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  // It was not opened by a control: closing it goes to the view.
+  const returnFocus = useReturnFocus(true);
   const [error, setError] = useState<string | null>(null);
 
   const choose = async () => {
@@ -78,6 +81,7 @@ export function FirstRunDialog() {
         <Dialog.Overlay className={styles.overlay} />
         <Dialog.Content
           className={styles.dialog}
+          onCloseAutoFocus={returnFocus}
           onEscapeKeyDown={(e) => e.preventDefault()}
           onPointerDownOutside={(e) => e.preventDefault()}
           onInteractOutside={(e) => e.preventDefault()}

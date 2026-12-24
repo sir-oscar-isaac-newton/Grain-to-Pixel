@@ -61,7 +61,10 @@ describe('UpdateOffer', () => {
     const { user } = setup();
     await user.click(screen.getByRole('button', { name: 'Install' }));
     expect(screen.getByText(/Downloading the update/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Install' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Install' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     expect(screen.getByRole('button', { name: 'Later' })).toBeDisabled();
     finish();
     await screen.findByText(/The update is installed/);

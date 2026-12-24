@@ -320,7 +320,7 @@ describe('camera steps', () => {
       expect(ipc.captureCalibrate).toHaveBeenCalledWith(roll.id, [44, 22, 2], null);
       await waitFor(() => expect(useLibraryStore.getState().jobs).toHaveLength(1));
       // While it runs the button is disabled, like Calibrate.
-      expect(noticeButton()).toBeDisabled();
+      expect(noticeButton()).toHaveAttribute('aria-disabled', 'true');
       expect(calibrateButton()).toBeDisabled();
       // One calibration: the same progress display.
       calibrationProgress(state.calibrationJob, 'Red: shot 1, level 44', 1 / 18);
@@ -633,7 +633,7 @@ describe('camera steps', () => {
       expect(await screen.findByText('red: picture received')).toBeInTheDocument();
       expect(screen.getByText('green: picture taken')).toBeInTheDocument();
       expect(screen.getByText('blue: waiting')).toBeInTheDocument();
-      expect(next()).toBeDisabled();
+      expect(next()).toHaveAttribute('aria-disabled', 'true');
 
       finish(id, state.frames[6]?.id ?? 'f', [
         { frame_id: 'f', kind: { kind: 'high_temperature', temp_c: 47 } },
@@ -952,7 +952,7 @@ describe('camera steps', () => {
       calibrationProgress(id, 'Red: shot 2, level 120', 2 / 18);
       expect(await screen.findByText('Red: shot 2, level 120')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
-      expect(calibrateButton()).toBeDisabled();
+      expect(calibrateButton()).toHaveAttribute('aria-disabled', 'true');
       expect(screen.getByRole('button', { name: 'Test shot, red' })).toBeDisabled();
       expect(next()).toBeDisabled();
       expect(screen.getByRole('slider', { name: 'Red level' })).toHaveAttribute('data-disabled');
@@ -1663,7 +1663,7 @@ describe('camera steps', () => {
       pending();
       await user.click(checkButton());
       expect(await screen.findByText('Taking a picture…')).toBeInTheDocument();
-      expect(checkButton()).toBeDisabled();
+      expect(checkButton()).toHaveAttribute('aria-disabled', 'true');
       expect(colours().getByRole('radio', { name: 'Red' })).toBeDisabled();
       await waitFor(() => expect(ipc.cameraPreviewStop).toHaveBeenCalledTimes(1));
       expect(screen.getByRole('button', { name: 'Start live view' })).toBeDisabled();

@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import styles from '../../import.module.css';
@@ -21,9 +22,9 @@ export function ScannerStep() {
       ) : device ? (
         <p>
           {t('import.scanner.device', { name: device.name })}{' '}
-          <button type="button" disabled={scan.scanning} onClick={scan.refreshDevices}>
+          <HeldButton disabled={scan.scanning} onClick={scan.refreshDevices}>
             {t('import.scanner.refresh')}
-          </button>
+          </HeldButton>
         </p>
       ) : (
         <div>

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { CurveEditor, Slider, type CurveChannel, type CurvePoint } from '@gtp/ui';
+import { CurveEditor, HeldButton, Slider, type CurveChannel, type CurvePoint } from '@gtp/ui';
 import type { Recipe } from '../../../shared/ipc';
 import styles from '../develop.module.css';
 import { curvesOf, toneOf, withCurve, withTone, type ToneKey } from '../recipe-parts';
@@ -169,9 +169,9 @@ export function TonePanel({
           }}
         />
         <div className={styles.panelButtons}>
-          <button type="button" disabled={locked} onClick={onApplyStartingLook}>
+          <HeldButton disabled={locked} onClick={onApplyStartingLook}>
             {t('develop.curve.startingLook')}
-          </button>
+          </HeldButton>
         </div>
       </section>
     </div>

@@ -165,11 +165,11 @@ describe('Develop undo, redo and reset', () => {
       expect(button('Redo')).toBeDisabled();
       await user.click(button('Undo'));
       await waitFor(() => expect(value('Contrast')).toBe(0));
-      expect(button('Undo')).toBeDisabled();
+      expect(button('Undo')).toHaveAttribute('aria-disabled', 'true');
       expect(button('Redo')).toBeEnabled();
       await user.click(button('Redo'));
       await waitFor(() => expect(value('Contrast')).toBe(10));
-      expect(button('Redo')).toBeDisabled();
+      expect(button('Redo')).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('drop the redo step when a new change follows an undo', async () => {
@@ -204,7 +204,7 @@ describe('Develop undo, redo and reset', () => {
       });
       await user.click(button('Undo'));
       await waitFor(() => expect(value(BLACK_RED)).toBe(0.1));
-      expect(button('Undo')).toBeDisabled();
+      expect(button('Undo')).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('goes back on a double click anywhere on the slider, the label and value included', async () => {
@@ -222,7 +222,7 @@ describe('Develop undo, redo and reset', () => {
       expect(button('Undo')).toBeEnabled();
       await userEvent.click(button('Undo'));
       await waitFor(() => expect(value(BLACK_RED)).toBe(0.1));
-      expect(button('Undo')).toBeDisabled();
+      expect(button('Undo')).toHaveAttribute('aria-disabled', 'true');
     });
 
     it.each(['{Delete}', '{Backspace}'])(
@@ -260,10 +260,10 @@ describe('Develop undo, redo and reset', () => {
         await waitFor(() => expect(value(BLACK_RED)).toBe(0.05));
         await user.click(button('Undo'));
         await waitFor(() => expect(value(BLACK_RED)).toBe(0.1));
-        expect(button('Undo')).toBeDisabled();
+        expect(button('Undo')).toHaveAttribute('aria-disabled', 'true');
         await user.click(button('Redo'));
         await waitFor(() => expect(value(BLACK_RED)).toBe(0.05));
-        expect(button('Redo')).toBeDisabled();
+        expect(button('Redo')).toHaveAttribute('aria-disabled', 'true');
       });
 
       it('leaves no step when the reset puts the value back to where it was', async () => {
@@ -302,7 +302,7 @@ describe('Develop undo, redo and reset', () => {
         await waitFor(() => expect(value(BLACK_RED)).toBeGreaterThan(0.1));
         await user.click(button('Undo'));
         await waitFor(() => expect(value(BLACK_RED)).toBe(0.1));
-        expect(button('Undo')).toBeDisabled();
+        expect(button('Undo')).toHaveAttribute('aria-disabled', 'true');
       });
 
       it('is a separate step after a change to another slider', async () => {
@@ -433,7 +433,7 @@ describe('Develop undo, redo and reset', () => {
       expect(lastRender()).toMatchObject({ tag: 'saved' });
       await user.click(button('Undo'));
       await waitFor(() => expect(value('Contrast')).toBe(0));
-      expect(button('Undo')).toBeDisabled();
+      expect(button('Undo')).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('is off while the automatic recipe is not known', async () => {

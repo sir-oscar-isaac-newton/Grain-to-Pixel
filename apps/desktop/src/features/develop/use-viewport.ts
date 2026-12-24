@@ -14,6 +14,7 @@ import {
   actualSize,
   panBy,
   resolveView,
+  roomFor,
   zoomTo,
   type Point,
   type Size,
@@ -36,17 +37,21 @@ export interface Viewport {
   zoomToValue: (zoom: number) => void;
   zoomIn: () => void;
   zoomOut: () => void;
+  /** Moves a zoomed picture by this many pixels, as a drag would. */
+  pan: (delta: Point) => void;
 }
 
 /**
  * Pan and zoom of an image of `image` size on a stage: wheel to zoom around the cursor, drag to
  * pan, and commands for the buttons and keys. The zoom is kept when the preview changes size (see
- * `viewport.ts`), so a sharper preview replaces a rougher one without the picture moving.
+ * `viewport.ts`), so a sharper preview replaces a rougher one without the picture moving. `margin`
+ * keeps that many pixels of the stage free around the picture (see `roomFor`).
  */
 export function useViewport(
   image: Size | null,
   panEnabled = true,
   ceiling: number = MAX_ZOOM,
+  margin = 0,
 ): Viewport {
   const stageRef = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<Size>({ width: 0, height: 0 });
@@ -67,13 +72,14 @@ export function useViewport(
     return () => observer.disconnect();
   }, []);
 
+  const room = useMemo(() => roomFor(stage, margin), [stage, margin]);
   // Latest values for the listeners below, which are attached once.
-  const live = useRef({ view, stage, size, panEnabled, ceiling });
-  live.current = { view, stage, size, panEnabled, ceiling };
+  const live = useRef({ view, stage: room, size, panEnabled, ceiling });
+  live.current = { view, stage: room, size, panEnabled, ceiling };
 
   const resolved = useMemo(
-    () => resolveView(view, stage, size, ceiling),
-    [view, stage, size, ceiling],
+    () => resolveView(view, room, size, ceiling),
+    [view, room, size, ceiling],
   );
 
   const zoomBy = useCallback((factor: number, anchor?: Point) => {
@@ -98,8 +104,7 @@ export function useViewport(
     };
     element.addEventListener('wheel', onWheel, { passive: false });
 
-    // Dragging pans a zoomed image. (Keys and buttons do everything else, so the stage itself needs
-    // no keyboard handling.)
+    // Dragging pans a zoomed image (the view does the same for the arrow keys, with `pan`).
     const onMouseDown = (event: MouseEvent) => {
       if (event.button !== 0 || !live.current.panEnabled) return;
       const { view: v, stage: s, size: i, ceiling: c } = live.current;
@@ -137,6 +142,10 @@ export function useViewport(
   }, []);
   const zoomIn = useCallback(() => zoomBy(ZOOM_STEP), [zoomBy]);
   const zoomOut = useCallback(() => zoomBy(1 / ZOOM_STEP), [zoomBy]);
+  const pan = useCallback((delta: Point) => {
+    const now = live.current;
+    setView(panBy(now.view, delta, now.stage, now.size, now.ceiling));
+  }, []);
 
   return {
     stageRef,
@@ -149,5 +158,6 @@ export function useViewport(
     zoomToValue,
     zoomIn,
     zoomOut,
+    pan,
   };
 }

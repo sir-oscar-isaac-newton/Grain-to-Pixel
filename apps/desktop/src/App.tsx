@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import styles from './App.module.css';
+import { Announcer } from './app/Announcer';
 import { useUiStore, type View } from './app/store';
 import { DevelopView } from './features/develop/DevelopView';
 import { ImportView } from './features/import/ImportView';
 import { LibraryView } from './features/library/LibraryView';
 import { SettingsView } from './features/settings/SettingsView';
 import { UpdateNotice } from './features/update/UpdateNotice';
+import { Status } from './shared/announce/Status';
+import { useKeepFocus } from './shared/focus/focus';
 import { crashNotesTake, libraryInfo } from './shared/ipc';
 
 const VIEWS: readonly View[] = ['library', 'develop', 'import', 'settings'];
@@ -17,6 +20,7 @@ export function App() {
   const setView = useUiStore((s) => s.setView);
   const [version, setVersion] = useState<string | null>(null);
   const [crashed, setCrashed] = useState(false);
+  useKeepFocus();
 
   useEffect(() => {
     let alive = true;
@@ -67,8 +71,8 @@ export function App() {
       </header>
       <main className={styles.main}>
         {crashed && (
-          <div role="status" className={styles.notice}>
-            <span>{t('crash.notice')}</span>
+          <div className={styles.notice}>
+            <Status as="span">{t('crash.notice')}</Status>
             <button type="button" onClick={() => setCrashed(false)}>
               {t('crash.dismiss')}
             </button>
@@ -80,6 +84,7 @@ export function App() {
         {view === 'import' && <ImportView />}
         {view === 'settings' && <SettingsView />}
       </main>
+      <Announcer />
       <footer className={styles.footer}>
         {t('footer.version', { version: version ?? t('footer.unknown') })}
       </footer>

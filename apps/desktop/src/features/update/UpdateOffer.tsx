@@ -1,7 +1,9 @@
+import { HeldButton } from '@gtp/ui';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { updateInstall, updateRestart } from '../../shared/ipc';
 import { messageOf } from '../library/library-store';
+import { Status } from '../../shared/announce/Status';
 import styles from './update.module.css';
 
 export interface UpdateOfferInfo {
@@ -41,16 +43,18 @@ export function UpdateOffer({ offer, onLater }: UpdateOfferProps) {
   };
 
   return (
-    <div role="status" className={styles.offer}>
-      <p>{t('update.available', { version: offer.version, current: offer.current_version })}</p>
+    <section aria-label={t('update.label')} className={styles.offer}>
+      <Status>
+        {t('update.available', { version: offer.version, current: offer.current_version })}
+      </Status>
       {offer.notes && (
         <>
           <p>{t('update.notes')}</p>
           <pre className={styles.notes}>{offer.notes}</pre>
         </>
       )}
-      {phase === 'installing' && <p>{t('update.installing')}</p>}
-      {phase === 'installed' && <p>{t('update.installed')}</p>}
+      {phase === 'installing' && <Status>{t('update.installing')}</Status>}
+      {phase === 'installed' && <Status>{t('update.installed')}</Status>}
       {error && <p role="alert">{error}</p>}
       <div className={styles.buttons}>
         {phase === 'installed' ? (
@@ -59,15 +63,15 @@ export function UpdateOffer({ offer, onLater }: UpdateOfferProps) {
           </button>
         ) : (
           <>
-            <button type="button" disabled={phase === 'installing'} onClick={() => void install()}>
+            <HeldButton disabled={phase === 'installing'} onClick={() => void install()}>
               {t('update.install')}
-            </button>
-            <button type="button" disabled={phase === 'installing'} onClick={onLater}>
+            </HeldButton>
+            <HeldButton disabled={phase === 'installing'} onClick={onLater}>
               {t('update.later')}
-            </button>
+            </HeldButton>
           </>
         )}
       </div>
-    </div>
+    </section>
   );
 }

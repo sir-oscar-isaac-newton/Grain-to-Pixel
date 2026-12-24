@@ -1,4 +1,6 @@
+import { HeldButton } from '@gtp/ui';
 import { useTranslation } from 'react-i18next';
+import { Status } from '../../../../shared/announce/Status';
 import styles from '../../import.module.css';
 import { StepSection } from '../../capture/steps/StepSection';
 import { fileName, isComplete, moveFile, type Group } from '../../triplets';
@@ -52,24 +54,20 @@ export function FilesStep() {
       </fieldset>
 
       <div className={styles.row}>
-        <button
-          type="button"
-          disabled={files.busy || files.readOnly}
-          onClick={() => void files.choose()}
-        >
+        <HeldButton disabled={files.busy || files.readOnly} onClick={() => void files.choose()}>
           {files.busy && empty
             ? t('import.files.choosing')
             : t(kind === 'camera' ? 'import.files.choose' : 'import.files.chooseTiff')}
-        </button>
+        </HeldButton>
       </div>
 
       {files.chooseError && <p role="alert">{files.chooseError}</p>}
 
       {kind === 'tiff' && tiffPaths.length > 0 && (
         <>
-          <p role="status" className={styles.summary}>
+          <Status className={styles.summary}>
             {t('import.files.tiffSummary', { count: tiffPaths.length })}
-          </p>
+          </Status>
           <ol aria-label={t('import.files.tiffList')} className={styles.files}>
             {tiffPaths.map((path) => {
               const name = fileName(path);
@@ -92,11 +90,11 @@ export function FilesStep() {
 
       {kind === 'camera' && groups.length > 0 && (
         <>
-          <p role="status" className={styles.summary}>
+          <Status className={styles.summary}>
             {t('import.files.summary', { count: files.count })}
             {files.attention > 0 &&
               ` ${t('import.files.needAttention', { count: files.attention })}`}
-          </p>
+          </Status>
           <ol aria-label={t('import.files.candidates')} className={styles.groups}>
             {groups.map((group, index) => {
               const complete = isComplete(group);
@@ -145,8 +143,7 @@ export function FilesStep() {
                           <time className={styles.time}>{when(file.captured)}</time>
                           {complete && (
                             <span className={styles.moves}>
-                              <button
-                                type="button"
+                              <HeldButton
                                 aria-label={t('import.files.earlier', { name })}
                                 disabled={i === 0}
                                 onClick={() =>
@@ -157,9 +154,8 @@ export function FilesStep() {
                                 }
                               >
                                 {t('import.files.earlierShort')}
-                              </button>
-                              <button
-                                type="button"
+                              </HeldButton>
+                              <HeldButton
                                 aria-label={t('import.files.later', { name })}
                                 disabled={i === group.files.length - 1}
                                 onClick={() =>
@@ -170,7 +166,7 @@ export function FilesStep() {
                                 }
                               >
                                 {t('import.files.laterShort')}
-                              </button>
+                              </HeldButton>
                             </span>
                           )}
                         </li>

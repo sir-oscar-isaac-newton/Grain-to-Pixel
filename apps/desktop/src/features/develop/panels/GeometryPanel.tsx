@@ -1,5 +1,6 @@
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Slider } from '@gtp/ui';
+import { HeldButton, Slider } from '@gtp/ui';
 import type { Recipe } from '../../../shared/ipc';
 import {
   FULL_CROP,
@@ -23,6 +24,7 @@ import {
   type RatioState,
   type ScanSize,
 } from '../crop-ratio';
+import { Status } from '../../../shared/announce/Status';
 import styles from '../develop.module.css';
 import { geometryOf, withGeometry } from '../recipe-parts';
 import { resetGeometry } from '../recipe-reset';
@@ -36,6 +38,8 @@ const ANGLE_MAX = 45;
 const EDGES: readonly Edge[] = ['left', 'top', 'right', 'bottom'];
 
 interface GeometryPanelProps {
+  /** The key that stops picking, as the user knows it ("back to library" can be remapped). */
+  escapeKey?: string;
   recipe: Recipe;
   /** The library cannot be changed: everything is shown but nothing can be edited. */
   readOnly: boolean;
@@ -87,8 +91,10 @@ export function GeometryPanel({
   scan,
   onChange,
   auto = null,
+  escapeKey = 'Escape',
 }: GeometryPanelProps) {
   const { t, i18n } = useTranslation();
+  const ratioErrorId = useId();
   const geometry = geometryOf(recipe);
   const locked = readOnly || working;
   const edges = edgesOf(geometry.crop);
@@ -186,36 +192,35 @@ export function GeometryPanel({
           </p>
         )}
         <div className={styles.panelButtons}>
-          <button
-            type="button"
+          <HeldButton
             aria-pressed={cropping}
             disabled={locked}
             onClick={() => onCroppingChange(!cropping)}
           >
             {t('develop.crop.edit')}
-          </button>
-          <button
-            type="button"
+          </HeldButton>
+          <HeldButton
             disabled={locked || !confident || sameCrop(geometry.crop, detectedCrop)}
             onClick={() => change({ crop: detectedCrop })}
           >
             {t('develop.crop.useDetected')}
-          </button>
-          <button
-            type="button"
+          </HeldButton>
+          <HeldButton
             disabled={locked || sameCrop(geometry.crop, wholeCrop)}
             onClick={() => change({ crop: wholeCrop })}
           >
             {t('develop.crop.useWhole')}
-          </button>
-          <button type="button" disabled={locked} onClick={onUseAsRollFrameSize}>
+          </HeldButton>
+          <HeldButton disabled={locked} onClick={onUseAsRollFrameSize}>
             {t('develop.crop.useAsRollFrame')}
-          </button>
+          </HeldButton>
         </div>
         {cropping && (
-          <p className={styles.panelText} role="status">
-            {cropReady ? t('develop.crop.editing') : t('develop.crop.preparing')}
-          </p>
+          <Status className={styles.panelText}>
+            {cropReady
+              ? t('develop.crop.editing', { key: escapeKey })
+              : t('develop.crop.preparing')}
+          </Status>
         )}
         <div className={styles.ratio}>
           <label className={styles.ratioField}>
@@ -249,6 +254,7 @@ export function GeometryPanel({
                     value={ratio.custom[side]}
                     disabled={locked}
                     aria-invalid={customInvalid}
+                    aria-describedby={customInvalid ? ratioErrorId : undefined}
                     onChange={(event) =>
                       chooseRatio({
                         ...ratio,
@@ -261,26 +267,24 @@ export function GeometryPanel({
             </fieldset>
           )}
           {customInvalid && (
-            <p className={styles.panelText} role="alert">
+            <p id={ratioErrorId} className={styles.panelText} role="alert">
               {t('develop.crop.ratio.invalid')}
             </p>
           )}
           {ratio.mode !== 'free' && (
             <div className={styles.panelButtons}>
-              <button
-                type="button"
+              <HeldButton
                 disabled={locked || k === null}
                 onClick={() => chooseRatio({ ...ratio, portrait: !ratio.portrait })}
               >
                 {t('develop.crop.ratio.swap')}
-              </button>
-              <button
-                type="button"
+              </HeldButton>
+              <HeldButton
                 disabled={locked || k === null || sameCrop(geometry.crop, refit(ratio))}
                 onClick={() => change({ crop: refit(ratio) })}
               >
                 {t('develop.crop.ratio.fit')}
-              </button>
+              </HeldButton>
             </div>
           )}
           {k !== null && (
@@ -317,28 +321,26 @@ export function GeometryPanel({
           {t('develop.geometry.heading')}
         </h3>
         <div className={styles.panelButtons}>
-          <button type="button" disabled={locked} onClick={() => turnTo((geometry.rot90 + 3) % 4)}>
+          <HeldButton disabled={locked} onClick={() => turnTo((geometry.rot90 + 3) % 4)}>
             {t('develop.geometry.rotateLeft')}
-          </button>
-          <button type="button" disabled={locked} onClick={() => turnTo((geometry.rot90 + 1) % 4)}>
+          </HeldButton>
+          <HeldButton disabled={locked} onClick={() => turnTo((geometry.rot90 + 1) % 4)}>
             {t('develop.geometry.rotateRight')}
-          </button>
-          <button
-            type="button"
+          </HeldButton>
+          <HeldButton
             aria-pressed={geometry.flip_h}
             disabled={locked}
             onClick={() => change({ flip_h: !geometry.flip_h })}
           >
             {t('develop.geometry.flipH')}
-          </button>
-          <button
-            type="button"
+          </HeldButton>
+          <HeldButton
             aria-pressed={geometry.flip_v}
             disabled={locked}
             onClick={() => change({ flip_v: !geometry.flip_v })}
           >
             {t('develop.geometry.flipV')}
-          </button>
+          </HeldButton>
         </div>
         <div onFocus={() => onGuideChange(true)} onBlur={() => onGuideChange(false)}>
           <Slider

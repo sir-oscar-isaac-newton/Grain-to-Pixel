@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useTranslation } from 'react-i18next';
 import type { Recipe } from '../../../shared/ipc';
 import styles from '../develop.module.css';
@@ -76,7 +77,7 @@ export function BlackWhitePanel({
           className={styles.panelButtons}
         >
           {GRADES.map((grade) => (
-            <button
+            <HeldButton
               key={grade}
               type="button"
               aria-pressed={contrast === PAPER_GRADES[grade]}
@@ -86,7 +87,7 @@ export function BlackWhitePanel({
               }
             >
               {t('develop.blackWhite.grade', { n: grade })}
-            </button>
+            </HeldButton>
           ))}
         </div>
         <p id="bw-grade-hint" className={styles.panelText}>
@@ -99,7 +100,7 @@ export function BlackWhitePanel({
         </h4>
         <div role="group" aria-labelledby="bw-toning-heading" className={styles.panelButtons}>
           {TONINGS.map((name) => (
-            <button
+            <HeldButton
               key={name}
               type="button"
               aria-pressed={sameTone(split, TONING_PRESETS[name])}
@@ -109,7 +110,7 @@ export function BlackWhitePanel({
               }
             >
               {t(`develop.blackWhite.toning.${name}`)}
-            </button>
+            </HeldButton>
           ))}
         </div>
         <SplitToneSliders recipe={recipe} auto={auto} locked={locked} onChange={onChange} />

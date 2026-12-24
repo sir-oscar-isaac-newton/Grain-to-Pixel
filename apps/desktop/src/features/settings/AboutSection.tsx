@@ -16,6 +16,17 @@ interface AboutSectionProps {
   load?: () => Promise<string>;
 }
 
+/** A long text in its own scrolling box, which the keyboard can reach to scroll it. */
+function ScrollText({ name, text }: { name: string; text: string }) {
+  return (
+    // A box that scrolls must take focus, or it cannot be scrolled from the keyboard.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- see above
+    <pre className={styles.licenceText} tabIndex={0} role="region" aria-label={name}>
+      {text}
+    </pre>
+  );
+}
+
 /** About and licences: the app's licence, the third-party credits and every component's licence. */
 export function AboutSection({ load = loadComponentLicences }: AboutSectionProps) {
   const { t } = useTranslation();
@@ -44,11 +55,11 @@ export function AboutSection({ load = loadComponentLicences }: AboutSectionProps
 
       <details>
         <summary>{t('settings.about.licence')}</summary>
-        <pre className={styles.licenceText}>{licence}</pre>
+        <ScrollText name={t('settings.about.licence')} text={licence} />
       </details>
       <details>
         <summary>{t('settings.about.notices')}</summary>
-        <pre className={styles.licenceText}>{notices}</pre>
+        <ScrollText name={t('settings.about.notices')} text={notices} />
       </details>
       <details onToggle={(e) => toggled(e.currentTarget.open)}>
         <summary>{t('settings.about.components')}</summary>
@@ -58,7 +69,9 @@ export function AboutSection({ load = loadComponentLicences }: AboutSectionProps
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        {components !== null && <pre className={styles.licenceText}>{components}</pre>}
+        {components !== null && (
+          <ScrollText name={t('settings.about.components')} text={components} />
+        )}
       </details>
     </section>
   );

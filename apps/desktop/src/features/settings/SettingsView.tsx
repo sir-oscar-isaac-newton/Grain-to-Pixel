@@ -1,3 +1,4 @@
+import { HeldButton, useHeld } from '@gtp/ui';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUiStore } from '../../app/store';
@@ -23,6 +24,33 @@ import { StartingLookSection } from './StartingLookSection';
 import { UpdatesSection } from './UpdatesSection';
 import { VerifySection } from './VerifySection';
 import styles from './settings.module.css';
+
+/** A feature flag's switch: it keeps focus while its own change is being saved. */
+function FlagSwitch({
+  checked,
+  saving,
+  onChange,
+}: {
+  checked: boolean;
+  saving: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const held = useHeld(saving);
+  return (
+    <input
+      type="checkbox"
+      role="switch"
+      checked={checked}
+      disabled={held.disabled}
+      aria-disabled={held.ariaDisabled}
+      onFocus={held.onFocus}
+      onBlur={held.onBlur}
+      onChange={(e) => {
+        if (!held.blocked) onChange(e.target.checked);
+      }}
+    />
+  );
+}
 
 /**
  * Settings: where the library is and how much room is left, and the runtime feature flags with
@@ -152,7 +180,7 @@ export function SettingsView() {
 
   return (
     <section aria-labelledby="settings-title" className={styles.view}>
-      <h2 id="settings-title" className={styles.title}>
+      <h2 id="settings-title" className={styles.title} tabIndex={-1} data-view-heading>
         {t('settings.title')}
       </h2>
 
@@ -232,12 +260,10 @@ export function SettingsView() {
             <legend>{t('settings.flags.legend')}</legend>
             {FLAG_NAMES.map((name) => (
               <label key={name} className={styles.flag}>
-                <input
-                  type="checkbox"
-                  role="switch"
+                <FlagSwitch
                   checked={flags[name]}
-                  disabled={saving.has(name)}
-                  onChange={(e) => void save({ [name]: e.target.checked })}
+                  saving={saving.has(name)}
+                  onChange={(on) => void save({ [name]: on })}
                 />
                 <span className={styles.flagName}>
                   {t(`settings.flags.${name}.name`)}
@@ -256,8 +282,7 @@ export function SettingsView() {
           !error && <p role="status">{t('settings.loading')}</p>
         )}
         <div className={styles.buttons}>
-          <button
-            type="button"
+          <HeldButton
             disabled={differing.length === 0 || saving.size > 0}
             onClick={() =>
               defaults &&
@@ -265,7 +290,7 @@ export function SettingsView() {
             }
           >
             {t('settings.flags.reset')}
-          </button>
+          </HeldButton>
         </div>
         {error && <p role="alert">{error}</p>}
       </section>

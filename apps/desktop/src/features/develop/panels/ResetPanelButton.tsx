@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useTranslation } from 'react-i18next';
 
 interface ResetPanelButtonProps {
@@ -11,13 +12,12 @@ interface ResetPanelButtonProps {
 export function ResetPanelButton({ panel, disabled, onClick }: ResetPanelButtonProps) {
   const { t } = useTranslation();
   return (
-    <button
-      type="button"
+    <HeldButton
       disabled={disabled}
       aria-label={t('develop.resetPanel.label', { panel })}
       onClick={onClick}
     >
       {t('develop.resetPanel.text')}
-    </button>
+    </HeldButton>
   );
 }

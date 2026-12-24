@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,11 +12,13 @@ import {
   type Levels,
   type ZoomStep,
 } from '../../../shared/ipc';
+import { announce } from '../../../shared/announce/announce';
 import { messageOf } from '../../library/library-store';
 import styles from '../import.module.css';
 import { canAnalyse, createAnalyser } from './analyse-frame';
 import { useOptionalCaptureRig } from './CaptureRig';
 import { areaBetween, areaPercents, DRAG_THRESHOLD_PX, type Area } from './area';
+import { keyRect } from './guides';
 import { GuideControls, GuideOverlay, useGuides } from './LiveViewGuides';
 import {
   MAX_SENSITIVITY,
@@ -58,6 +61,9 @@ const PEAK_CHOICES = Object.keys(PEAK_COLOURS) as PeakColour[];
 
 /** The middle of the picture, where a zoomed spot starts and where a key press on it points. */
 const MIDDLE = { x: 0.5, y: 0.5 };
+
+/** The calibration area a keyboard user starts from, before moving and sizing it. */
+const DEFAULT_AREA: Area = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
 
 const ARROWS = [
   { key: 'moveLeft', dx: -1, dy: 0 },
@@ -128,6 +134,12 @@ export function LiveView({
   const dragged = useRef(false);
   const [draft, setDraft] = useState<Area | null>(null);
   const shownArea = draft ?? calibrationArea;
+  const areaKeys = useRef<HTMLDivElement>(null);
+  /** An area set from the keyboard: there is no pointer to show it, so it is also said. */
+  const setAreaByKey = (next: Area) => {
+    onCalibrationAreaChange(next);
+    announce(t('import.capture.liveView.areaLabel', areaPercents(next)));
+  };
 
   // Focus aids: peaking and the sharpness number come from each frame, the zoom from the camera.
   const [peaking, setPeaking] = useState(false);
@@ -394,14 +406,9 @@ export function LiveView({
             {t('import.capture.liveView.stop')}
           </button>
         ) : (
-          <button
-            type="button"
-            disabled={blocked}
-            aria-describedby="import-live-view-help"
-            onClick={start}
-          >
+          <HeldButton disabled={blocked} aria-describedby="import-live-view-help" onClick={start}>
             {t('import.capture.liveView.start')}
-          </button>
+          </HeldButton>
         )}
         {running && rate !== null && (
           <p role="status" aria-live="off">
@@ -510,9 +517,9 @@ export function LiveView({
             className={styles.captureLiveMove}
           >
             {ARROWS.map(({ key, dx, dy }) => (
-              <button key={key} type="button" disabled={blocked} onClick={() => nudge(dx, dy)}>
+              <HeldButton key={key} type="button" disabled={blocked} onClick={() => nudge(dx, dy)}>
                 {t(`import.capture.liveView.${key}`)}
-              </button>
+              </HeldButton>
             ))}
           </div>
           <p className={styles.muted}>{t('import.capture.liveView.areaHint')}</p>
@@ -587,7 +594,14 @@ export function LiveView({
                 dragged.current = false;
                 return;
               }
-              if (steps.length === 0) return;
+              if (steps.length === 0) {
+                // A key press cannot drag: it goes to the area, which the arrow keys set.
+                if (e.detail === 0) {
+                  if (!calibrationArea) setAreaByKey(DEFAULT_AREA);
+                  areaKeys.current?.focus();
+                }
+                return;
+              }
               const box = e.currentTarget.getBoundingClientRect();
               // A key press has no position: it points at the middle.
               if (e.detail === 0 || box.width === 0 || box.height === 0) return aim(MIDDLE);
@@ -595,6 +609,36 @@ export function LiveView({
                 x: Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)),
                 y: Math.min(1, Math.max(0, (e.clientY - box.top) / box.height)),
               });
+            }}
+          />
+        )}
+        {url && zoomIndex === 0 && (
+          // A rectangle set with the arrow keys has no standard widget role; the application role
+          // says that the element handles those keys itself. The mouse goes through it.
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- see above
+          <div
+            ref={areaKeys}
+            className={styles.captureLiveAreaKeys}
+            role="application"
+            tabIndex={blocked ? -1 : 0}
+            aria-label={t('import.capture.liveView.areaKeys')}
+            style={
+              shownArea
+                ? {
+                    left: `${shownArea.x * 100}%`,
+                    top: `${shownArea.y * 100}%`,
+                    width: `${shownArea.w * 100}%`,
+                    height: `${shownArea.h * 100}%`,
+                  }
+                : undefined
+            }
+            onKeyDown={(e) => {
+              if (blocked || e.ctrlKey || e.metaKey || e.altKey) return;
+              const next = keyRect(calibrationArea ?? DEFAULT_AREA, e.key, e.shiftKey);
+              if (!next) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setAreaByKey(next);
             }}
           />
         )}

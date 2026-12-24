@@ -1,8 +1,10 @@
+import { HeldButton } from '@gtp/ui';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { updateCheck } from '../../shared/ipc';
 import { messageOf } from '../library/library-store';
 import { UpdateOffer, type UpdateOfferInfo } from '../update/UpdateOffer';
+import { Status } from '../../shared/announce/Status';
 import styles from './settings.module.css';
 
 interface UpdatesSectionProps {
@@ -43,11 +45,11 @@ export function UpdatesSection({ enabled }: UpdatesSectionProps) {
       <p className={styles.muted}>{t('settings.updates.intro')}</p>
       {!enabled && <p className={styles.muted}>{t('settings.updates.off')}</p>}
       <div className={styles.buttons}>
-        <button type="button" disabled={!enabled || checking} onClick={() => void check()}>
+        <HeldButton disabled={!enabled || checking} onClick={() => void check()}>
           {checking ? t('settings.updates.checking') : t('settings.updates.check')}
-        </button>
+        </HeldButton>
       </div>
-      {result?.kind === 'upToDate' && <p role="status">{t('settings.updates.upToDate')}</p>}
+      {result?.kind === 'upToDate' && <Status>{t('settings.updates.upToDate')}</Status>}
       {result?.kind === 'offer' && (
         <UpdateOffer offer={result.offer} onLater={() => setResult(null)} />
       )}

@@ -1,4 +1,4 @@
-import { ProgressList } from '@gtp/ui';
+import { HeldButton, ProgressList } from '@gtp/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatBytes } from '../../shared/format';
@@ -12,13 +12,13 @@ interface VerifySectionProps {
   onFinished: () => void;
 }
 
-/** What a finished check found, in words. */
+/** What a finished check found, in words. Shown only: the app says how the check ended. */
 function Findings({ result }: { result: VerifyResult }) {
   const { t, i18n } = useTranslation();
   const { problems, thumbnails_missing: thumbnails, stray_folders: strays } = result;
   const nothing = problems.length === 0 && thumbnails === 0 && strays.length === 0;
   return (
-    <div role="status" className={styles.result}>
+    <div role="status" aria-live="off" className={styles.result}>
       <p>
         {result.bytes_checked === null
           ? t('settings.verify.checked', { count: result.files_checked })
@@ -107,9 +107,9 @@ export function VerifySection({ onFinished }: VerifySectionProps) {
       </h3>
       <p className={styles.muted}>{t('settings.verify.intro')}</p>
       <div className={styles.buttons}>
-        <button type="button" disabled={running || starting} onClick={() => void start()}>
+        <HeldButton disabled={running || starting} onClick={() => void start()}>
           {t('settings.verify.start')}
-        </button>
+        </HeldButton>
       </div>
       {error && <p role="alert">{error}</p>}
       {job && (

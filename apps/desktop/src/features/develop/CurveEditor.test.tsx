@@ -236,6 +236,10 @@ describe('CurveEditor', () => {
       await user.click(screen.getByRole('button', { name: 'Reset curve' }));
       expect(last(changes)[1]).toEqual([]);
       expect(screen.getByText('This curve changes nothing.')).toBeInTheDocument();
+      // There is nothing left to reset: the button keeps focus, marked unavailable.
+      const reset = screen.getByRole('button', { name: 'Reset curve' });
+      expect(reset).toHaveFocus();
+      expect(reset).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('leave the other curves alone', async () => {

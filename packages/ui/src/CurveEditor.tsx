@@ -9,6 +9,7 @@ import {
   removePoint,
   type CurvePoint,
 } from './curve-math';
+import { HeldButton } from './HeldButton';
 
 export type CurveChannel = 'master' | 'r' | 'g' | 'b';
 export type CurveSet = Record<CurveChannel, CurvePoint[]>;
@@ -263,8 +264,7 @@ export function CurveEditor({ curves, text, onChange, disabled = false }: CurveE
         >
           {text.remove}
         </button>
-        <button
-          type="button"
+        <HeldButton
           disabled={disabled || (channel !== 'master' && count === 0)}
           onClick={() => {
             setSelected(null);
@@ -272,7 +272,7 @@ export function CurveEditor({ curves, text, onChange, disabled = false }: CurveE
           }}
         >
           {text.reset}
-        </button>
+        </HeldButton>
       </div>
     </div>
   );

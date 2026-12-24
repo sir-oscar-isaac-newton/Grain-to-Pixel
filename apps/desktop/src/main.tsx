@@ -7,6 +7,7 @@ import './shared/i18n';
 import { applySavedStyle } from './shared/styles/style';
 import './shared/styles/tokens.css';
 import './shared/styles/base.css';
+import './shared/styles/forced-colors.css';
 
 installGlobalErrorHandlers();
 

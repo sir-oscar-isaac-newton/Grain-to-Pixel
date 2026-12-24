@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { flatFieldCopy, type Roll } from '../../../../shared/ipc';
@@ -55,16 +56,11 @@ export function FlatFieldStep({ onSkipped }: FlatFieldStepProps) {
         onBusyChange={rig.setCapturing}
       />
       <div className={styles.buttons}>
-        <button
-          type="button"
-          disabled={!roll || readOnly || rig.busy}
-          onClick={() => setReusing(roll)}
-        >
+        <HeldButton disabled={!roll || readOnly || rig.busy} onClick={() => setReusing(roll)}>
           {t('library.rolls.useFlatField')}
-        </button>
+        </HeldButton>
         {state.mark !== 'done' && (
-          <button
-            type="button"
+          <HeldButton
             disabled={rig.busy}
             onClick={() => {
               rig.setFlatFieldSkipped(true);
@@ -72,7 +68,7 @@ export function FlatFieldStep({ onSkipped }: FlatFieldStepProps) {
             }}
           >
             {t('import.steps.flatField.skip')}
-          </button>
+          </HeldButton>
         )}
       </div>
       {error && <p role="alert">{error}</p>}

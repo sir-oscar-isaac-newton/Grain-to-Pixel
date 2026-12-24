@@ -1,6 +1,8 @@
+import { HeldButton } from '@gtp/ui';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUiStore } from '../../app/store';
+import { Status } from '../../shared/announce/Status';
 import { formatBytes } from '../../shared/format';
 import {
   frameSetFlag,
@@ -90,7 +92,7 @@ export function LibraryView() {
 
   return (
     <section aria-labelledby="library-title" className={styles.view}>
-      <h2 id="library-title" className={styles.title}>
+      <h2 id="library-title" className={styles.title} tabIndex={-1} data-view-heading>
         {t('library.title')}
       </h2>
       {phase === 'loading' && <p role="status">{t('library.loading')}</p>}
@@ -111,41 +113,30 @@ export function LibraryView() {
               <span className={styles.muted} aria-live="polite">
                 {selectedCount > 0 && t('library.grid.selected', { count: selectedCount })}
               </span>
-              <button
-                type="button"
-                disabled={selectedCount === 0}
-                onClick={() => setExporting(true)}
-              >
+              <HeldButton disabled={selectedCount === 0} onClick={() => setExporting(true)}>
                 {t('export.open')}
-              </button>
-              <button
-                type="button"
+              </HeldButton>
+              <HeldButton
                 disabled={selectedCount === 0 || library.read_only}
                 onClick={() => setApplying(true)}
               >
                 {t('apply.open')}
-              </button>
-              <button
-                type="button"
+              </HeldButton>
+              <HeldButton
                 disabled={selectedCount === 0 || library.read_only}
                 onClick={() => setApplyingPreset(true)}
               >
                 {t('library.applyPreset.open')}
-              </button>
-              <button
-                type="button"
-                disabled={selectingRejected}
-                onClick={() => void selectRejected()}
-              >
+              </HeldButton>
+              <HeldButton disabled={selectingRejected} onClick={() => void selectRejected()}>
                 {t('library.selectRejected')}
-              </button>
-              <button
-                type="button"
+              </HeldButton>
+              <HeldButton
                 disabled={selectedCount === 0 || library.read_only}
                 onClick={() => setDeleting(true)}
               >
                 {t('deleteFrames.open')}
-              </button>
+              </HeldButton>
             </div>
             {applying && (
               <ApplySettingsDialog
@@ -178,13 +169,11 @@ export function LibraryView() {
               />
             )}
             {library.read_only && (
-              <p role="status" className={styles.banner}>
-                {t('library.readOnly')}
-              </p>
+              <Status className={styles.banner}>{t('library.readOnly')}</Status>
             )}
             {notice && (
-              <div role="status" className={styles.banner}>
-                <span>{t(notice.key, notice.values)}</span>
+              <div className={styles.banner}>
+                <Status as="span">{t(notice.key, notice.values)}</Status>
                 <button type="button" onClick={() => setNotice(null)}>
                   {t('library.notice.dismiss')}
                 </button>

@@ -8,6 +8,7 @@
         "height": 800,
         "minWidth": 960,
         "minHeight": 600,
+        "zoomHotkeysEnabled": true,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222"
       }
     ]

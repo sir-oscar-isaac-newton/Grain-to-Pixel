@@ -291,7 +291,7 @@ describe('LibraryView: pick and reject', () => {
           }),
       );
       await user.click(selectRejected());
-      expect(selectRejected()).toBeDisabled();
+      expect(selectRejected()).toHaveAttribute('aria-disabled', 'true');
       await act(async () => release());
       await waitFor(() => expect(selectRejected()).toBeEnabled());
     });

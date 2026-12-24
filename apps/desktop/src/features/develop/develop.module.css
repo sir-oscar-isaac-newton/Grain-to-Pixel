@@ -79,6 +79,25 @@
   outline-color: var(--canvas-text);
 }
 
+/*
+ * The picture's own ring, drawn over the canvas (which would cover an outline inside the stage).
+ * The dark line inside it keeps the ring visible over a bright picture.
+ */
+.stage:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 2px solid var(--canvas-text);
+  box-shadow: inset 0 0 0 2px var(--mark-guide-edge);
+}
+
+/* A message over a picture (a reference that could not be drawn again) has its own dark ground. */
+.stage > canvas ~ .message {
+  color: var(--mark-badge-text);
+  background: var(--mark-badge);
+}
+
 /* The frame on the stage, and (while comparing) the reference beside it. */
 .panes {
   display: flex;
@@ -199,6 +218,8 @@
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+  /* Room for the focus ring of what sits at the edge, which the scroller would cut off. */
+  padding: 4px;
   overflow: auto;
   /* Room for the scrollbar is always there, so the panel does not shift when it appears. */
   scrollbar-gutter: stable;
@@ -256,6 +277,12 @@
 .itemReference {
   border-style: dashed;
   border-color: var(--text);
+}
+
+/* Where the arrow keys are while a frame is being chosen. */
+.strip:focus-visible .item[data-active] {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .item[aria-selected='true'] {
@@ -385,6 +412,7 @@
   position: absolute;
   pointer-events: none;
   border: 1px solid var(--mark-light);
+  box-shadow: 0 0 0 1px var(--mark-guide-edge);
   background: var(--mark-pick-fill);
 }
 
@@ -396,6 +424,36 @@
   left: 50%;
   max-width: none;
   pointer-events: none;
+}
+
+/* The point a pick from the keyboard takes: the picture has focus and the marker is on it. */
+.pickCursor {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  pointer-events: none;
+}
+
+.pickCursor:focus-visible {
+  outline: 2px solid var(--mark-light);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 4px var(--mark-guide-edge);
+}
+
+.pickMarker {
+  display: none;
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border: 2px solid var(--mark-light);
+  border-radius: 50%;
+  outline: 2px solid var(--mark-handle-edge);
+}
+
+.pickCursor:focus-visible .pickMarker {
+  display: block;
 }
 
 .crop {
@@ -472,7 +530,10 @@
   cursor: ew-resize;
 }
 
-/* A thirds grid over the picture while the straighten slider is in use, to judge a horizon. */
+/*
+ * A thirds grid over the picture while the straighten slider is in use, to judge a horizon. Each
+ * light line has a dark one beside it, so it reads over dark and bright film.
+ */
 .guide {
   background-image:
     linear-gradient(
@@ -480,6 +541,8 @@
       transparent calc(33.333% - 0.5px),
       var(--mark-thirds) 0,
       var(--mark-thirds) calc(33.333% + 0.5px),
+      var(--mark-guide-edge) 0,
+      var(--mark-guide-edge) calc(33.333% + 1.5px),
       transparent 0
     ),
     linear-gradient(
@@ -487,6 +550,8 @@
       transparent calc(66.666% - 0.5px),
       var(--mark-thirds) 0,
       var(--mark-thirds) calc(66.666% + 0.5px),
+      var(--mark-guide-edge) 0,
+      var(--mark-guide-edge) calc(66.666% + 1.5px),
       transparent 0
     ),
     linear-gradient(
@@ -494,6 +559,8 @@
       transparent calc(33.333% - 0.5px),
       var(--mark-thirds) 0,
       var(--mark-thirds) calc(33.333% + 0.5px),
+      var(--mark-guide-edge) 0,
+      var(--mark-guide-edge) calc(33.333% + 1.5px),
       transparent 0
     ),
     linear-gradient(
@@ -501,6 +568,8 @@
       transparent calc(66.666% - 0.5px),
       var(--mark-thirds) 0,
       var(--mark-thirds) calc(66.666% + 0.5px),
+      var(--mark-guide-edge) 0,
+      var(--mark-guide-edge) calc(66.666% + 1.5px),
       transparent 0
     );
 }

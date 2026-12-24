@@ -25,7 +25,7 @@ export const SEARCH_DELAY_MS = 250;
  */
 export function SearchBar({ total }: { total: number | null }) {
   const { t } = useTranslation();
-  const ids = { film: useId(), camera: useId(), panel: useId() };
+  const ids = { film: useId(), camera: useId(), panel: useId(), dates: useId() };
   const filters = useLibraryStore((s) => s.filters);
   const setFilters = useLibraryStore((s) => s.setFilters);
   const flagFilter = useLibraryStore((s) => s.flagFilter);
@@ -58,6 +58,7 @@ export function SearchBar({ total }: { total: number | null }) {
     return { film: distinct((r) => r.film_stock), camera: distinct((r) => r.camera) };
   }, [rolls]);
 
+  const searchInput = useRef<HTMLInputElement>(null);
   const change = (patch: Partial<Filters>) => setFilters({ ...filters, ...patch });
   const chosen = filters.tagIds.flatMap((id) => tags.filter((tag) => tag.id === id));
   const active = activeFilterCount(filters);
@@ -76,6 +77,7 @@ export function SearchBar({ total }: { total: number | null }) {
     <div className={styles.search}>
       <div className={styles.searchRow} role="search">
         <input
+          ref={searchInput}
           type="search"
           className={styles.searchInput}
           aria-label={t('library.search.label')}
@@ -118,6 +120,8 @@ export function SearchBar({ total }: { total: number | null }) {
           onClick={() => {
             setText('');
             setFilters(NO_FILTERS);
+            // The button turns unavailable now: back to the search field.
+            searchInput.current?.focus();
           }}
         >
           {t('library.search.clear')}
@@ -185,6 +189,7 @@ export function SearchBar({ total }: { total: number | null }) {
             <input
               type="text"
               value={filters.from}
+              aria-describedby={ids.dates}
               placeholder="2026-07"
               onChange={(e) => change({ from: e.target.value })}
             />
@@ -194,6 +199,7 @@ export function SearchBar({ total }: { total: number | null }) {
             <input
               type="text"
               value={filters.to}
+              aria-describedby={ids.dates}
               placeholder="2026-08-02"
               onChange={(e) => change({ to: e.target.value })}
             />
@@ -212,7 +218,9 @@ export function SearchBar({ total }: { total: number | null }) {
             .filter((tag) => !filters.tagIds.includes(tag.id))
             .map((tag) => tag.name)}
         />
-        <p className={styles.hint}>{t('library.search.dateHint')}</p>
+        <p id={ids.dates} className={styles.hint}>
+          {t('library.search.dateHint')}
+        </p>
       </div>
     </div>
   );

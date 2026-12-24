@@ -236,7 +236,10 @@ describe('ImportView: camera files', () => {
 
     expect(await screen.findByText(/The import started/)).toBeInTheDocument();
     // The files are cleared once the import started.
-    expect(screen.getByRole('button', { name: 'Import 0 triplets' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Import 0 triplets' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     const bar = await screen.findByRole('progressbar', { name: 'Import into Harbour' });
     expect(bar).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));

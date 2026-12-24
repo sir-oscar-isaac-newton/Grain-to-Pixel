@@ -6,8 +6,8 @@ use gtp_core::model::FILM_BASE_MIN_CONFIDENCE;
 use gtp_core::recipe::{Crop, Geometry, Invert};
 use gtp_core::{AppError, FilmFormat, FilmType, FrameKind, ImageF32, Look, Recipe, Roll};
 use gtp_negative::{
-    auto_film_base_lit, auto_levels, auto_levels_combined, clear_edges, detect_frame_with,
-    normalize, unlit_edges, BaseEstimate, EdgeMask, FrameDetection, FrameHint,
+    auto_film_base_lit, auto_levels, auto_levels_combined, clear_edges, detect_camera_frame,
+    detect_frame_with, normalize, unlit_edges, BaseEstimate, EdgeMask, FrameDetection, FrameHint,
     DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE, MIN_CONFIDENCE, REBATE_TOLERANCE,
 };
 
@@ -195,6 +195,9 @@ fn detection_base(own: BaseEstimate, used: [f32; 3]) -> [f32; 3] {
 /// bare light or sprocket holes in view would be read as the frame's own base. Only when it finds
 /// no frame is the own base tried, and taken when it does better. A supplied guess gives way to the
 /// frame's measurement (see `detection_base`).
+///
+/// A camera capture is detected by [`detect_camera_frame`], which does not keep a rebate crop that
+/// has the unlit carrier in it (ADR 0029); a scan by [`detect_frame_with`].
 fn find_frame(
     input: &PipelineInput,
     proxy: &ImageF32,
@@ -203,16 +206,20 @@ fn find_frame(
     hint: Option<FrameHint>,
     own: impl Fn() -> Result<BaseEstimate, AppError>,
 ) -> Result<FrameDetection, AppError> {
+    let detect = match input.kind {
+        FrameKind::RgbTriplet => detect_camera_frame,
+        FrameKind::ScanRgbIr => detect_frame_with,
+    };
     let with = |base: [f32; 3]| -> Result<FrameDetection, AppError> {
         let mut scan = proxy.clone();
         normalize(&mut scan, base)?;
-        detect_frame_with(&scan, hint)
+        detect(&scan, hint)
     };
     if input.film_base.is_none() {
-        return detect_frame_with(normalized, hint);
+        return detect(normalized, hint);
     }
     if input.film_base_trusted {
-        let found = detect_frame_with(normalized, hint)?;
+        let found = detect(normalized, hint)?;
         if found.confidence >= MIN_CONFIDENCE {
             return Ok(found);
         }
@@ -225,7 +232,7 @@ fn find_frame(
     }
     let base = detection_base(own()?, used);
     if base == used {
-        detect_frame_with(normalized, hint)
+        detect(normalized, hint)
     } else {
         with(base)
     }
@@ -437,6 +444,79 @@ mod tests {
             }
         }
         ImageF32::new(300, 200, 3, data).unwrap()
+    }
+
+    /// A 300 x 200 frame: black down both sides outside columns 40 to 260, and between them
+    /// unexposed film 30 rows deep above and below a picture. On a camera capture the black is the
+    /// carrier, on a scan the holder's strips.
+    fn framed_between_black(kind: FrameKind, base: [f32; 3]) -> PipelineInput {
+        let mut data = Vec::new();
+        for y in 0..200usize {
+            for x in 0..300usize {
+                let v = if !(40..260).contains(&x) {
+                    0.003
+                } else if (30..170).contains(&y) {
+                    0.3 + 0.4 * ((x * 7 + y * 3) % 10) as f32 / 10.0
+                } else {
+                    1.0
+                };
+                data.extend(base.map(|b| v * b));
+            }
+        }
+        PipelineInput {
+            rgb: Arc::new(ImageF32::new(300, 200, 3, data).unwrap()),
+            ir: None,
+            film_base: None,
+            film_base_trusted: false,
+            light: None,
+            full_long_edge: None,
+            kind,
+        }
+    }
+
+    const SIZE_HINT: FrameHint = FrameHint {
+        aspect: 1.34,
+        size: Some([220.0 / 300.0, 140.0 / 200.0]),
+    };
+
+    #[test]
+    fn a_camera_captures_crop_leaves_the_carrier_out_whatever_base_it_is_given() {
+        let base = [0.76, 0.475, 0.304];
+        let input = framed_between_black(FrameKind::RgbTriplet, base);
+        let dimmer = base.map(|b| b * 0.98);
+        for (name, film_base, trusted) in [
+            ("measured", None, false),
+            ("trusted", Some(base), true),
+            ("guess", Some(base), false),
+            ("guess the frame's own replaces", Some(dimmer), false),
+        ] {
+            let input = PipelineInput {
+                film_base,
+                film_base_trusted: trusted,
+                ..input.clone()
+            };
+            let a = analyze_with(&input, Some(SIZE_HINT)).unwrap();
+            assert_crop(&a, [40.0 / 300.0, 0.15, 260.0 / 300.0, 0.85], name);
+            // Without the frame's size nothing changes: the rebate's full width.
+            let plain = analyze(&input).unwrap();
+            assert_crop(&plain, [0.0, 0.15, 1.0, 0.85], name);
+        }
+    }
+
+    #[test]
+    fn a_scan_keeps_its_holder_strips_in_the_crop_with_a_frame_size() {
+        let base = [0.76, 0.475, 0.304];
+        let scanned = framed_between_black(FrameKind::ScanRgbIr, base);
+        for (film_base, trusted) in [(None, false), (Some(base), true), (Some(base), false)] {
+            let input = PipelineInput {
+                film_base,
+                film_base_trusted: trusted,
+                ..scanned.clone()
+            };
+            let a = analyze_with(&input, Some(SIZE_HINT)).unwrap();
+            assert_crop(&a, [0.0, 0.15, 1.0, 0.85], "scan");
+            assert_eq!(a.frame, analyze(&input).unwrap().frame);
+        }
     }
 
     #[test]

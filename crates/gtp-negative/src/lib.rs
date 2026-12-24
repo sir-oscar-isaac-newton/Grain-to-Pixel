@@ -13,8 +13,8 @@ pub use auto_base::{auto_film_base, auto_film_base_lit};
 pub use clear_light::clear_edges;
 pub use film_base::{roll_base, sample_film_base, BaseEstimate, Rect};
 pub use frame_detect::{
-    detect_frame, detect_frame_with, FrameDetection, FrameHint, BLACK_LEVEL, MIN_CONFIDENCE,
-    REBATE_TOLERANCE,
+    detect_camera_frame, detect_frame, detect_frame_with, FrameDetection, FrameHint, BLACK_LEVEL,
+    MIN_CONFIDENCE, REBATE_TOLERANCE,
 };
 pub use invert::{
     auto_levels, auto_levels_combined, combine_weights, invert, levels_from_sample, levels_or_auto,

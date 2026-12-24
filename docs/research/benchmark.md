@@ -465,3 +465,28 @@ The camera reports are identical line for line. Only one scan has a strip, Ektac
 
   With the balance off the reports of 0001 and 0003 are identical before and after, and 0002 goes from 34.8 / 48.1 to 21.4 / 32.2 (all scans, Neutral: 19.4 / 36.7 to 19.1 / 32.8). Over the three frames of the roll Neutral goes from 17.4 / 40.1 to 17.1 / 29.9. The old numbers of 0001 and 0003 leaned on a balance that was taken partly from a wrong picture.
 - The Frontier render of the scans is still much too dark, and Ektacolor400 0002 loses the lift the wrong black point gave it there (P-41).
+
+## After P-43
+
+Measured on 2026-12-24, on the machine of Q-03, with the four runs of "Why the limits moved". On camera captures, a confident rebate crop with the unlit carrier in it now gives way to the window of the frame's size ([ADR 0029](../../decisions/0029-camera-crop-without-carrier.md)). "Before" is "After P-42".
+
+| Set and look | Before | After P-43 | Guard | Compared frames |
+|---|---|---|---|---|
+| Triplets, Frontier | 9.4 / 22.9 | 9.2 / 21.4 | <= 10 / <= 25 | 15 of 15 |
+| Triplets, Neutral | 17.6 / 44.7 | 17.4 / 44.1 | <= 18 / <= 46 | 15 of 15 |
+| LS-50, Neutral | 15.7 / 26.1 | 15.7 / 26.1 | <= 17 / <= 29 | 11 of 12 |
+| LS-50, Frontier | 22.9 / 48.3 | 22.9 / 48.3 | <= 24 / <= 50 | 8 of 12 |
+
+Only frames 01 and 02 changed (crop gap, median / p95 ΔE). The lines of the other 13 camera frames and of all scans are identical.
+
+| Frame and look | Crop gap before | Crop gap after | Before | After |
+|---|---|---|---|---|
+| 01, Frontier | 8.2 % | 0.8 % | 7.5 / 26.0 | 7.1 / 17.1 |
+| 02, Frontier | 9.4 % | 1.2 % | 12.5 / 29.1 | 10.9 / 23.4 |
+| 01, Neutral | 8.1 % | 0.9 % | 8.0 / 39.2 | 8.0 / 23.8 |
+| 02, Neutral | 9.4 % | 1.2 % | 14.5 / 49.3 | 13.5 / 44.8 |
+
+- The rebate crop of both is the full width. Its confidence is 0.687 on 01 and 0.600 on 02 (0.591 with the frame's own base, at the import's first pass); the window's is 0.621 and 0.588. It starts 8.2 % in from the left and is 87.4 % of the width.
+- **Without a flat field** (Frontier and Neutral, balance off) the reports are identical before and after: 10.7 / 23.1 and 17.3 / 44.8. The search by rebate was not confident on 01 and 02 there.
+- **Scans.** A trial of the rule on the reference scans with a frame hint (the 645 aspect) took their crop gap from 2.0 to 3.5 % to 8.1 to 8.9 %, so they are left out of it.
+- **Real import.** Frames 01 and 02 were also imported by the app's import code into a temporary 645 roll with the flat field. Both crops start 8.2 % in from the left and are 87.4 % wide and 97.0 % high, and the thumbnails show no carrier. On a 35 mm roll, which has no frame size to go by, they keep the full width as before.

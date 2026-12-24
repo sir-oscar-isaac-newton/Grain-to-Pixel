@@ -64,7 +64,7 @@ const STRIP: usize = 2;
 /// Clear film is no brighter than this (a density above the film base in use, 1.4 times its light);
 /// anything brighter is bare light. A wrong base only makes bare light count as film, or a rebate
 /// that runs to the picture's edge as bare light.
-const BARE_LIGHT: f32 = -0.15;
+pub(crate) const BARE_LIGHT: f32 = -0.15;
 /// Two bands this close in level are one carrier.
 const PAIR_LEVEL: f32 = 0.35;
 /// The soft edge of a band is followed at most this many cells ...
@@ -86,9 +86,11 @@ const MARGIN: usize = 1;
 /// measure.
 const MIN_KEPT: f32 = 0.25;
 
-/// The pixels of a crop that are unlit carrier (see [`unlit_edges`]).
+/// The pixels along the sides of a crop that the automatic levels and balance leave out: unlit
+/// carrier ([`unlit_edges`]) or scanner light with no film in front of it
+/// ([`crate::clear_edges`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnlitMask {
+pub struct EdgeMask {
     width: usize,
     height: usize,
     /// The side of a cell, in pixels.
@@ -97,7 +99,24 @@ pub struct UnlitMask {
     cells: Vec<bool>,
 }
 
-impl UnlitMask {
+impl EdgeMask {
+    /// A mask of single pixels, `masked` row by row, or `None` as in [`Self::usable`].
+    pub(crate) fn of_pixels(width: usize, height: usize, masked: Vec<bool>) -> Option<Self> {
+        let mask = Self {
+            width,
+            height,
+            cell: 1,
+            columns: width,
+            cells: masked,
+        };
+        mask.usable()
+    }
+
+    /// The mask, or `None` when it masks nothing or leaves less than [`MIN_KEPT`] of the crop.
+    fn usable(self) -> Option<Self> {
+        (self.cells.contains(&true) && self.kept_share() >= MIN_KEPT).then_some(self)
+    }
+
     fn covers(&self, x: usize, y: usize) -> bool {
         let at = y / self.cell * self.columns + x / self.cell;
         self.cells.get(at).copied().unwrap_or(false)
@@ -139,7 +158,7 @@ impl UnlitMask {
 
 /// A side of the crop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(crate) enum Side {
     Left,
     Top,
     Right,
@@ -147,7 +166,7 @@ enum Side {
 }
 
 impl Side {
-    const ALL: [Side; 4] = [Side::Left, Side::Top, Side::Right, Side::Bottom];
+    pub(crate) const ALL: [Side; 4] = [Side::Left, Side::Top, Side::Right, Side::Bottom];
 
     fn opposite(self) -> Side {
         match self {
@@ -159,29 +178,36 @@ impl Side {
     }
 }
 
-/// The density of the brightest channel of the per-channel median of the pixels `xs` by `ys` of a
-/// three-channel `image`. An area with nothing finite counts as film base, as it does in the
-/// inversion.
-fn area_density(
+/// The per-channel medians of the pixels `xs` by `ys` of a three-channel `image`, from its finite
+/// samples; NaN for a channel that has none.
+pub(crate) fn area_medians(
     image: &ImageF32,
     xs: Range<usize>,
     ys: Range<usize>,
     values: &mut Vec<f32>,
-) -> f32 {
+) -> [f32; 3] {
     let width = image.width as usize;
     let pixels = image.data.as_chunks::<3>().0;
-    let mut brightest = f32::NAN;
-    for c in 0..3 {
+    [0, 1, 2].map(|c| {
         values.clear();
         for y in ys.clone() {
             let across = &pixels[y * width + xs.start..y * width + xs.end];
             values.extend(across.iter().map(|p| p[c]).filter(|v| v.is_finite()));
         }
-        if let Some(middle) = median(values) {
-            brightest = brightest.max(middle);
-        }
-    }
-    density(brightest)
+        median(values).unwrap_or(f32::NAN)
+    })
+}
+
+/// The density of the brightest of the [`area_medians`]. An area with nothing finite counts as film
+/// base, as it does in the inversion.
+pub(crate) fn area_density(
+    image: &ImageF32,
+    xs: Range<usize>,
+    ys: Range<usize>,
+    values: &mut Vec<f32>,
+) -> f32 {
+    let medians = area_medians(image, xs, ys, values);
+    density(medians.into_iter().fold(f32::NAN, f32::max))
 }
 
 /// Whether lit film adjoins `side` of the pixel rectangle `[left, top, right, bottom]` of `whole`
@@ -442,7 +468,7 @@ fn masked_depths(grid: &Grid, side: Side, band: &Band) -> Vec<usize> {
 /// was cut from, its top left pixel at `at`: the opposite side of a band can be found there when
 /// the crop has cut it off, and lit film beyond a side of the crop shows that it has no carrier.
 /// Both pictures are normalized by the film base. Samples that are not finite are ignored.
-pub fn unlit_edges(crop: &ImageF32, whole: &ImageF32, at: [u32; 2]) -> Option<UnlitMask> {
+pub fn unlit_edges(crop: &ImageF32, whole: &ImageF32, at: [u32; 2]) -> Option<EdgeMask> {
     let usable = |image: &ImageF32| image.channels == 3 && image.width > 0 && image.height > 0;
     if !usable(crop) || !usable(whole) {
         return None;
@@ -462,7 +488,7 @@ pub fn unlit_edges(crop: &ImageF32, whole: &ImageF32, at: [u32; 2]) -> Option<Un
     let (left, top) = (at[0] as usize, at[1] as usize);
     let rect = [left, top, left + width, top + height];
     let alike = |a: &Band, b: &Band| (a.level - b.level).abs() <= PAIR_LEVEL;
-    let mut mask = UnlitMask {
+    let mut mask = EdgeMask {
         width,
         height,
         cell,
@@ -486,8 +512,7 @@ pub fn unlit_edges(crop: &ImageF32, whole: &ImageF32, at: [u32; 2]) -> Option<Un
             }
         }
     }
-    let masks_something = mask.cells.contains(&true);
-    (masks_something && mask.kept_share() >= MIN_KEPT).then_some(mask)
+    mask.usable()
 }
 
 #[cfg(test)]
@@ -522,7 +547,7 @@ mod tests {
     }
 
     /// The pixels the mask leaves out, found by writing it into a copy.
-    fn unlit(mask: &UnlitMask, image: &ImageF32) -> Vec<bool> {
+    fn unlit(mask: &EdgeMask, image: &ImageF32) -> Vec<bool> {
         let mut copy = image.clone();
         mask.apply(&mut copy);
         copy.data

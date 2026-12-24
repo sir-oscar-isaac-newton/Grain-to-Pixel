@@ -934,7 +934,10 @@ impl DevelopService {
         let recipe = recipe
             .map(|saved| {
                 film_recipe::fit(library, id, saved, roll.film_type, || {
-                    Ok(entry.input_on(false, base))
+                    Ok(PipelineInput {
+                        film_base_trusted: roll.film_base_trusted(),
+                        ..entry.input_on(false, base)
+                    })
                 })
             })
             .transpose()?;

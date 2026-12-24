@@ -30,7 +30,7 @@ pub use analyze::{
     analyze_with_levels, analyze_with_look, apply_balance_axes, frame_hint, Analysis,
     LevelsPercentiles,
 };
-pub(crate) use analyze::{frame_levels, unlit_mask};
+pub(crate) use analyze::{frame_levels, levels_mask};
 pub use display::{histogram, to_rgba8_srgb, Histogram};
 pub use proxy::{
     build_plane_proxy, build_proxy, resize_plane, resize_to_long_edge, PREVIEW_EDGE, PROXY_EDGE,
@@ -49,7 +49,9 @@ pub struct PipelineInput {
     pub film_base: Option<[f32; 3]>,
     /// True when `film_base` can be relied on: set by hand, measured with enough confidence, or
     /// picked by the user. Analysis then looks for the frame with it first; a guess (false) does
-    /// not decide where the frame is (see `analyze`).
+    /// not decide where the frame is, and leaves no clear scanner light out of a scan's automatic
+    /// values (ADR 0028; see `analyze`). Without a `film_base` the confidence of the frame's own
+    /// measurement decides the latter.
     pub film_base_trusted: bool,
     /// The flat field `rgb` was divided by, as the film base finder takes the light (see
     /// `gtp_negative::auto_film_base_lit`); `None` without one.
@@ -57,8 +59,9 @@ pub struct PipelineInput {
     /// The long edge, in pixels, of the full scan that `rgb` was made from, when `rgb` is a proxy;
     /// `None` when `rgb` is the full scan. A render uses it to know its scale.
     pub full_long_edge: Option<u32>,
-    /// How the frame was captured. Only a camera capture has its unlit carrier left out of the
-    /// automatic values (ADR 0025). There is no default, so no caller picks the wrong one.
+    /// How the frame was captured. The automatic values leave the unlit carrier out of a camera
+    /// capture (ADR 0025) and clear scanner light out of a scan (ADR 0028). There is no default,
+    /// so no caller picks the wrong one.
     pub kind: FrameKind,
 }
 

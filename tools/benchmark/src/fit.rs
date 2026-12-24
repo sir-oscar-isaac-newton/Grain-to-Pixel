@@ -20,8 +20,8 @@ use gtp_core::{AppError, ErrorCode, FilmFormat, FrameKind, ImageF32, Look, Recip
 use crate::manifest::Manifest;
 use crate::register::{crop_resample, luma, register_oriented, Window};
 use crate::report::{
-    compare, frame_light, load_frame, load_reference_at, mean_chroma_difference, percentile,
-    roll_base, srgb_floats, MIN_SCORE,
+    compare, frame_light, given_base, is_trusted, load_frame, load_reference_at,
+    mean_chroma_difference, percentile, roll_base, srgb_floats, MIN_SCORE,
 };
 
 /// Columns of the references the fit compares, and the longest edge of our copy of each frame.
@@ -274,7 +274,7 @@ pub fn run_with_budget(
     let mut bases = Vec::new();
     for roll in &rolls {
         let base = match manifest.film_base {
-            Some(base) => base,
+            Some(base) => given_base(base),
             None => {
                 let mut estimates = Vec::new();
                 for pair in manifest.pairs.iter().filter(|p| p.roll == *roll) {
@@ -300,7 +300,6 @@ pub fn run_with_budget(
                 }
                 roll_base(&estimates)
                     .ok_or_else(|| AppError::internal("no film base was measured"))?
-                    .rgb
             }
         };
         bases.push(base);
@@ -311,14 +310,14 @@ pub fn run_with_budget(
     let mut excluded = Vec::new();
     for pair in &manifest.pairs {
         note(&format!("preparing {}", pair.name));
-        let base = bases[rolls.iter().position(|r| *r == pair.roll).unwrap_or(0)];
+        let measured = bases[rolls.iter().position(|r| *r == pair.roll).unwrap_or(0)];
+        let base = measured.rgb;
         let image = load_frame(pair, flat.as_ref())?;
         let input = PipelineInput {
             rgb: Arc::new(image),
             ir: None,
             film_base: Some(base),
-            // A base given by the manifest counts as one set by hand.
-            film_base_trusted: manifest.film_base.is_some(),
+            film_base_trusted: is_trusted(&measured),
             light: frame_light(pair, flat.as_ref()),
             full_long_edge: None,
             kind: pair.kind(),

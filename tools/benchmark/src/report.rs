@@ -123,6 +123,20 @@ pub fn roll_base(estimates: &[BaseEstimate]) -> Option<BaseEstimate> {
     base
 }
 
+/// A base given by the manifest, which counts as one set by hand.
+pub fn given_base(rgb: [f32; 3]) -> BaseEstimate {
+    BaseEstimate {
+        rgb,
+        confidence: 1.0,
+    }
+}
+
+/// Whether the app trusts `base` once its roll holds it, as it does one of at least
+/// [`FILM_BASE_MIN_CONFIDENCE`].
+pub fn is_trusted(base: &BaseEstimate) -> bool {
+    base.confidence >= FILM_BASE_MIN_CONFIDENCE
+}
+
 fn decode_srgb(v: f32) -> f32 {
     if v <= 0.04045 {
         v / 12.92
@@ -409,9 +423,6 @@ pub fn run(
             hint,
         )
     };
-    // A base given by the manifest counts as one set by hand.
-    let given = manifest.film_base.is_some();
-
     // The rolls, in the order the manifest first names them, each with its film base: given, or
     // what the app's import ends with after measuring every frame of the roll.
     let mut rolls: Vec<&str> = Vec::new();
@@ -420,10 +431,10 @@ pub fn run(
             rolls.push(&pair.roll);
         }
     }
-    let mut bases: Vec<[f32; 3]> = Vec::new();
+    let mut bases: Vec<BaseEstimate> = Vec::new();
     for roll in &rolls {
         let base = match manifest.film_base {
-            Some(base) => base,
+            Some(base) => given_base(base),
             None => {
                 let mut estimates = Vec::new();
                 for pair in manifest.pairs.iter().filter(|p| p.roll == *roll) {
@@ -432,10 +443,12 @@ pub fn run(
                 }
                 roll_base(&estimates)
                     .ok_or_else(|| AppError::internal("no film base was measured"))?
-                    .rgb
             }
         };
-        note(&format!("{roll}: film base {base:?}"));
+        note(&format!(
+            "{roll}: film base {:?}, confidence {:.2}",
+            base.rgb, base.confidence
+        ));
         bases.push(base);
     }
 
@@ -450,8 +463,8 @@ pub fn run(
                     &PipelineInput {
                         rgb: Arc::new(load_frame(pair, flat.as_ref())?),
                         ir: None,
-                        film_base: Some(bases[index]),
-                        film_base_trusted: given,
+                        film_base: Some(bases[index].rgb),
+                        film_base_trusted: is_trusted(&bases[index]),
                         light: frame_light(pair, flat.as_ref()),
                         full_long_edge: None,
                         kind: pair.kind(),
@@ -486,14 +499,14 @@ pub fn run(
     for pair in &manifest.pairs {
         note(&format!("converting {}", pair.name));
         let roll_index = rolls.iter().position(|r| *r == pair.roll).unwrap_or(0);
-        let film_base = bases[roll_index];
+        let film_base = bases[roll_index].rgb;
         let image = load_frame(pair, flat.as_ref())?;
         let analysis = analyze_with_balance(
             &PipelineInput {
                 rgb: Arc::new(image.clone()),
                 ir: None,
                 film_base: Some(film_base),
-                film_base_trusted: given,
+                film_base_trusted: is_trusted(&bases[roll_index]),
                 light: frame_light(pair, flat.as_ref()),
                 full_long_edge: None,
                 kind: pair.kind(),
@@ -589,7 +602,7 @@ pub fn run(
             let pooled = sorted(pooled);
             RollReport {
                 roll: (*roll).to_owned(),
-                film_base: *base,
+                film_base: base.rgb,
                 compared: of_roll().filter(|f| f.median.is_some()).count(),
                 frames: of_roll().count(),
                 median: percentile(&pooled, 0.5),
@@ -663,6 +676,14 @@ mod tests {
             all_guesses.confidence, 0.1,
             "a guess does not replace a guess"
         );
+    }
+
+    #[test]
+    fn a_base_is_trusted_as_the_app_trusts_the_one_its_roll_holds() {
+        assert!(is_trusted(&given_base([0.9, 0.5, 0.3])), "given by hand");
+        assert!(is_trusted(&estimate(FILM_BASE_MIN_CONFIDENCE)));
+        assert!(!is_trusted(&estimate(FILM_BASE_MIN_CONFIDENCE - 0.01)));
+        assert!(!is_trusted(&estimate(0.0)), "a guess");
     }
 
     #[test]

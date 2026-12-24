@@ -393,7 +393,7 @@ The same floor adds a smaller teal cast to Vision3 250D 0004 (7.6 before P-39, 9
 
 With the Frontier look, Ektacolor400 0002 improves in number (24.0 / 48.5 to 22.8 / 36.9), but only because our Frontier render of the scans is much too dark and the wrong black point lifts it.
 
-**Recommendation: fix the code** (accepted) in an issue of its own. Light that did not pass through film must not set a scan's automatic levels. The floor itself should stay: it is what keeps camera frames with a wrong film base from going black. P-40 left the scans as they were on purpose, so this fix reopens that choice.
+**Recommendation: fix the code** (accepted) in an issue of its own. Light that did not pass through film must not set a scan's automatic levels. The floor itself should stay: it is what keeps camera frames with a wrong film base from going black. P-40 left the scans as they were on purpose, so this fix reopens that choice. Done in P-42, see "After P-42".
 
 ### Cause 2: a better crop costs a match (Vision3 250D 0003, Frontier)
 
@@ -430,3 +430,38 @@ The other frames moved by 0.7 or less, apart from 02 above. All of it comes from
 **Recommendation: leave the code and the limit as they are** (accepted). The set is inside its limit, and the crops are right.
 
 Q-03 noted a crop gap of 15.4 % for triplet frame 15. It does not reproduce: the build of that day gives 1.2 % with the flat field.
+
+## After P-42
+
+Measured on 2026-12-23, on the machine of Q-03, with the four runs of "Why the limits moved". Scans now leave clear scanner light along the sides of the crop out of the automatic levels and colour balance ([ADR 0028](../../decisions/0028-clear-light-on-scans.md)). Clear light is both more than 1.4 times the film base in a channel and near white, a raw value of 0.9 or more in every channel. Brightness over the base alone is not enough: Vision3 250D 0004 is brighter than its roll (its own base is 1.000 / 0.724 / 0.439, the roll's 0.990 / 0.389 / 0.235), so its rebate passed for light. The light of the one real strip reads 1.000 / 1.000 / 1.000; the own film bases of the scans read 0.44 and less in blue, and 0.64 on Vision3 500T.
+
+**The benchmark changed first.** It now trusts a measured film base of confidence 0.5 or more, as the app does; before, it trusted only a base given by the manifest. Measured alone: camera Frontier 9.4 / 22.9 unchanged, camera Neutral 17.7 / 45.0 to 17.6 / 44.7, scans unchanged (one crop gap moved by 0.1). Five camera frames, 09 to 13, moved by at most 0.9 in median. "Before" below is with this change.
+
+| Set and look | Before | After P-42 | Guard | Compared frames |
+|---|---|---|---|---|
+| Triplets, Frontier | 9.4 / 22.9 | 9.4 / 22.9 | <= 10 / <= 25 | 15 of 15 |
+| Triplets, Neutral | 17.6 / 44.7 | 17.6 / 44.7 | <= 18 / <= 46 | 15 of 15 |
+| LS-50, Neutral | 15.6 / **31.6** | 15.7 / 26.1 | <= 17 / <= 29 | 11 of 12 |
+| LS-50, Frontier | 22.7 / 47.4 | 22.9 / 48.3 | <= 24 / <= 50 | 8 of 12 |
+
+The camera reports are identical line for line. Only one scan has a strip, Ektacolor400 0002. The scan frames that changed (median / p95 ΔE), all of its roll:
+
+| Frame | Neutral before | Neutral after | Frontier before | Frontier after |
+|---|---|---|---|---|
+| Ektacolor400 C41 0001 | 14.4 / 25.8 | 16.1 / 26.9 | 25.0 / 45.9 | 25.7 / 48.4 |
+| Ektacolor400 C41 0002 (strip) | 28.9 / 45.4 | 16.8 / 26.7 | 22.8 / 36.9 | 24.1 / 48.7 |
+| Ektacolor400 C41 0003 | 16.4 / 33.7 | 18.4 / 33.0 | 22.3 / 45.9 | 22.8 / 47.4 |
+
+- **Ektacolor400 0002.** Light at its bottom edge, up to about 16 rows deep, about 1 % of the crop. Black goes from -0.022 / -0.298 / -0.502 to 0.009 / 0.032 / 0.019; white barely moves. The teal cast is gone.
+- **Vision3 250D 0004 has no strip** and is unchanged (11.4 / 23.2 Neutral), so its smaller teal cast (cause 1) stays: the frame is brighter than its roll, and its own base is 1.86 times the roll's in green and blue.
+- **"No other scan more than 0.5 worse" is not met** for Ektacolor400 0001 and 0003: Neutral median 1.7 and 2.0 worse (Frontier 0.7 and 0.5). Their own levels did not change; the roll's colour balance did. It is the per-axis median of the estimates of its three frames (red/cyan, green/magenta, blue/yellow):
+
+  | Ektacolor400 | Estimate before | Estimate after |
+  |---|---|---|
+  | 0001 | 15.4 / -10.5 / -4.9 | unchanged |
+  | 0002 | 54.2 / -20.7 / -33.5 | 18.0 / -14.7 / -3.3 |
+  | 0003 | 25.4 / -8.8 / -16.6 | unchanged |
+  | Roll (median) | 25.4 / -10.5 / -16.6 | 18.0 / -10.5 / -4.9 |
+
+  With the balance off the reports of 0001 and 0003 are identical before and after, and 0002 goes from 34.8 / 48.1 to 21.4 / 32.2 (all scans, Neutral: 19.4 / 36.7 to 19.1 / 32.8). Over the three frames of the roll Neutral goes from 17.4 / 40.1 to 17.1 / 29.9. The old numbers of 0001 and 0003 leaned on a balance that was taken partly from a wrong picture.
+- The Frontier render of the scans is still much too dark, and Ektacolor400 0002 loses the lift the wrong black point gave it there (P-41).

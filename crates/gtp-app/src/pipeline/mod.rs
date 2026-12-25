@@ -224,6 +224,7 @@ mod tests {
             black: s.truth.black,
             white: s.truth.white,
             combine: None,
+            daylight: 0.0,
         };
         recipe
     }
@@ -547,6 +548,7 @@ mod tests {
             black: s.truth.black,
             white: s.truth.white,
             combine: None,
+            daylight: 0.0,
         };
         let plain = render(&input_of(&s, None), &recipe, RenderTarget::Full).unwrap();
         let target = RenderTarget::Preview { max_edge: 200 };
@@ -779,6 +781,7 @@ mod tests {
             black: s.truth.black,
             white: s.truth.white,
             combine: None,
+            daylight: 0.0,
         };
         recipe.color.split_tone.highlight_hue = 20.0;
         recipe.color.split_tone.highlight_strength = 90.0;
@@ -903,6 +906,7 @@ mod tests {
             black: s.truth.black,
             white: s.truth.white,
             combine: None,
+            daylight: 0.0,
         };
         recipe.color.mixer = loud_mixer();
         let plain_recipe = Recipe {
@@ -1011,6 +1015,7 @@ mod tests {
             black: s.truth.black,
             white: s.truth.white,
             combine: None,
+            daylight: 0.0,
         };
         let mut plain = recipe.clone();
         recipe.noise = loud_noise();

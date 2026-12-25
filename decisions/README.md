@@ -34,5 +34,6 @@ Architecture Decision Records (ADRs), numbered, immutable once accepted (superse
 | [0028](0028-clear-light-on-scans.md) | Scans leave clear scanner light along the sides of the crop out of the automatic levels and balance when the film base can be relied on; holder strips still count | Accepted |
 | [0029](0029-camera-crop-without-carrier.md) | A confident rebate crop of a camera capture with the unlit carrier in it gives way to the window of the frame's size; scans are detected as before | Accepted |
 | [0030](0030-tuned-editing-constants.md) | Editing tools tuned on real scans: strong split toning hues are limited, red and orange of the mixer move lower, and the colour noise amount blends in one fixed filter | Accepted |
+| [0031](0031-daylight-correction.md) | A daylight correction for tungsten film shifts the red and blue densities before the inversion, fading out at the film base; automatic levels set it to 0 | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, add a row above.

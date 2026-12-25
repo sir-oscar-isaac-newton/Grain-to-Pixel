@@ -8,6 +8,7 @@ import {
   resetGeometry,
   resetTone,
 } from './recipe-reset';
+import { withDaylight } from './recipe-parts';
 
 const auto = makeRecipe('auto', {
   geometry: {
@@ -121,7 +122,8 @@ describe('what a panel reset puts back', () => {
   });
 
   it('Film base: the base and the levels', () => {
-    const next = resetBaseInvert(edited, auto) as never as Record<string, unknown>;
+    const corrected = withDaylight(edited, 100);
+    const next = resetBaseInvert(corrected, auto) as never as Record<string, unknown>;
     expect(next.base).toEqual({ source: 'roll', rgb: [0.9, 0.8, 0.7] });
     expect(next.invert).toEqual({ black: [0.01, 0.02, 0.03], white: [0.5, 0.6, 0.7] });
   });

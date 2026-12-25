@@ -1682,6 +1682,13 @@ export type Invert_Deserialize = {
 	 *  it.
 	 */
 	combine?: [(number | null), (number | null), (number | null)] | null,
+	/**
+	 *  Daylight correction for tungsten film shot in daylight without a filter, from 0 (as shot,
+	 *  the default) to 200; 100 is an 85C filter. The colour inversion shifts the density of red
+	 *  and blue by this much before the black and white points apply (ADR 0031); a combined
+	 *  inversion ignores it. 0 is not written, and a recipe saved without the field loads as 0.
+	 */
+	daylight?: number | null,
 };
 
 /**
@@ -1704,6 +1711,13 @@ export type Invert_Serialize = {
 	 *  it.
 	 */
 	combine?: [(number | null), (number | null), (number | null)],
+	/**
+	 *  Daylight correction for tungsten film shot in daylight without a filter, from 0 (as shot,
+	 *  the default) to 200; 100 is an 85C filter. The colour inversion shifts the density of red
+	 *  and blue by this much before the black and white points apply (ADR 0031); a combined
+	 *  inversion ignores it. 0 is not written, and a recipe saved without the field loads as 0.
+	 */
+	daylight?: number | null,
 };
 
 /**  A job finished. Sent once per job, after its last progress event. */

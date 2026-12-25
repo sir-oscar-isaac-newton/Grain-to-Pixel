@@ -6,7 +6,12 @@ import { Status } from '../../../shared/announce/Status';
 import styles from '../develop.module.css';
 import {
   baseOf,
+  DAYLIGHT_FILTER,
+  DAYLIGHT_MAX,
+  daylightOf,
+  isBlackAndWhite,
   levelsOf,
+  withDaylight,
   withFittedBase,
   withLevel,
   type Channel,
@@ -20,6 +25,7 @@ import { ResetPanelButton } from './ResetPanelButton';
 const LEVEL_MIN = -10;
 const LEVEL_MAX = 10;
 const LEVEL_STEP = 0.005;
+const DAYLIGHT_STEP = 5;
 const KINDS: readonly LevelKind[] = ['black', 'white'];
 const POINTS: readonly LevelsPoint[] = ['white', 'black'];
 const CHANNELS: ReadonlyArray<{ channel: Channel; name: 'red' | 'green' | 'blue' }> = [
@@ -66,7 +72,8 @@ interface BaseInvertPanelProps {
 /**
  * The Base and Invert panel: where the film base comes from, a picker to sample it on the rebate,
  * a button to make it the roll's default, and the black and white points of the inversion, which
- * the automatic levels fill in and the sliders override.
+ * the automatic levels fill in and the sliders override. A colour frame also has the daylight
+ * correction for tungsten film.
  */
 export function BaseInvertPanel({
   recipe,
@@ -93,6 +100,10 @@ export function BaseInvertPanel({
       minimumFractionDigits: 3,
       maximumFractionDigits: 3,
     }).format(value);
+  const daylightText = (value: number) => {
+    const text = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(value);
+    return value === DAYLIGHT_FILTER ? t('develop.levels.daylightFilter', { value: text }) : text;
+  };
   const shown = base.source === 'manual' ? base.rgb : (rollBase ?? base.rgb);
   const locked = readOnly || working;
   const picking = pick === 'base';
@@ -185,6 +196,22 @@ export function BaseInvertPanel({
                 )
               : t('develop.levels.preparingFrame')}
           </Status>
+        )}
+        {!isBlackAndWhite(recipe) && (
+          <div className={styles.sliders}>
+            <Slider
+              label={t('develop.levels.daylight')}
+              value={daylightOf(recipe)}
+              min={0}
+              max={DAYLIGHT_MAX}
+              step={DAYLIGHT_STEP}
+              format={daylightText}
+              description={t('develop.levels.daylightHint')}
+              disabled={locked}
+              onReset={() => resetSlider(withDaylight(recipe, 0))}
+              onChange={(next, dragging) => onChange(withDaylight(recipe, next), { dragging })}
+            />
+          </div>
         )}
         {KINDS.map((kind) => (
           <div

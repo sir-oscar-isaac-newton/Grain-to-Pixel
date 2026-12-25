@@ -2,14 +2,19 @@
 //! picture when its film base changes: a better base for its roll (ADR 0024) or one set by hand
 //! (ADR 0026).
 
-use super::{Recipe, BASE_MAX, BASE_MIN, INVERT_MAX, INVERT_MIN};
+use super::{Invert, Recipe, BASE_MAX, BASE_MIN, INVERT_MAX, INVERT_MIN};
 
 impl Recipe {
     /// Whether this recipe has the default base and points, so they were never fitted to a scan
-    /// and say nothing about the base it is shown on.
+    /// and say nothing about the base it is shown on. The daylight correction is a setting of the
+    /// user's, not a fit, so it does not count.
     pub fn never_fitted(&self) -> bool {
         let default = Recipe::default();
-        self.base == default.base && self.invert == default.invert
+        let fit = Invert {
+            daylight: default.invert.daylight,
+            ..self.invert
+        };
+        self.base == default.base && fit == default.invert
     }
 
     /// Moves the black and white points from the film base `from`, which they were fitted to, to
@@ -81,6 +86,7 @@ mod tests {
             black,
             white,
             combine,
+            daylight: 0.0,
         };
         r.base.rgb = [0.8, 0.5, 0.3];
         r
@@ -152,6 +158,28 @@ mod tests {
         let mut r = Recipe::default();
         r.invert.white[2] = 1.5;
         assert!(!r.never_fitted());
+        let mut r = Recipe::default();
+        r.invert.black[0] = 0.1;
+        assert!(!r.never_fitted());
+        let mut r = Recipe::default();
+        r.invert.combine = Some([0.2, 0.5, 0.3]);
+        assert!(!r.never_fitted());
+        let mut r = Recipe::default();
+        r.invert.daylight = 100.0;
+        assert!(
+            r.never_fitted(),
+            "the daylight correction alone is not a fit"
+        );
+    }
+
+    #[test]
+    fn moving_to_another_base_keeps_the_daylight_correction() {
+        for combine in [None, Some([0.2, 0.5, 0.3])] {
+            let mut r = levels([0.1; 3], [1.0; 3], combine);
+            r.invert.daylight = 75.0;
+            r.move_to_base([0.8, 0.5, 0.3], [0.4, 0.5, 0.6]);
+            assert_eq!(r.invert.daylight, 75.0);
+        }
     }
 
     #[test]

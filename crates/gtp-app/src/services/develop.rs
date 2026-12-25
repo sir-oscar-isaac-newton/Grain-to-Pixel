@@ -2870,6 +2870,32 @@ mod tests {
     }
 
     #[test]
+    fn changing_only_the_daylight_correction_renders_afresh() {
+        let t = Fixture::new("kept-daylight");
+        let id = kept_frame(&t, 1);
+        let base = kept_recipe();
+        let first = t
+            .service
+            .render_detail(&t.library, id, &base, WHOLE, 1)
+            .unwrap();
+        assert_eq!(t.service.detail_file_reads(), 1);
+
+        let mut corrected = base.clone();
+        corrected.invert.daylight = 100.0;
+        let got = t
+            .service
+            .render_detail(&t.library, id, &corrected, WHOLE, 2)
+            .unwrap();
+        assert_eq!(
+            t.service.detail_file_reads(),
+            2,
+            "the kept picture was used"
+        );
+        assert!(detail_pixels_of(&got) != detail_pixels_of(&first));
+        assert_same_detail(&got, &from_the_file(&t, id, &corrected), "corrected");
+    }
+
+    #[test]
     fn a_combined_frame_renders_from_the_kept_picture_and_ignores_colour_edits() {
         let t = Fixture::new("kept-combined");
         let id = kept_frame(&t, 1);
@@ -2878,6 +2904,7 @@ mod tests {
             black: [0.3; 3],
             white: [2.0; 3],
             combine: Some([0.2, 0.5, 0.3]),
+            daylight: 0.0,
         };
         let first = t
             .service
@@ -3662,6 +3689,33 @@ mod tests {
         assert_eq!(after.color.temperature, 20.0);
         assert_eq!(after.color.tint, 0.0);
         assert_eq!(after.color.mixer, own.color.mixer);
+    }
+
+    #[test]
+    fn the_daylight_correction_is_copied_with_the_levels_from_a_frame_or_a_preset() {
+        let t = Fixture::new("apply-daylight");
+        let source = t.bare(1);
+        let copy = t.bare(2);
+        let preset = t.bare(3);
+        let mut on = Recipe::default();
+        on.invert.daylight = 100.0;
+        t.library.write(|c| c.save_recipe(source, &on)).unwrap();
+        let daylight = |frame| t.stored(frame).unwrap().invert.daylight;
+
+        apply_recipe_to(&t.library, &[copy], source, &[RecipeField::Invert]).unwrap();
+        apply_recipe_values_to(&t.library, &[preset], &on, &[RecipeField::Invert]).unwrap();
+        assert_eq!((daylight(copy), daylight(preset)), (100.0, 100.0));
+
+        // Another group leaves it alone.
+        let off = Recipe::default();
+        apply_recipe_values_to(&t.library, &[preset], &off, &[RecipeField::Tone]).unwrap();
+        assert_eq!(daylight(preset), 100.0);
+
+        // A source without it turns it off.
+        t.library.write(|c| c.save_recipe(source, &off)).unwrap();
+        apply_recipe_to(&t.library, &[copy], source, &[RecipeField::Invert]).unwrap();
+        apply_recipe_values_to(&t.library, &[preset], &off, &[RecipeField::Invert]).unwrap();
+        assert_eq!((daylight(copy), daylight(preset)), (0.0, 0.0));
     }
 
     #[test]

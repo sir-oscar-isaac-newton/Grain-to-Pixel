@@ -13,6 +13,19 @@
 //! contrast are the job of the tone stage, which is calibrated against reference renders. There
 //! is no upper clamp, so highlights keep headroom for the exposure slider; the output stage clips.
 //!
+//! With a daylight correction (`daylight` above 0, ADR 0031), for tungsten film shot in daylight,
+//! the density of each channel is shifted before the points apply, as an 85C filter on the camera
+//! would have done:
+//!
+//! ```text
+//! D' = D + daylight / 100 * s_c * w(D)           s = DAYLIGHT_SHIFT_AT_100
+//! w(D) = smoothstep(clamp(D / DAYLIGHT_FADE_DENSITY, 0, 1))
+//! P = max(0, (D' - black) / (white - black))
+//! ```
+//!
+//! The fade is measured from the film base (D = 0), so unexposed film stays as it was. It does not
+//! follow the black point.
+//!
 //! [`auto_levels`] estimates `black` and `white` from percentiles of the density and returns a
 //! plain `Invert` that can be stored in the Recipe; values the user set are used as they are
 //! ([`levels_or_auto`]).
@@ -34,9 +47,10 @@
 //!
 //! [`combine_weights`] finds the weights from the scan's own noise (inverse variance, so the
 //! least noisy channels count most), [`auto_levels_combined`] finds the weights and the points.
-//! Without `combine` nothing here changes: each channel is inverted on its own.
+//! Without `combine` nothing here changes: each channel is inverted on its own. A combined
+//! inversion ignores `daylight`.
 
-use gtp_core::recipe::{Invert, INVERT_GAP, INVERT_MAX, INVERT_MIN};
+use gtp_core::recipe::{Invert, DAYLIGHT_MAX, INVERT_GAP, INVERT_MAX, INVERT_MIN};
 use gtp_core::{AppError, ErrorCode, ImageF32};
 use rayon::prelude::*;
 
@@ -46,6 +60,14 @@ use crate::film_base::{channel_samples, check_rect, median, Rect};
 pub const DEFAULT_LOW_PERCENTILE: f32 = 0.5;
 /// Default high percentile for the white point.
 pub const DEFAULT_HIGH_PERCENTILE: f32 = 99.5;
+
+/// What a daylight correction of 100 (`Invert::daylight`, an 85C filter) adds to the density of
+/// red, green and blue (ADR 0031), fitted to two pairs of the owner's 500T scans from an LS-50.
+/// Green, which the two others are measured against, stays.
+pub const DAYLIGHT_SHIFT_AT_100: [f32; 3] = [0.065, 0.0, -0.038];
+/// The density above the film base from which the daylight shift is in full. Below it the shift
+/// fades to nothing at the base, so unexposed film stays neutral black (ADR 0031).
+pub const DAYLIGHT_FADE_DENSITY: f32 = 0.18;
 
 /// Transmittance floor: the largest density that can occur is `-log10(1e-6) = 6`.
 const TRANSMITTANCE_FLOOR: f32 = 1e-6;
@@ -77,7 +99,27 @@ pub(crate) fn density(transmittance: f32) -> f32 {
     -t.log10()
 }
 
-/// Maps densities to positive values with the given black and white points, in place.
+/// The daylight correction the colour inversion applies: the recipe's value within its range, and
+/// 0 (as shot) for one that is not finite. A clamped recipe's value is used as it is.
+fn daylight_of(levels: &Invert) -> f32 {
+    if levels.daylight.is_finite() {
+        levels.daylight.clamp(0.0, DAYLIGHT_MAX)
+    } else {
+        0.0
+    }
+}
+
+/// The density `d` of channel `c` under a daylight correction of `daylight`: shifted in full at
+/// [`DAYLIGHT_FADE_DENSITY`] and above, not at all at the film base and below, with a smoothstep in
+/// between. It rises with `d` for every `daylight` up to `DAYLIGHT_MAX`.
+fn daylight_density(d: f32, c: usize, daylight: f32) -> f32 {
+    let t = (d / DAYLIGHT_FADE_DENSITY).clamp(0.0, 1.0);
+    let fade = t * t * (3.0 - 2.0 * t);
+    d + daylight / 100.0 * DAYLIGHT_SHIFT_AT_100[c] * fade
+}
+
+/// Maps densities to positive values with the given black and white points, in place, after the
+/// daylight correction of `levels` if it has one.
 /// Fails if a point is not finite or `white` is not above `black` in any channel.
 pub fn invert(image: &mut ImageF32, levels: &Invert) -> Result<(), AppError> {
     require_rgb(image)?;
@@ -94,11 +136,23 @@ pub fn invert(image: &mut ImageF32, levels: &Invert) -> Result<(), AppError> {
         ));
     }
     let (pixels, _) = image.data.as_chunks_mut::<3>();
-    pixels.par_iter_mut().for_each(|pixel| {
-        for (c, sample) in pixel.iter_mut().enumerate() {
-            *sample = ((density(*sample) - levels.black[c]) / span[c]).max(0.0);
-        }
-    });
+    let daylight = daylight_of(levels);
+    // Two loops, so that a recipe without the correction costs nothing and renders bit for bit as
+    // it did before the correction existed.
+    if daylight == 0.0 {
+        pixels.par_iter_mut().for_each(|pixel| {
+            for (c, sample) in pixel.iter_mut().enumerate() {
+                *sample = ((density(*sample) - levels.black[c]) / span[c]).max(0.0);
+            }
+        });
+    } else {
+        pixels.par_iter_mut().for_each(|pixel| {
+            for (c, sample) in pixel.iter_mut().enumerate() {
+                let d = daylight_density(density(*sample), c, daylight);
+                *sample = ((d - levels.black[c]) / span[c]).max(0.0);
+            }
+        });
+    }
     Ok(())
 }
 
@@ -333,6 +387,7 @@ pub fn auto_levels_combined(
         black: [black; 3],
         white: [white.max(black + INVERT_GAP); 3],
         combine: Some(weights),
+        daylight: 0.0,
     })
 }
 
@@ -349,6 +404,9 @@ pub enum LevelPoint {
 /// the density of the area's median. The other end is kept, and white stays above black by at
 /// least `INVERT_GAP` (the end being set gives way). An area with no finite pixels, or whose
 /// median in a channel is not above zero (black), is rejected.
+///
+/// With a daylight correction on a colour inversion the picked density is shifted as the inversion
+/// shifts it, so the picked area maps to 1 or 0 with the correction as it is; the value is kept.
 ///
 /// When `current` is a combined inversion (`combine` set) the point is the density of the median of
 /// the area's combined density, written to all three channels, and the other end is made equal in
@@ -377,7 +435,7 @@ pub fn levels_from_sample(
                 format!("channel {c}, median {m}"),
             ));
         }
-        medians[c] = density(m);
+        medians[c] = daylight_density(density(m), c, daylight_of(current));
     }
 
     let mut levels = *current;
@@ -453,6 +511,7 @@ fn combined_levels_from_sample(
         black: [black; 3],
         white: [white; 3],
         combine: current.combine,
+        daylight: current.daylight,
     })
 }
 
@@ -514,6 +573,7 @@ mod tests {
             black: [black; 3],
             white: [white; 3],
             combine: None,
+            daylight: 0.0,
         }
     }
 
@@ -526,6 +586,7 @@ mod tests {
                 black: s.truth.black,
                 white: s.truth.white,
                 combine: None,
+                daylight: 0.0,
             };
             invert(&mut image, &truth).unwrap();
             for (i, (got, want)) in image
@@ -1040,6 +1101,7 @@ mod tests {
             black: [0.11, 0.13, 0.17],
             white: [2.0, 2.2, 2.4],
             combine: None,
+            daylight: 0.0,
         };
         let mut got = frame.clone();
         invert(&mut got, &levels).unwrap();
@@ -1058,6 +1120,7 @@ mod tests {
             black: [0.0, 0.2, 0.4],
             white: [2.0, 2.0, 2.0],
             combine: Some([0.5, 0.25, 0.25]),
+            daylight: 0.0,
         };
         invert(&mut image, &levels).unwrap();
         // Points: black is the mean 0.2, white the mean 2.0. The base is density 0, so P = 0.
@@ -1258,6 +1321,7 @@ mod tests {
             black: [0.0, 0.3, 0.6],
             white: [2.0; 3],
             combine: Some([1.0 / 3.0; 3]),
+            daylight: 0.0,
         };
         let set = levels_from_sample(&image, LEFT, LevelPoint::White, &unequal).unwrap();
         assert_eq!(set.black, [0.3; 3]);
@@ -1312,6 +1376,224 @@ mod tests {
         }
     }
 
+    /// A row of pixels whose three channels have the given densities.
+    fn densities_row(densities: &[[f32; 3]]) -> ImageF32 {
+        let data = densities
+            .iter()
+            .flat_map(|d| d.map(|d| 10f32.powf(-d)))
+            .collect();
+        ImageF32::new(densities.len() as u32, 1, 3, data).unwrap()
+    }
+
+    fn corrected(daylight: f32, black: f32, white: f32) -> Invert {
+        Invert {
+            daylight,
+            ..levels(black, white)
+        }
+    }
+
+    fn inverted(image: &ImageF32, levels: &Invert) -> Vec<f32> {
+        let mut out = image.clone();
+        invert(&mut out, levels).unwrap();
+        out.data
+    }
+
+    fn bits(values: &[f32]) -> Vec<u32> {
+        values.iter().map(|v| v.to_bits()).collect()
+    }
+
+    #[test]
+    fn the_daylight_correction_shifts_red_and_blue_densities_of_greys() {
+        let greys = [0.2f32, 0.35, 0.8, 1.4, 2.5];
+        let image = densities_row(&greys.map(|d| [d; 3]));
+        for daylight in [50.0, 100.0, 200.0] {
+            let out = inverted(&image, &corrected(daylight, 0.1, 2.1));
+            for (pixel, d) in out.as_chunks::<3>().0.iter().zip(greys) {
+                for (got, shift) in pixel.iter().zip([0.065, 0.0, -0.038]) {
+                    let want = ((d + daylight / 100.0 * shift - 0.1) / 2.0).max(0.0);
+                    assert!((got - want).abs() < 1e-5, "{daylight} at {d}: {got} {want}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_daylight_shift_fades_in_with_a_smoothstep_up_to_a_density_of_0_18() {
+        // Density above the film base, and the part of the shift it gets.
+        let fade = [(0.045f32, 0.156_25), (0.09, 0.5), (0.135, 0.843_75)];
+        let image = densities_row(&fade.map(|(d, _)| [d; 3]));
+        let out = inverted(&image, &corrected(200.0, -1.0, 1.0));
+        for (pixel, (d, part)) in out.as_chunks::<3>().0.iter().zip(fade) {
+            for (got, shift) in pixel.iter().zip([0.130, 0.0, -0.076]) {
+                let want = (d + shift * part + 1.0) / 2.0;
+                assert!((got - want).abs() < 1e-5, "{d}: {got} {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_daylight_correction_the_inversion_is_bit_for_bit_the_plain_one() {
+        let samples = vec![1.0, 0.9, 0.7, 0.31, 0.02, 1.2, 0.0, f32::NAN, 0.55];
+        let image = ImageF32::new(3, 1, 3, samples.clone()).unwrap();
+        let points = Invert {
+            black: [-0.1, 0.07, 0.2],
+            white: [1.9, 2.1, 2.3],
+            ..Invert::default()
+        };
+        let want: Vec<f32> = samples
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let (black, white) = (points.black[i % 3], points.white[i % 3]);
+                ((density(*t) - black) / (white - black)).max(0.0)
+            })
+            .collect();
+        assert_eq!(bits(&inverted(&image, &points)), bits(&want));
+    }
+
+    #[test]
+    fn the_daylight_correction_changes_nothing_at_and_below_the_film_base() {
+        let image =
+            ImageF32::new(2, 1, 3, vec![1.0, 1.0, 1.0, 1.3, f32::NAN, f32::INFINITY]).unwrap();
+        for black in [-0.2, 0.0, 0.1] {
+            let plain = inverted(&image, &levels(black, 2.0));
+            for daylight in [1.0, 100.0, 200.0] {
+                let out = inverted(&image, &corrected(daylight, black, 2.0));
+                assert_eq!(bits(&out), bits(&plain), "{daylight} at black {black}");
+            }
+        }
+        // Unexposed film stays neutral black with the points of a frame that starts at the base.
+        let out = inverted(&image, &corrected(200.0, 0.0, 2.0));
+        assert_eq!(out[..3], [0.0; 3]);
+    }
+
+    #[test]
+    fn a_frame_with_the_opposite_shift_is_brought_back() {
+        let greys = [0.3f32, 0.6, 1.0, 1.5];
+        let neutral = densities_row(&greys.map(|d| [d; 3]));
+        // What the missing filter does: less red and more blue density.
+        let cast = densities_row(&greys.map(|d| [d - 0.065, d, d + 0.038]));
+        let want = inverted(&neutral, &levels(0.0, 2.0));
+        let got = inverted(&cast, &corrected(100.0, 0.0, 2.0));
+        for (got, want) in got.iter().zip(&want) {
+            assert!((got - want).abs() < 1e-5, "{got} {want}");
+        }
+        assert!(
+            (inverted(&cast, &levels(0.0, 2.0))[0] - want[0]).abs() > 0.02,
+            "as shot it keeps its cast"
+        );
+    }
+
+    #[test]
+    fn a_daylight_value_outside_its_range_counts_as_the_nearest_end() {
+        let image = densities_row(&[[0.5; 3], [0.1; 3]]);
+        let run = |daylight| bits(&inverted(&image, &corrected(daylight, 0.0, 2.0)));
+        for off in [-50.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(run(off), run(0.0), "{off}");
+        }
+        assert_eq!(run(1000.0), run(200.0));
+    }
+
+    #[test]
+    fn a_combined_inversion_ignores_the_daylight_correction() {
+        let image = densities_row(&[[0.1, 0.5, 1.0], [1.5, 0.05, 0.3]]);
+        let plain = Invert {
+            combine: Some([0.2, 0.5, 0.3]),
+            ..levels(0.0, 2.0)
+        };
+        let on = Invert {
+            daylight: 200.0,
+            ..plain
+        };
+        assert_eq!(
+            bits(&inverted(&image, &on)),
+            bits(&inverted(&image, &plain))
+        );
+
+        // Its pickers set the same points and keep the value.
+        let patch = halves([0.2, 0.1, 0.05], [0.8, 0.8, 0.8]);
+        for point in [LevelPoint::White, LevelPoint::Black] {
+            let off = levels_from_sample(&patch, LEFT, point, &plain).unwrap();
+            let set = levels_from_sample(&patch, LEFT, point, &on).unwrap();
+            assert_eq!(
+                set,
+                Invert {
+                    daylight: 200.0,
+                    ..off
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn with_the_daylight_correction_on_the_picked_spot_still_maps_to_white_and_black() {
+        // Densities above the fade, and one inside it.
+        for picked in [[0.9, 1.1, 1.3], [0.1, 0.12, 0.15]] {
+            let image = densities_row(&[picked]);
+            let area = Rect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1,
+            };
+            for daylight in [50.0, 100.0, 200.0] {
+                let current = corrected(daylight, -0.5, 2.0);
+                for (point, want) in [(LevelPoint::White, 1.0), (LevelPoint::Black, 0.0)] {
+                    let set = levels_from_sample(&image, area, point, &current).unwrap();
+                    assert_eq!(set.daylight, daylight);
+                    for got in inverted(&image, &set) {
+                        assert!((got - want).abs() < 1e-5, "{daylight} {point:?}: {got}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_levels_never_set_a_daylight_correction() {
+        let s = scan(Pattern::Blobs, 0.05);
+        let frame = crop_to_frame(&s, &normalized(&s));
+        assert_eq!(auto_levels(&frame, 0.5, 99.5).unwrap().daylight, 0.0);
+        assert_eq!(
+            auto_levels_combined(&frame, 0.5, 99.5).unwrap().daylight,
+            0.0
+        );
+    }
+
+    proptest! {
+        /// The shifted density keeps the order of the densities at every setting, so a brighter
+        /// subject never comes out darker.
+        #[test]
+        fn the_shifted_density_rises_with_the_density(
+            d in -0.1f32..0.4,
+            step in 1e-3f32..0.1,
+            daylight in 0.0f32..=200.0,
+            c in 0usize..3,
+        ) {
+            prop_assert!(
+                daylight_density(d + step, c, daylight) > daylight_density(d, c, daylight)
+            );
+        }
+    }
+
+    #[test]
+    fn with_the_correction_on_a_base_change_keeps_the_tones_above_the_fade() {
+        let samples = densities_row(&[[0.6; 3], [1.2; 3]]);
+        let recipe = Recipe {
+            invert: corrected(150.0, 0.1, 2.0),
+            ..Recipe::default()
+        };
+        let mut moved = recipe.clone();
+        let to = [0.9, 0.85, 0.8];
+        moved.move_to_base([1.0; 3], to);
+        let mut got = samples.clone();
+        normalize(&mut got, to).unwrap();
+        let want = inverted(&samples, &recipe.invert);
+        for (got, want) in inverted(&got, &moved.invert).iter().zip(&want) {
+            assert!((got - want).abs() < 1e-5, "{got} {want}");
+        }
+    }
+
     proptest! {
         #[test]
         fn picked_levels_are_in_range_and_ordered(
@@ -1321,7 +1603,7 @@ mod tests {
             let image = halves(t, t);
             let area = Rect { x: 0, y: 0, w: 4, h: 2 };
             let point = if set_white { LevelPoint::White } else { LevelPoint::Black };
-            let current = Invert { black: [black; 3], white: [white.max(black + INVERT_GAP); 3], combine: None };
+            let current = Invert { black: [black; 3], white: [white.max(black + INVERT_GAP); 3], combine: None, daylight: 0.0 };
             let set = levels_from_sample(&image, area, point, &current).unwrap();
             for c in 0..3 {
                 prop_assert!(set.black[c] >= INVERT_MIN && set.white[c] <= INVERT_MAX);
@@ -1351,6 +1633,7 @@ mod tests {
                 black,
                 white: [0, 1, 2].map(|c| black[c] + span[c]),
                 combine: combined.then_some(weights),
+                daylight: 0.0,
             };
             let mut moved = recipe.clone();
             moved.move_to_base(from, to);

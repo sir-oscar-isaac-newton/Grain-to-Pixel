@@ -1352,6 +1352,15 @@
       "number": 321,
       "title": "Tuning pass for the editing tools of M6",
       "branch": "feat/issue-321-tune-constants-on-scans",
+      "status": "completed",
+      "pr": 447,
+      "commit": "e324e0b"
+    },
+    {
+      "id": "P-44",
+      "number": 445,
+      "title": "Correct tungsten film shot in daylight",
+      "branch": "feat/issue-445-daylight-correction",
       "status": "in_progress",
       "pr": null,
       "commit": null

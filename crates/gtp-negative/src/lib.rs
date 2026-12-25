@@ -18,7 +18,8 @@ pub use frame_detect::{
 };
 pub use invert::{
     auto_levels, auto_levels_combined, combine_weights, invert, levels_from_sample, levels_or_auto,
-    LevelPoint, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE,
+    LevelPoint, DAYLIGHT_FADE_DENSITY, DAYLIGHT_SHIFT_AT_100, DEFAULT_HIGH_PERCENTILE,
+    DEFAULT_LOW_PERCENTILE,
 };
 pub use normalize::{normalize, EPSILON};
 pub use unlit::{unlit_edges, EdgeMask};

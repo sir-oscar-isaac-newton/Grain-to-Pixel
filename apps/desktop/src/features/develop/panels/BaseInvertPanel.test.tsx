@@ -1,9 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { expectNoA11yViolations } from '../../../test-support';
 import { makeRecipe } from '../../library/fake-ipc';
-import { levelsOf } from '../recipe-parts';
+import { daylightOf, levelsOf } from '../recipe-parts';
 import { BaseInvertPanel } from './BaseInvertPanel';
 
 type Props = Parameters<typeof BaseInvertPanel>[0];
@@ -124,7 +124,8 @@ describe('BaseInvertPanel', () => {
       expect(value('White point, red')).toBe('0.9');
       expect(value('White point, green')).toBe('0.8');
       expect(value('White point, blue')).toBe('0.7');
-      expect(screen.getAllByRole('slider')).toHaveLength(6);
+      // The six points and the daylight correction.
+      expect(screen.getAllByRole('slider')).toHaveLength(7);
       expect(screen.getByRole('group', { name: 'Black point' })).toBeInTheDocument();
       expect(screen.getByRole('group', { name: 'White point' })).toBeInTheDocument();
     });
@@ -144,7 +145,7 @@ describe('BaseInvertPanel', () => {
 
     it('runs every level slider from -10 to 10 and shows a point below 0', () => {
       setup({ recipe: makeRecipe('x', { invert: { black: [-3.5, 0, 0], white: [-1.2, 1, 1] } }) });
-      for (const slider of screen.getAllByRole('slider')) {
+      for (const slider of screen.getAllByRole('slider', { name: /point/ })) {
         expect(slider).toHaveAttribute('aria-valuemin', '-10');
         expect(slider).toHaveAttribute('aria-valuemax', '10');
       }
@@ -195,6 +196,76 @@ describe('BaseInvertPanel', () => {
       const { mocks } = setup();
       await user.click(screen.getByRole('button', { name: 'Re-run auto levels' }));
       expect(mocks.onAutoLevels).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('the daylight correction', () => {
+    const daylight = () => screen.getByRole('slider', { name: 'Daylight correction' });
+    const corrected = (value: number) =>
+      makeRecipe('x', { invert: { black: [0, 0, 0], white: [1, 1, 1], daylight: value } });
+
+    it('runs from 0, as shot, to 200, and says what it is for', () => {
+      setup();
+      expect(daylight()).toHaveAttribute('aria-valuemin', '0');
+      expect(daylight()).toHaveAttribute('aria-valuemax', '200');
+      expect(daylight()).toHaveAttribute('aria-valuenow', '0');
+      expect(daylight()).toHaveAttribute('aria-valuetext', '0');
+      expect(daylight()).toHaveAccessibleDescription(
+        /tungsten film shot in daylight without a filter.*Film base and Levels.*Re-run auto levels sets this back to 0/,
+      );
+    });
+
+    it.each([
+      [100, '100, 85C filter'],
+      [105, '105'],
+      [37, '37'],
+    ])('shows a value of %s as "%s"', (value, text) => {
+      setup({ recipe: corrected(value) });
+      expect(daylight()).toHaveAttribute('aria-valuenow', String(value));
+      expect(daylight()).toHaveAttribute('aria-valuetext', text);
+    });
+
+    it('changes by 5 and leaves the points as they are', async () => {
+      const user = userEvent.setup();
+      const { mocks } = setup({ recipe: corrected(95) });
+      daylight().focus();
+      await user.keyboard('{ArrowRight}');
+      const [recipe, options] = mocks.onChange.mock.calls[0] ?? [];
+      expect(daylightOf(recipe)).toBe(100);
+      expect(levelsOf(recipe)).toEqual({ black: [0, 0, 0], white: [1, 1, 1] });
+      expect(options).toEqual({ dragging: false });
+    });
+
+    it.each(['{Delete}', '{Backspace}'])('goes back to 0 on %s', async (key) => {
+      const user = userEvent.setup();
+      const { mocks } = setup({ recipe: corrected(100) });
+      daylight().focus();
+      await user.keyboard(key);
+      const [recipe, options] = mocks.onChange.mock.calls[0] ?? [];
+      expect(recipe.invert).toEqual({ black: [0, 0, 0], white: [1, 1, 1] });
+      expect(options).toEqual({ dragging: false, merge: true });
+    });
+
+    it('goes back to 0 on a double click', () => {
+      const { mocks } = setup({ recipe: corrected(100) });
+      fireEvent.doubleClick(daylight());
+      const [recipe] = mocks.onChange.mock.calls[0] ?? [];
+      expect(daylightOf(recipe)).toBe(0);
+    });
+
+    it('is not shown for a black-and-white frame', () => {
+      setup({
+        recipe: makeRecipe('x', {
+          invert: { black: [0, 0, 0], white: [1, 1, 1], combine: [0.2, 0.5, 0.3], daylight: 100 },
+        }),
+      });
+      expect(screen.queryByRole('slider', { name: 'Daylight correction' })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('slider')).toHaveLength(6);
+    });
+
+    it('has no accessibility violations with a value set', async () => {
+      const { container } = setup({ recipe: corrected(100) });
+      await expectNoA11yViolations(container);
     });
   });
 

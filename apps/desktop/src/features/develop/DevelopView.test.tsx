@@ -18,7 +18,7 @@ import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { resetThumbnails } from '../library/thumbnails';
 import { DevelopView } from './DevelopView';
 import { regionToFrame } from './pick-geometry';
-import { baseOf, geometryOf, levelsOf } from './recipe-parts';
+import { baseOf, daylightOf, geometryOf, levelsOf } from './recipe-parts';
 import { RELEASE_EDGE, SAVE_DELAY_MS, WHOLE_SCAN_GEOMETRY } from './use-develop';
 
 vi.mock('../../shared/ipc', async () => (await import('../library/fake-ipc')).ipc);
@@ -1468,6 +1468,21 @@ describe('DevelopView', () => {
           timeout: SAVE_DELAY_MS * 4,
         });
         expect(levelsOf(savedRecipe() as never).white).toEqual([0.6, 0.7, 0.8]);
+      });
+
+      it('keeps the daylight correction when a point is picked', async () => {
+        state.recipes['summer-f00001'] = makeRecipe('saved', {
+          invert: { black: [0.1, 0.2, 0.3], white: [0.9, 0.8, 0.7], daylight: 50 },
+        });
+        await startLevelPicking('Pick white point', /brightest part/);
+        press(300, 200);
+        release(300, 200);
+        await screen.findByText('The white point was set from that area.');
+        expect(daylightOf(ipc.developSampleLevels.mock.calls[0]?.[1] as never)).toBe(50);
+        expect(screen.getByRole('slider', { name: 'Daylight correction' })).toHaveAttribute(
+          'aria-valuenow',
+          '50',
+        );
       });
 
       it('sets the black point from a box dragged on the frame', async () => {

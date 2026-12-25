@@ -23,6 +23,8 @@ pub const INVERT_MIN: f32 = -10.0;
 pub const INVERT_MAX: f32 = 10.0;
 /// White stays at least this far above black.
 pub const INVERT_GAP: f32 = 1e-3;
+/// The daylight correction (`invert.daylight`) runs from 0, as shot, to this; 100 is an 85C filter.
+pub const DAYLIGHT_MAX: f32 = 200.0;
 /// Limit of the colour and tone sliders (temperature, tint, CMY, contrast, highlights, ...).
 pub const SLIDER_MAX: f32 = 100.0;
 /// Limit of the vignette midpoint (it runs from 0 to this).
@@ -77,6 +79,7 @@ fn clamp_invert(invert: &mut Invert) {
         invert.white[i] = white.max(invert.black[i] + INVERT_GAP);
     }
     invert.combine = invert.combine.map(combine_weights);
+    invert.daylight = fin(invert.daylight, 0.0, DAYLIGHT_MAX, 0.0);
 }
 
 /// Weights of the combined density: finite and at least 0, with a positive sum, scaled to add up
@@ -239,10 +242,16 @@ mod tests {
                 uniform3(ANY),
                 uniform3(ANY),
                 proptest::option::of(uniform3(ANY)),
+                ANY,
             ),
         )
             .prop_map(
-                |(f, (cm, cr, cg, cb), (rot90, grow_px, flag), (black, white, combine))| {
+                |(
+                    f,
+                    (cm, cr, cg, cb),
+                    (rot90, grow_px, flag),
+                    (black, white, combine, daylight),
+                )| {
                     let mut next = f.into_iter();
                     let mut n = move || next.next().unwrap_or(0.0);
                     let mut r = Recipe::default();
@@ -260,6 +269,7 @@ mod tests {
                         black,
                         white,
                         combine,
+                        daylight,
                     };
                     r.color = Color {
                         red_cyan: n(),
@@ -350,6 +360,7 @@ mod tests {
             assert!(in_range(r.invert.white[i], INVERT_MIN, INVERT_MAX));
             assert!(r.invert.white[i] >= r.invert.black[i] + INVERT_GAP);
         }
+        assert!(in_range(r.invert.daylight, 0.0, DAYLIGHT_MAX));
         let k = r.color;
         for v in [
             k.red_cyan,
@@ -696,6 +707,7 @@ mod tests {
             black: [3.0, 0.5, 9.99],
             white: [1.0, 0.5, 0.0],
             combine: None,
+            daylight: 0.0,
         };
         let inv = r.clamped().invert;
         for i in 0..3 {
@@ -711,6 +723,7 @@ mod tests {
                 black: [black; 3],
                 white: [white; 3],
                 combine: None,
+                daylight: 0.0,
             };
             let inv = r.clamped().invert;
             (inv.black[0], inv.white[0])
@@ -738,6 +751,7 @@ mod tests {
                 black: [black; 3],
                 white: [white; 3],
                 combine: None,
+                daylight: 0.0,
             };
             assert_eq!(r.clone().clamped(), r, "{black} {white}");
         }
@@ -783,6 +797,49 @@ mod tests {
         let back: Recipe =
             serde_json::from_str(&serde_json::to_string(&combined).unwrap()).unwrap();
         assert_eq!(back.invert.combine, Some([0.2, 0.5, 0.3]));
+    }
+
+    #[test]
+    fn the_daylight_correction_runs_from_0_to_200_and_bad_values_become_0() {
+        let clamp = |daylight: f32| {
+            let mut r = Recipe::default();
+            r.invert.daylight = daylight;
+            r.clamped().invert.daylight
+        };
+        assert_eq!(Recipe::default().invert.daylight, 0.0);
+        for (value, want) in [
+            (0.0, 0.0),
+            (37.0, 37.0),
+            (100.0, 100.0),
+            (200.0, 200.0),
+            (250.0, 200.0),
+            (-5.0, 0.0),
+            (f32::NAN, 0.0),
+            (f32::INFINITY, 0.0),
+            (f32::NEG_INFINITY, 0.0),
+        ] {
+            assert_eq!(clamp(value), want, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_recipe_without_daylight_correction_serialises_as_before_and_an_old_one_loads_with_0() {
+        let json = serde_json::to_string(&Recipe::default()).unwrap();
+        assert!(!json.contains("daylight"), "{json}");
+        assert!(
+            json.contains(r#""invert":{"black":[0.0,0.0,0.0],"white":[1.0,1.0,1.0]}"#),
+            "{json}"
+        );
+        let old = r#"{"v":1,"invert":{"black":[0.1,0.1,0.1],"white":[1.5,1.5,1.5]}}"#;
+        let r: Recipe = serde_json::from_str(old).unwrap();
+        assert_eq!(r.invert.daylight, 0.0);
+        let mut on = Recipe::default();
+        on.invert.daylight = 100.0;
+        let json = serde_json::to_string(&on).unwrap();
+        assert!(json.contains(r#""daylight":100.0"#), "{json}");
+        let back: Recipe = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, on);
+        assert_eq!(back.v, crate::recipe::CURRENT_VERSION);
     }
 
     #[test]

@@ -48,6 +48,8 @@ export function PickCursor({ picture, style, onPick, onCancel }: PickCursorProps
       // After this update of the page: the opener may be disabled until it is through (a film base
       // being picked holds its panel).
       queueMicrotask(() => {
+        // Still in the page: React's strict mode only ran the effect twice.
+        if (own?.isConnected) return;
         if (opener instanceof HTMLElement && opener.isConnected) {
           opener.focus({ preventScroll: true });
         }

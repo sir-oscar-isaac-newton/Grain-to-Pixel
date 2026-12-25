@@ -1,6 +1,7 @@
 // Q-04: the Develop view from the keyboard, and what it says to a screen reader.
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
 import { useAnnouncements } from '../../shared/announce/announce';
@@ -143,6 +144,21 @@ describe('Develop view accessibility (Q-04)', () => {
       expect(screen.getByRole('application')).toHaveFocus();
       await user.keyboard('{Escape}');
       await waitFor(() => expect(button('Pick black point')).toHaveFocus());
+    });
+
+    it('keeps focus on the marker in strict mode, which runs effects twice', async () => {
+      const user = userEvent.setup();
+      openLibrary();
+      render(
+        <StrictMode>
+          <DevelopView />
+        </StrictMode>,
+      );
+      await waitFor(() => expect(picture()).toHaveAccessibleName(/^Frame 1/));
+      button('Pick white point').focus();
+      await user.keyboard('{Enter}');
+      await act(async () => {});
+      expect(cursor()).toHaveFocus();
     });
 
     it('names the key that cancels as it is bound', async () => {

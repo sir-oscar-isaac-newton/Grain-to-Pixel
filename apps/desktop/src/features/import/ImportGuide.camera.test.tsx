@@ -252,12 +252,14 @@ describe('Import guide: the camera steps', () => {
       await begin(user, 'Flat field');
       await user.click(screen.getByRole('button', { name: 'Capture flat field' }));
       const dialog = await screen.findByRole('alertdialog');
+      await expectNoA11yViolations(document.body);
       await user.click(within(dialog).getByRole('button', { name: 'Capture' }));
       await waitFor(() => expect(ipc.captureFlatField).toHaveBeenCalled());
       await waitFor(() => expect(useLibraryStore.getState().jobs).toHaveLength(1));
       // While it runs, nothing can move on or back.
       expect(next()).toBeDisabled();
       expect(back()).toBeDisabled();
+      await expectNoA11yViolations(document.body);
       act(() => {
         listeners.done.forEach((cb) =>
           cb({
@@ -277,6 +279,7 @@ describe('Import guide: the camera steps', () => {
       });
       await waitFor(() => expect(within(current()).getByText('Done')).toBeInTheDocument());
       expect(next()).toBeEnabled();
+      await expectNoA11yViolations(document.body);
     });
 
     it('copies the flat field of another roll through the dialog', async () => {

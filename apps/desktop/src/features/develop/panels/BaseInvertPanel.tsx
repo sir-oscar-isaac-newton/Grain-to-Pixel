@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next';
-import { Slider } from '@gtp/ui';
+import { HeldButton, Slider } from '@gtp/ui';
 import { baseStatus, baseStatusText } from '../../../shared/film-base-status';
 import type { LevelsPoint, Recipe } from '../../../shared/ipc';
+import { Status } from '../../../shared/announce/Status';
 import styles from '../develop.module.css';
 import {
   baseOf,
@@ -28,6 +29,8 @@ const CHANNELS: ReadonlyArray<{ channel: Channel; name: 'red' | 'green' | 'blue'
 ];
 
 interface BaseInvertPanelProps {
+  /** The key that stops picking, as the user knows it ("back to library" can be remapped). */
+  escapeKey?: string;
   recipe: Recipe;
   /** The roll's film base, if it has one. */
   rollBase: Triple | null;
@@ -80,6 +83,7 @@ export function BaseInvertPanel({
   working,
   auto = null,
   levelAuto = auto,
+  escapeKey = 'Escape',
 }: BaseInvertPanelProps) {
   const { t, i18n } = useTranslation();
   const base = baseOf(recipe);
@@ -127,29 +131,26 @@ export function BaseInvertPanel({
           })}
         </p>
         <div className={styles.panelButtons}>
-          <button
-            type="button"
+          <HeldButton
             aria-pressed={picking}
             disabled={locked}
             onClick={() => onPickChange(picking ? null : 'base')}
           >
             {t('develop.base.pick')}
-          </button>
-          <button type="button" disabled={locked || base.source === 'roll'} onClick={onUseRollBase}>
+          </HeldButton>
+          <HeldButton disabled={locked || base.source === 'roll'} onClick={onUseRollBase}>
             {t('develop.base.useRoll')}
-          </button>
-          <button
-            type="button"
-            disabled={locked || base.source !== 'manual'}
-            onClick={onUseAsRollDefault}
-          >
+          </HeldButton>
+          <HeldButton disabled={locked || base.source !== 'manual'} onClick={onUseAsRollDefault}>
             {t('develop.base.makeRollDefault')}
-          </button>
+          </HeldButton>
         </div>
         {picking && (
-          <p className={styles.panelText} role="status">
-            {pickReady ? t('develop.base.picking') : t('develop.base.preparingScan')}
-          </p>
+          <Status className={styles.panelText}>
+            {pickReady
+              ? t('develop.base.picking', { key: escapeKey })
+              : t('develop.base.preparingScan')}
+          </Status>
         )}
       </section>
 
@@ -158,11 +159,11 @@ export function BaseInvertPanel({
           {t('develop.levels.heading')}
         </h3>
         <div className={styles.panelButtons}>
-          <button type="button" disabled={locked} onClick={onAutoLevels}>
+          <HeldButton disabled={locked} onClick={onAutoLevels}>
             {t('develop.levels.auto')}
-          </button>
+          </HeldButton>
           {POINTS.map((point) => (
-            <button
+            <HeldButton
               key={point}
               type="button"
               aria-pressed={pick === point}
@@ -170,15 +171,20 @@ export function BaseInvertPanel({
               onClick={() => onPickChange(pick === point ? null : point)}
             >
               {t(point === 'white' ? 'develop.levels.pickWhite' : 'develop.levels.pickBlack')}
-            </button>
+            </HeldButton>
           ))}
         </div>
         {(pick === 'white' || pick === 'black') && (
-          <p className={styles.panelText} role="status">
+          <Status className={styles.panelText}>
             {pickReady
-              ? t(pick === 'white' ? 'develop.levels.pickingWhite' : 'develop.levels.pickingBlack')
+              ? t(
+                  pick === 'white' ? 'develop.levels.pickingWhite' : 'develop.levels.pickingBlack',
+                  {
+                    key: escapeKey,
+                  },
+                )
               : t('develop.levels.preparingFrame')}
-          </p>
+          </Status>
         )}
         {KINDS.map((kind) => (
           <div

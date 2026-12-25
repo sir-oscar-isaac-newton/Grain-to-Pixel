@@ -9,6 +9,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   cameraList,
   cameraSettingsGet,
@@ -26,6 +27,7 @@ import {
   type Levels,
   type Roll,
 } from '../../../shared/ipc';
+import { announce } from '../../../shared/announce/announce';
 import { messageOf, useLibraryStore } from '../../library/library-store';
 import type { Area } from './area';
 import { valuesOf, type CameraValues } from './exposure';
@@ -138,6 +140,12 @@ export function CaptureRigProvider({
   const stock = roll?.film_stock?.trim() || null;
 
   const [light, setLight] = useState<LightState>({ connected: false, status: null });
+  // A trip is said at once, whichever step is open.
+  const { t } = useTranslation();
+  const tripped = light.status?.tripped === true;
+  useEffect(() => {
+    if (tripped) announce(t('import.capture.light.tripped'), true);
+  }, [tripped, t]);
   const [cameras, setCameras] = useState<CameraInfo[]>([]);
   const [profile, setProfile] = useState<CaptureProfile | null>(null);
   const [connecting, setConnecting] = useState(false);

@@ -1334,6 +1334,15 @@
       "number": 437,
       "title": "The automatic crop leaves the film carrier out",
       "branch": "feat/issue-437-carrier-free-crop",
+      "status": "completed",
+      "pr": 440,
+      "commit": "11f635e"
+    },
+    {
+      "id": "Q-04",
+      "number": 65,
+      "title": "Accessibility pass",
+      "branch": "test/issue-65-accessibility-pass",
       "status": "in_progress",
       "pr": null,
       "commit": null

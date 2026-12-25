@@ -264,6 +264,9 @@ pub struct Settings {
     /// The keyboard shortcuts the user changed, action name to key (`Q`, `[`, `Escape`). An action
     /// that is not here has its default key, which the UI knows; the app only keeps the shape.
     pub keys: BTreeMap<String, String>,
+    /// Whether a character key alone does its action in the UI. Off leaves Escape and the arrow
+    /// keys. On unless the user turned it off, and in a file written before the switch existed.
+    pub single_key_shortcuts: bool,
     /// The guided capture settings. Read and changed through `capture_profile_get` and
     /// `capture_profile_set` (D-04), so they are not part of this type in the bindings.
     #[cfg_attr(feature = "specta", specta(skip))]
@@ -339,6 +342,7 @@ impl Default for Settings {
             starting_look: Look::default(),
             flags: Flags::default(),
             keys: BTreeMap::new(),
+            single_key_shortcuts: true,
             capture: CaptureProfile::default(),
             saved_levels: SavedLevels::default(),
             last_update_check: None,
@@ -395,6 +399,8 @@ pub struct SettingsPatch {
     pub flags: Option<FlagsPatch>,
     /// Replaces all the key bindings (an empty map goes back to the defaults).
     pub keys: Option<BTreeMap<String, String>>,
+    /// Turns the single-key shortcuts on or off.
+    pub single_key_shortcuts: Option<bool>,
     /// Saves this map as the focus check's flat reference (all nine values finite and above zero).
     pub focus_reference: Option<Map>,
     /// Clears the focus check's flat reference. Not together with `focus_reference`.
@@ -599,6 +605,9 @@ impl Settings {
         if let Some(keys) = &patch.keys {
             check_keys(keys)?;
             self.keys = keys.clone();
+        }
+        if let Some(on) = patch.single_key_shortcuts {
+            self.single_key_shortcuts = on;
         }
         match (&patch.focus_reference, patch.clear_focus_reference) {
             (Some(_), Some(true)) => {
@@ -1215,6 +1224,32 @@ mod tests {
             keys: Some(map),
             ..SettingsPatch::default()
         }
+    }
+
+    #[test]
+    fn single_key_shortcuts_are_on_until_turned_off_and_that_is_kept() {
+        let path = temp_file("single-keys");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // A file written before the switch existed has none, which is on.
+        std::fs::write(&path, r#"{"style":"minilab","keys":{}}"#).unwrap();
+        let (store, note) = SettingsStore::load(&path);
+        assert!(note.is_none(), "{note:?}");
+        assert!(store.get().single_key_shortcuts);
+
+        let off = SettingsPatch {
+            single_key_shortcuts: Some(false),
+            ..SettingsPatch::default()
+        };
+        assert!(!store.update(&off).unwrap().single_key_shortcuts);
+        // A patch that leaves it out keeps it, and a reload brings it back.
+        let style_only = SettingsPatch {
+            style: Some(Style::ClassicGrey),
+            ..SettingsPatch::default()
+        };
+        assert!(!store.update(&style_only).unwrap().single_key_shortcuts);
+        let (reloaded, note) = SettingsStore::load(&path);
+        assert!(note.is_none(), "{note:?}");
+        assert!(!reloaded.get().single_key_shortcuts);
     }
 
     #[test]

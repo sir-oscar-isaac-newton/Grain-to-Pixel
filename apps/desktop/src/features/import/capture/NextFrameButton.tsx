@@ -1,4 +1,4 @@
-import { StatusBadge } from '@gtp/ui';
+import { HeldButton, StatusBadge } from '@gtp/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -10,6 +10,8 @@ import {
   type Levels,
   type Roll,
 } from '../../../shared/ipc';
+import { useClaimJob } from '../../../shared/announce/announce';
+import { Status } from '../../../shared/announce/Status';
 import { messageOf, useLibraryStore } from '../../library/library-store';
 import { useThumbnail } from '../../library/use-thumbnail';
 import styles from '../import.module.css';
@@ -128,6 +130,8 @@ export function NextFrameButton({ ready, roll, levels, onBusyChange }: NextFrame
   const job = useLibraryStore((s) => s.jobs.find((j) => j.id === jobId));
   const jobState = job?.state;
   const running = starting || jobState === 'running';
+  // How it ends is told here: the frame count, or what went wrong.
+  useClaimJob(jobId);
 
   const onBusyChangeRef = useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
@@ -203,14 +207,13 @@ export function NextFrameButton({ ready, roll, levels, onBusyChange }: NextFrame
   return (
     <div className={styles.captureNextBox}>
       <div className={styles.buttons}>
-        <button
-          type="button"
+        <HeldButton
           className={styles.captureNext}
           disabled={!canStart}
           onClick={() => void start()}
         >
           {running ? t('import.capture.next.running') : t('import.capture.next.label')}
-        </button>
+        </HeldButton>
         {jobState === 'running' && jobId && (
           <button type="button" onClick={() => void jobCancel(jobId)}>
             {t('import.capture.next.cancel')}
@@ -222,17 +225,17 @@ export function NextFrameButton({ ready, roll, levels, onBusyChange }: NextFrame
       {running && <CaptureSteps steps={steps} />}
 
       {error && <p role="alert">{error}</p>}
-      {jobState === 'cancelled' && <p role="status">{t('import.capture.next.cancelled')}</p>}
+      {jobState === 'cancelled' && <Status>{t('import.capture.next.cancelled')}</Status>}
 
       {result && (
         <div className={styles.captureResult}>
           {result.frameId && <ResultThumbnail id={result.frameId} />}
           <div>
-            <p role="status">
+            <Status>
               {result.count === null
                 ? t('import.capture.next.stored')
                 : t('import.capture.next.counter', { count: result.count })}
-            </p>
+            </Status>
             {texts.map((text) => (
               <p key={text} role="alert">
                 {text}

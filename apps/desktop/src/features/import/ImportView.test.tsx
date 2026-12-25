@@ -66,10 +66,11 @@ describe('ImportView: camera files', () => {
     state.pickedCamera = picked;
   });
 
-  it('asks for a library first when none is open', () => {
+  it('asks for a library first when none is open', async () => {
     render(<ImportView />);
     expect(screen.getByRole('status')).toHaveTextContent('Open or create a library');
     expect(screen.queryByRole('button', { name: 'Choose camera files…' })).not.toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
   });
 
   it('asks for a roll when the library has none: the new roll form is shown at once', async () => {
@@ -78,6 +79,7 @@ describe('ImportView: camera files', () => {
     render(<ImportView />);
     expect(await screen.findByRole('button', { name: 'Create roll' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Choose camera files…' })).not.toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
   });
 
   it('shows the grouped triplets with each file in its channel, and nothing is sent yet', async () => {
@@ -236,7 +238,10 @@ describe('ImportView: camera files', () => {
 
     expect(await screen.findByText(/The import started/)).toBeInTheDocument();
     // The files are cleared once the import started.
-    expect(screen.getByRole('button', { name: 'Import 0 triplets' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Import 0 triplets' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     const bar = await screen.findByRole('progressbar', { name: 'Import into Harbour' });
     expect(bar).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -270,6 +275,7 @@ describe('ImportView: camera files', () => {
       screen.getByText('Frame 1: the red-lit shot is clipped in 12.5 % of its picture'),
     ).toBeInTheDocument();
     expect(screen.getByText(/DSC_0009.NEF: not a file the app can import/)).toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
   });
 
   it('says why the files could not be grouped, and why the import could not start', async () => {

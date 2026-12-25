@@ -172,6 +172,7 @@ describe('SettingsView', () => {
       await waitFor(() => expect(flag(/Infrared dust removal/)).not.toBeChecked());
       expect(state.settingsPatches[1]).toEqual({ flags: { dust_removal: false } });
       expect(screen.getAllByText('(not the default)')).toHaveLength(2);
+      await expectNoA11yViolations(document.body);
     });
 
     it('switches a flag back and says why, when it could not be saved', async () => {
@@ -200,7 +201,10 @@ describe('SettingsView', () => {
         { flags: { triplet_import: true, dev_overlay: false } },
       ]);
       expect(flag(/Developer overlay/)).not.toBeChecked();
-      expect(screen.getByRole('button', { name: 'Reset flags to their defaults' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Reset flags to their defaults' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
     });
 
     it('has nothing to reset at the defaults', async () => {

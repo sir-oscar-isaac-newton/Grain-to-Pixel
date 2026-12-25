@@ -1,7 +1,10 @@
+import { HeldButton } from '@gtp/ui';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { frameGet, frameList, recipeApplyTo, type Frame, type RecipeField } from '../../shared/ipc';
+import { Status } from '../../shared/announce/Status';
+import { useReturnFocus } from '../../shared/focus/focus';
 import styles from './library.module.css';
 import { messageOf, useLibraryStore } from './library-store';
 
@@ -51,6 +54,7 @@ export function ApplySettingsDialog({
   sources,
   selected,
 }: ApplySettingsDialogProps) {
+  const returnFocus = useReturnFocus(open);
   const { t, i18n } = useTranslation();
   const rolls = useLibraryStore((s) => s.rolls);
 
@@ -178,13 +182,13 @@ export function ApplySettingsDialog({
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className={styles.overlay} />
-        <Dialog.Content className={styles.dialog}>
+        <Dialog.Content onCloseAutoFocus={returnFocus} className={styles.dialog}>
           <Dialog.Title>{t('apply.title')}</Dialog.Title>
           <Dialog.Description>{t('apply.description')}</Dialog.Description>
 
           {applied !== null ? (
             <div className={styles.stack}>
-              <p role="status">{t('apply.done', { count: applied })}</p>
+              <Status>{t('apply.done', { count: applied })}</Status>
               <div className={styles.buttons}>
                 <button type="button" onClick={onClose}>
                   {t('apply.close')}
@@ -265,13 +269,13 @@ export function ApplySettingsDialog({
               {groups.length === 0 && <p className={styles.hint}>{t('apply.noGroups')}</p>}
               {error && <p role="alert">{error}</p>}
               <div className={styles.buttons}>
-                <button type="submit" disabled={!ready || busy}>
+                <HeldButton type="submit" disabled={!ready || busy}>
                   {busy
                     ? t('apply.applying')
                     : ready && targets
                       ? t('apply.apply', { groups: chosenNames, count: targets.length })
                       : t('apply.applyNone')}
-                </button>
+                </HeldButton>
                 <button type="button" onClick={onClose}>
                   {t('apply.cancel')}
                 </button>

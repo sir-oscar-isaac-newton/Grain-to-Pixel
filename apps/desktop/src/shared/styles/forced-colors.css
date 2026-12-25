@@ -1,0 +1,49 @@
+/*
+ * Windows contrast themes (forced colours). The system replaces the colours, and drops shadows and
+ * background gradients, so what said "selected" or "pressed" by colour alone, and the marks made of
+ * gradients, are restored here. The selectors are roles and ARIA states, so the rules are in one
+ * place; they are a step more specific than the module rules they replace.
+ */
+@media (forced-colors: active) {
+  /* Selected frame of the grid and of the filmstrip: a thick edge, the padding giving way to it. */
+  [role='grid'] [role='gridcell'][aria-selected='true'] {
+    padding: 2px;
+    border: 3px solid Highlight;
+  }
+
+  [role='listbox'] [role='option'][aria-selected='true'] {
+    padding: 0;
+    border: 3px solid Highlight;
+  }
+
+  /* The chosen roll, and a switch that is on. */
+  :root button[aria-current='true'],
+  :root button[aria-pressed='true'] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+
+  :root button[aria-current][aria-current='true'] * {
+    color: HighlightText;
+  }
+
+  :root button[aria-current='true']:focus-visible,
+  :root button[aria-pressed='true']:focus-visible {
+    outline-color: CanvasText;
+  }
+
+  /* The drawn arrow of a select is a gradient: the system's own comes back. */
+  select:not([multiple]) {
+    appearance: auto;
+    background-image: none;
+  }
+
+  /* Marks that are gradients or plain colour keep their own colours. */
+  [data-keep-colours],
+  [data-gradient] {
+    forced-color-adjust: none;
+  }
+}

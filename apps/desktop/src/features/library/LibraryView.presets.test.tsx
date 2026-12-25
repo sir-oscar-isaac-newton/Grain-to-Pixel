@@ -117,6 +117,13 @@ describe('Apply preset in the Library', () => {
     await waitFor(() => expect(ipc.settingsGet).toHaveBeenCalled());
   });
 
+  it('says why the presets could not be loaded, with no violations', async () => {
+    state.settingsUnreadable = 'The settings file is damaged.';
+    await openDialog(['summer-f00001']);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The settings file is damaged.');
+    await expectNoA11yViolations(document.body);
+  });
+
   it('has no accessibility violations', async () => {
     state.developPresets = [preset('Warm', ['Color', 'Tone'])];
     await openDialog();

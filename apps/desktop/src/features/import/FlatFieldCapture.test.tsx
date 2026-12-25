@@ -144,7 +144,8 @@ describe('Capture flat field', () => {
     it('is off while the flat field itself runs', async () => {
       const { user } = await ready();
       await startFlatField(user);
-      expect(flatButton()).toBeDisabled();
+      expect(flatButton()).toHaveAttribute('aria-disabled', 'true');
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
   });
 
@@ -255,6 +256,7 @@ describe('Capture flat field', () => {
         ),
       );
       expect(await screen.findByRole('alert')).toHaveTextContent('The red picture is clipped.');
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('shows the message when the capture is refused at once', async () => {

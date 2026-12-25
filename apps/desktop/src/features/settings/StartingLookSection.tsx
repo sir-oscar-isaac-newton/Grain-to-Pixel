@@ -1,3 +1,4 @@
+import { useHeld } from '@gtp/ui';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Look } from '../../shared/ipc';
@@ -17,6 +18,8 @@ interface StartingLookSectionProps {
 export function StartingLookSection({ value, busy, onChange }: StartingLookSectionProps) {
   const { t } = useTranslation();
   const id = useId();
+  const held = useHeld(busy);
+
   return (
     <section aria-labelledby={`${id}-heading`} className={styles.section}>
       <h3 id={`${id}-heading`} className={styles.heading}>
@@ -27,8 +30,13 @@ export function StartingLookSection({ value, busy, onChange }: StartingLookSecti
       <select
         id={`${id}-select`}
         value={value}
-        disabled={busy}
-        onChange={(e) => onChange(e.target.value as Look)}
+        disabled={held.disabled}
+        aria-disabled={held.ariaDisabled}
+        onFocus={held.onFocus}
+        onBlur={held.onBlur}
+        onChange={(e) => {
+          if (!held.blocked) onChange(e.target.value as Look);
+        }}
       >
         {LOOKS.map((look) => (
           <option key={look} value={look}>

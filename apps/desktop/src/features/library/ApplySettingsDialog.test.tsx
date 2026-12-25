@@ -307,6 +307,7 @@ describe('ApplySettingsDialog', () => {
       );
       expect(d.getByRole('button', { name: 'Apply colour and tone to 1 frame' })).toBeEnabled();
       expect(d.queryByText(/Applied to/)).not.toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
     });
 
     it('changes nothing when it is cancelled, or closed with Escape', async () => {

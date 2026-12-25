@@ -263,6 +263,7 @@ describe('ExportDialog', () => {
       );
       expect(await d.findByText('Cancelled')).toBeInTheDocument();
       expect(d.getByText('files already written stay')).toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
     });
 
     it('shows a failed job with the backend’s message', async () => {
@@ -290,6 +291,7 @@ describe('ExportDialog', () => {
       );
       expect(d.getByRole('button', { name: 'Export' })).toBeEnabled();
       expect(useLibraryStore.getState().jobs).toHaveLength(0);
+      await expectNoA11yViolations(document.body);
     });
 
     it('goes back to the form to export more, and the job stays in the Jobs panel', async () => {

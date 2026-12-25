@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
+import { useAnnouncements } from '../../shared/announce/announce';
 import { expectNoA11yViolations } from '../../test-support';
 import { ipc, libraryDetails, listeners, resetFake, state } from '../library/fake-ipc';
 import { resetLibraryStore, useLibraryStore } from '../library/library-store';
@@ -88,7 +89,7 @@ describe('verifying the library from Settings', () => {
       openLibrary();
       await start();
       expect(ipc.libraryVerify).toHaveBeenCalledTimes(1);
-      expect(verifyButton()).toBeDisabled();
+      expect(verifyButton()).toHaveAttribute('aria-disabled', 'true');
       act(() =>
         listeners.progress.forEach((cb) =>
           cb({ id: 'job-verify-1', stage: 'verify', fraction: 0.4 }),
@@ -98,6 +99,17 @@ describe('verifying the library from Settings', () => {
         'value',
         '40',
       );
+    });
+
+    it('reads out what it found beside the originals, once', async () => {
+      openLibrary();
+      await start();
+      finish({ thumbnails_missing: 3, stray_folders: ['originals/lost'] });
+      const said = () => useAnnouncements.getState().messages.map((m) => m.text);
+      await waitFor(() =>
+        expect(said().filter((text) => /3 thumbnails/.test(text))).toHaveLength(1),
+      );
+      expect(said().filter((text) => /^Folders that belong to no roll/.test(text))).toHaveLength(1);
     });
 
     it('cancels the job, and says nothing was recorded', async () => {
@@ -114,6 +126,7 @@ describe('verifying the library from Settings', () => {
         await screen.findByText(/The check was cancelled; nothing was recorded/),
       ).toBeVisible();
       expect(verifyButton()).toBeEnabled();
+      await expectNoA11yViolations(document.body);
     });
 
     it('keeps showing the check when Settings is left and opened again', async () => {

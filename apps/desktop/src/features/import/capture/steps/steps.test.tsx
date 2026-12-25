@@ -152,6 +152,7 @@ describe('camera steps', () => {
       await user.click(await screen.findByRole('button', { name: 'Connect light' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('The light did not answer.');
       expect(screen.getByText('Light not connected')).toBeInTheDocument();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('shows the temperature from the light readings, and warns when it is warm', async () => {
@@ -320,7 +321,7 @@ describe('camera steps', () => {
       expect(ipc.captureCalibrate).toHaveBeenCalledWith(roll.id, [44, 22, 2], null);
       await waitFor(() => expect(useLibraryStore.getState().jobs).toHaveLength(1));
       // While it runs the button is disabled, like Calibrate.
-      expect(noticeButton()).toBeDisabled();
+      expect(noticeButton()).toHaveAttribute('aria-disabled', 'true');
       expect(calibrateButton()).toBeDisabled();
       // One calibration: the same progress display.
       calibrationProgress(state.calibrationJob, 'Red: shot 1, level 44', 1 / 18);
@@ -633,7 +634,7 @@ describe('camera steps', () => {
       expect(await screen.findByText('red: picture received')).toBeInTheDocument();
       expect(screen.getByText('green: picture taken')).toBeInTheDocument();
       expect(screen.getByText('blue: waiting')).toBeInTheDocument();
-      expect(next()).toBeDisabled();
+      expect(next()).toHaveAttribute('aria-disabled', 'true');
 
       finish(id, state.frames[6]?.id ?? 'f', [
         { frame_id: 'f', kind: { kind: 'high_temperature', temp_c: 47 } },
@@ -711,6 +712,7 @@ describe('camera steps', () => {
       );
       expect(await screen.findByText('The capture was cancelled.')).toBeInTheDocument();
       expect(next()).toBeEnabled();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('shows the message when the capture fails', async () => {
@@ -722,6 +724,7 @@ describe('camera steps', () => {
         ),
       );
       expect(await screen.findByRole('alert')).toHaveTextContent('The camera timed out.');
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('shows the message when the capture cannot start', async () => {
@@ -952,7 +955,7 @@ describe('camera steps', () => {
       calibrationProgress(id, 'Red: shot 2, level 120', 2 / 18);
       expect(await screen.findByText('Red: shot 2, level 120')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
-      expect(calibrateButton()).toBeDisabled();
+      expect(calibrateButton()).toHaveAttribute('aria-disabled', 'true');
       expect(screen.getByRole('button', { name: 'Test shot, red' })).toBeDisabled();
       expect(next()).toBeDisabled();
       expect(screen.getByRole('slider', { name: 'Red level' })).toHaveAttribute('data-disabled');
@@ -1147,6 +1150,7 @@ describe('camera steps', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(ipc.cameraPreviewFrame.mock.calls.length).toBe(asked);
       expect(ipc.cameraPreviewStop).toHaveBeenCalledTimes(1);
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     describe('light control', () => {
@@ -1621,6 +1625,7 @@ describe('camera steps', () => {
       await ready();
       expect(screen.getByText('Live view is available on macOS only for now.')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Start live view' })).not.toBeInTheDocument();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('has no accessibility violations while running', async () => {
@@ -1663,7 +1668,7 @@ describe('camera steps', () => {
       pending();
       await user.click(checkButton());
       expect(await screen.findByText('Taking a picture…')).toBeInTheDocument();
-      expect(checkButton()).toBeDisabled();
+      expect(checkButton()).toHaveAttribute('aria-disabled', 'true');
       expect(colours().getByRole('radio', { name: 'Red' })).toBeDisabled();
       await waitFor(() => expect(ipc.cameraPreviewStop).toHaveBeenCalledTimes(1));
       expect(screen.getByRole('button', { name: 'Start live view' })).toBeDisabled();
@@ -1726,6 +1731,7 @@ describe('camera steps', () => {
       await run(user);
       expect(screen.getByText(/Fair only on even texture/)).toHaveTextContent('f/4 to f/5.6');
       expect(screen.getByText(/Aperture used: f\/5\.6\./)).toBeInTheDocument();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('saves the map without the reference as the flat reference, and clears it', async () => {
@@ -1767,6 +1773,7 @@ describe('camera steps', () => {
       await user.click(checkButton());
       expect(await screen.findByRole('alert')).toHaveTextContent('The camera did not answer.');
       expect(checkButton()).toBeEnabled();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('shows the message when the reference cannot be saved', async () => {

@@ -2,6 +2,7 @@ import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { frameList, rollDelete, type Roll } from '../../shared/ipc';
+import { useReturnFocus } from '../../shared/focus/focus';
 import styles from './library.module.css';
 import { messageOf, useLibraryStore } from './library-store';
 
@@ -13,6 +14,10 @@ interface DeleteRollDialogProps {
 
 /** Asks before deleting a roll, saying how many frames (and their original files) go with it. */
 export function DeleteRollDialog({ roll, onClose }: DeleteRollDialogProps) {
+  // The roll's own buttons are gone with it: the roll now shown in the sidebar takes focus.
+  const returnFocus = useReturnFocus(roll !== null, () =>
+    document.querySelector<HTMLElement>('[aria-current="true"]'),
+  );
   const { t } = useTranslation();
   const reloadRolls = useLibraryStore((s) => s.reloadRolls);
   const selectRoll = useLibraryStore((s) => s.selectRoll);
@@ -66,7 +71,7 @@ export function DeleteRollDialog({ roll, onClose }: DeleteRollDialogProps) {
     <AlertDialog.Root open={roll !== null} onOpenChange={(open) => !open && !busy && onClose()}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className={styles.overlay} />
-        <AlertDialog.Content className={styles.dialog}>
+        <AlertDialog.Content onCloseAutoFocus={returnFocus} className={styles.dialog}>
           <AlertDialog.Title>{t('deleteRoll.title')}</AlertDialog.Title>
           <AlertDialog.Description>
             {roll && count !== null

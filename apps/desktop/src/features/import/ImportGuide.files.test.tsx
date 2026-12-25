@@ -271,7 +271,10 @@ describe('Import guide: the files steps', () => {
       expect(ipc.importFiles).toHaveBeenCalledWith(TIFFS, roll.id, 'TiffScan');
 
       expect(await screen.findByText(/The import started/)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Import 0 TIFF scans' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Import 0 TIFF scans' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
       expect(await screen.findByRole('progressbar', { name: 'Import into Harbour' })).toBeVisible();
       act(() =>
         listeners.progress.forEach((cb) =>

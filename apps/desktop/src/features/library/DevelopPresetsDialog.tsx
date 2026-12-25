@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -8,6 +9,8 @@ import {
   orderedParts,
   presetNameProblem,
 } from './develop-presets';
+import { Status } from '../../shared/announce/Status';
+import { useReturnFocus } from '../../shared/focus/focus';
 import styles from './library.module.css';
 import { messageOf } from './library-store';
 
@@ -42,6 +45,7 @@ export function DevelopPresetsDialog({
   canApply,
   current = null,
 }: DevelopPresetsDialogProps) {
+  const returnFocus = useReturnFocus(true);
   const { t, i18n } = useTranslation();
   const manage = mode === 'manage';
   const [presets, setPresets] = useState<DevelopPreset[]>([]);
@@ -185,7 +189,7 @@ export function DevelopPresetsDialog({
     <Dialog.Root open onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className={styles.overlay} />
-        <Dialog.Content className={styles.dialog}>
+        <Dialog.Content onCloseAutoFocus={returnFocus} className={styles.dialog}>
           <Dialog.Title>
             {manage ? t('develop.presets.title') : t('library.applyPreset.title')}
           </Dialog.Title>
@@ -195,7 +199,7 @@ export function DevelopPresetsDialog({
 
           {done !== null ? (
             <div className={styles.stack}>
-              <p role="status">{done}</p>
+              <Status>{done}</Status>
               <div className={styles.buttons}>
                 <button type="button" onClick={onClose}>
                   {t('develop.presets.close')}
@@ -219,26 +223,23 @@ export function DevelopPresetsDialog({
                         <span className={styles.hint}>{partsLine(preset)}</span>
                       </div>
                       <div className={styles.buttons}>
-                        <button
-                          type="button"
+                        <HeldButton
                           disabled={!canApply || busy}
                           aria-label={t('develop.presets.applyLabel', { name: preset.name })}
                           onClick={() => void apply(preset)}
                         >
                           {t('develop.presets.apply')}
-                        </button>
+                        </HeldButton>
                         {manage && (
                           <>
-                            <button
-                              type="button"
+                            <HeldButton
                               disabled={!current || busy}
                               aria-label={t('develop.presets.updateLabel', { name: preset.name })}
                               onClick={() => void update(preset)}
                             >
                               {t('develop.presets.update')}
-                            </button>
-                            <button
-                              type="button"
+                            </HeldButton>
+                            <HeldButton
                               disabled={busy}
                               aria-label={t('develop.presets.renameLabel', { name: preset.name })}
                               onClick={() => {
@@ -247,9 +248,8 @@ export function DevelopPresetsDialog({
                               }}
                             >
                               {t('develop.presets.rename')}
-                            </button>
-                            <button
-                              type="button"
+                            </HeldButton>
+                            <HeldButton
                               disabled={busy}
                               aria-label={t('develop.presets.deleteLabel', { name: preset.name })}
                               onClick={() => {
@@ -258,7 +258,7 @@ export function DevelopPresetsDialog({
                               }}
                             >
                               {t('develop.presets.delete')}
-                            </button>
+                            </HeldButton>
                           </>
                         )}
                       </div>
@@ -271,9 +271,9 @@ export function DevelopPresetsDialog({
                 <form className={styles.form} onSubmit={save}>
                   {nameField}
                   <div className={styles.buttons}>
-                    <button type="submit" disabled={!savable || busy}>
+                    <HeldButton type="submit" disabled={!savable || busy}>
                       {t('develop.presets.renameSave')}
-                    </button>
+                    </HeldButton>
                     <button type="button" onClick={stopNaming}>
                       {t('develop.presets.cancel')}
                     </button>
@@ -297,9 +297,9 @@ export function DevelopPresetsDialog({
 
               {manage && !renaming && !nameShown && (
                 <div className={styles.buttons}>
-                  <button type="button" disabled={!current || busy} onClick={() => setNaming('')}>
+                  <HeldButton disabled={!current || busy} onClick={() => setNaming('')}>
                     {t('develop.presets.saveAs')}
-                  </button>
+                  </HeldButton>
                 </div>
               )}
 
@@ -323,9 +323,9 @@ export function DevelopPresetsDialog({
                     <p className={styles.hint}>{t('develop.presets.noParts')}</p>
                   )}
                   <div className={styles.buttons}>
-                    <button type="submit" disabled={!savable || busy}>
+                    <HeldButton type="submit" disabled={!savable || busy}>
                       {t('develop.presets.save')}
-                    </button>
+                    </HeldButton>
                     <button type="button" onClick={stopNaming}>
                       {t('develop.presets.cancel')}
                     </button>

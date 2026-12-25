@@ -1,4 +1,4 @@
-import { Histogram } from '@gtp/ui';
+import { HeldButton, Histogram } from '@gtp/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -67,7 +67,7 @@ export function TestShot({ disabled, levels, onShot, onBusyChange }: TestShotPro
     <div className={styles.captureTest}>
       <div className={styles.buttons}>
         {CHANNELS.map((channel) => (
-          <button
+          <HeldButton
             key={channel}
             type="button"
             disabled={disabled || busy !== null}
@@ -76,7 +76,7 @@ export function TestShot({ disabled, levels, onShot, onBusyChange }: TestShotPro
             {busy === channel
               ? t('import.capture.test.shooting')
               : t('import.capture.test.shoot', { channel: t(`import.channel.${channel}`) })}
-          </button>
+          </HeldButton>
         ))}
       </div>
       {error && <p role="alert">{error}</p>}

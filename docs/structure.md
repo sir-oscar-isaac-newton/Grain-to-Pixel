@@ -75,6 +75,8 @@ grain-to-pixel/
 | Reusable AI prompts | `prompts/` |
 | Shared Rust code | `crates/gtp-core` (types), `crates/gtp-io` (file formats) |
 | Shared TypeScript code | `packages/ui`, `packages/ipc-types` |
+| UI helpers for accessibility | `apps/desktop/src/shared/announce` (what screen readers are told, with `app/Announcer.tsx`), `shared/focus` (where focus goes), `shared/styles` (colour tokens, contrast themes), `packages/ui` `HeldButton` (a busy button keeps focus) |
+| Accessibility check and checklist | `docs/research/a11y.md` |
 | Test images | `samples/` |
 | Benchmarks / scripts | `tools/` |
 

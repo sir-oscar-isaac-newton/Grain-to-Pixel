@@ -18,6 +18,7 @@ export {
   type HistogramChannels,
   type HistogramData,
 } from './Histogram';
+export { HeldButton, useHeld } from './HeldButton';
 export { ProgressList, type ProgressItem, type ProgressState } from './ProgressList';
 export { Slider } from './Slider';
 export { StatusBadge, type BadgeTone } from './StatusBadge';

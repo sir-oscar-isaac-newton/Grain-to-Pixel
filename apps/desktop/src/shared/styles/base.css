@@ -35,7 +35,7 @@ body {
     inset -1px -1px 0 var(--edge-dark);
 }
 
-:where(button:active:not(:disabled), button[aria-pressed='true']) {
+:where(button:active:not(:disabled, [aria-disabled='true']), button[aria-pressed='true']) {
   background: var(--pressed);
   box-shadow:
     inset 1px 1px 0 var(--edge-dark),
@@ -69,6 +69,24 @@ body {
     inset -1px -1px 0 var(--edge-light);
 }
 
+/* A switch that is on has a strong edge too, not only a darker face. */
+:where(button[aria-pressed='true']) {
+  border-color: var(--text);
+}
+
+/*
+ * Controls keep the engine's small size unless told otherwise, and then ignore a larger text size.
+ * In rem they are as before at the usual size (13.3 px) and grow with it.
+ */
+:where(button, input, select, textarea) {
+  font-size: 0.833rem;
+}
+
+::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
 /* Without the native look a select needs its own arrow: two halves of a small triangle. */
 :where(select:not([multiple])) {
   --arrow: var(--field-text);
@@ -84,13 +102,14 @@ body {
   background-repeat: no-repeat;
 }
 
-:where(button, select, textarea, input):where(:disabled) {
+:where(button, select, textarea, input):where(:disabled, [aria-disabled='true']) {
   color: var(--text-muted);
   cursor: default;
 }
 
 :where(select, textarea, input:not([type='checkbox'], [type='radio'], [type='range'])):where(
-  :disabled
+  :disabled,
+  [aria-disabled='true']
 ) {
   --arrow: var(--text-muted);
   background-color: var(--surface);

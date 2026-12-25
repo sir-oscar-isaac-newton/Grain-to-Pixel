@@ -5,6 +5,23 @@ export const CELL_WIDTH = 176;
 export const CELL_GAP = 8;
 /** Height of one grid row, gap included (a thumbnail area of 120 px plus a two-line caption). */
 export const ROW_HEIGHT = 172;
+/** Room left free on each side of the grid, for the focus ring of the cells at its edges. */
+export const GRID_MARGIN = 3;
+
+/** The root font size the row height above is for. */
+const USUAL_FONT_PX = 16;
+/** Pixels of caption per pixel of root font size: two lines of 0.85 and 0.75 rem and their leading. */
+const CAPTION_LINES = 2.5;
+
+/** The row height at this root font size: the caption grows with a larger text size. */
+export function rowHeightFor(fontPx: number): number {
+  return ROW_HEIGHT + Math.max(0, Math.ceil((fontPx - USUAL_FONT_PX) * CAPTION_LINES));
+}
+
+/** The root font size in pixels, which follows the text size the user chose. */
+export function rootFontSize(): number {
+  return parseFloat(getComputedStyle(document.documentElement).fontSize) || USUAL_FONT_PX;
+}
 
 /** How many cells fit side by side in `width` pixels (at least one). */
 export function columnsFor(width: number): number {

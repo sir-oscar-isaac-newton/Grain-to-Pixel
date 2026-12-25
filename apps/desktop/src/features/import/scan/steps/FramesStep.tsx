@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useEffect, useId, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import styles from '../../import.module.css';
@@ -26,9 +27,9 @@ export function FramesStep() {
             ? t('import.scanner.resume', { n: scan.resume })
             : t('import.scanner.fresh')}{' '}
         {scan.resume > 1 && (
-          <button type="button" disabled={scan.locked} onClick={() => scan.startFrom(1)}>
+          <HeldButton disabled={scan.locked} onClick={() => scan.startFrom(1)}>
             {t('import.scanner.fromStart')}
-          </button>
+          </HeldButton>
         )}
       </p>
 
@@ -74,13 +75,12 @@ export function FramesStep() {
       )}
 
       <div className={styles.buttons}>
-        <button
-          type="button"
+        <HeldButton
           disabled={scan.locked || scan.previewing || !scan.device}
           onClick={() => void scan.previewRoll()}
         >
           {scan.previewing ? t('import.scanner.previewing') : t('import.scanner.preview')}
-        </button>
+        </HeldButton>
         {scan.previewing && (
           <button type="button" onClick={scan.cancelPreview}>
             {t('import.scanner.previewCancel')}
@@ -92,9 +92,17 @@ export function FramesStep() {
 
       {preview && (
         <figure className={styles.preview}>
-          <div className={styles.previewScroll}>
+          <div
+            className={styles.previewScroll}
+            // It takes focus so that the arrow keys can scroll along a long strip.
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- see above
+            tabIndex={0}
+            role="region"
+            aria-label={t('import.scanner.previewRegion')}
+          >
             <div
               className={styles.previewStrip}
+              data-keep-colours
               style={{ '--pitch': `${preview.pitch}px` } as CSSProperties}
             >
               <img

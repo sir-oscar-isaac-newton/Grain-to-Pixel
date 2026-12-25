@@ -19,6 +19,7 @@ describe('UpdatesSection', () => {
     await user.click(button());
     expect(ipc.updateCheck).toHaveBeenCalledWith(true);
     expect(await screen.findByText('You have the newest version.')).toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
   });
 
   it('offers a newer version, which is installed only on Install', async () => {
@@ -33,6 +34,7 @@ describe('UpdatesSection', () => {
     await user.click(button());
     expect(await screen.findByText(/Version 0.2.0 is available/)).toBeInTheDocument();
     expect(ipc.updateInstall).not.toHaveBeenCalled();
+    await expectNoA11yViolations(document.body);
     await user.click(screen.getByRole('button', { name: 'Later' }));
     expect(screen.queryByText(/Version 0.2.0 is available/)).not.toBeInTheDocument();
   });
@@ -46,6 +48,7 @@ describe('UpdatesSection', () => {
       'Could not check for updates: Could not reach the update server.',
     );
     expect(button()).toBeEnabled();
+    await expectNoA11yViolations(document.body);
   });
 
   it('turns the button off, and says why, while the update check is switched off', async () => {

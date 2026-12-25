@@ -43,10 +43,11 @@
   --plot: #1c1c1e;
   --plot-grid: #3a3a3e;
   --plot-line: #e6e6e8;
-  --channel-r: #c0392b;
+  --channel-r: #c94336;
   --channel-g: #27ae60;
   --channel-b: #2f6fdb;
-  --channel-luma: rgb(200 200 200 / 25%);
+  /* The only graph of a black-and-white picture, so it stands on its own against the plot. */
+  --channel-luma: rgb(200 200 200 / 45%);
   --curve-r: #e0675a;
   --curve-g: #4cc27f;
   --curve-b: #6b9bf0;

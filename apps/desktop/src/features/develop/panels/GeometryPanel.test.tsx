@@ -189,7 +189,10 @@ describe('GeometryPanel', () => {
       await user.click(button('Use this crop as the roll’s frame size'));
       expect(mocks.onUseAsRollFrameSize).toHaveBeenCalledTimes(1);
       rerender(<GeometryPanel {...props} readOnly />);
-      expect(button('Use this crop as the roll’s frame size')).toBeDisabled();
+      expect(button('Use this crop as the roll’s frame size')).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
     });
 
     it('goes back to the detected frame, once it differs from the crop', async () => {
@@ -204,7 +207,7 @@ describe('GeometryPanel', () => {
           recipe={makeRecipe('x', { geometry: { crop: detected.rect } })}
         />,
       );
-      expect(button('Use the detected frame')).toBeDisabled();
+      expect(button('Use the detected frame')).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('uses the whole scan, unless it already does', async () => {
@@ -213,7 +216,7 @@ describe('GeometryPanel', () => {
       await user.click(button('Use the whole scan'));
       expect(lastGeometry(mocks).crop).toEqual({ x: 0, y: 0, w: 1, h: 1 });
       rerender(<GeometryPanel {...props} recipe={whole} />);
-      expect(button('Use the whole scan')).toBeDisabled();
+      expect(button('Use the whole scan')).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('says when the frame could not be found reliably, and offers no detected frame', () => {
@@ -342,7 +345,7 @@ describe('GeometryPanel', () => {
       expect(ratioOfCrop(lastCrop(mocks), scan, 0)).toBeCloseTo(1.5, 9);
       // Fitted already, so there is nothing more to do.
       rerender(<GeometryPanel {...props} recipe={whole} ratio={locked('3:2')} />);
-      expect(button('Fit the largest crop')).toBeDisabled();
+      expect(button('Fit the largest crop')).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('refits the crop when the picture is turned, so the finished picture keeps its ratio', async () => {

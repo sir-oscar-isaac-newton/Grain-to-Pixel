@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUiStore } from '../../app/store';
@@ -18,6 +19,7 @@ import { AboutSection } from './AboutSection';
 import { AppearanceSection } from './AppearanceSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { FLAG_NAMES, flagsOf, type FlagName, type FlagValues } from './flags';
+import { HeldSwitch } from './HeldSwitch';
 import { KeyboardSettings } from './KeyboardSettings';
 import { StartingLookSection } from './StartingLookSection';
 import { UpdatesSection } from './UpdatesSection';
@@ -39,6 +41,8 @@ export function SettingsView() {
   const [flags, setFlags] = useState<FlagValues | null>(null);
   const [defaults, setDefaults] = useState<FlagValues | null>(null);
   const [keys, setKeys] = useState<Record<string, string>>({});
+  const [singleKeys, setSingleKeys] = useState(true);
+  const [savingSingleKeys, setSavingSingleKeys] = useState(false);
   const [style, setStyle] = useState<Style>(shownStyle);
   const [styleError, setStyleError] = useState<string | null>(null);
   const [look, setLook] = useState<Look>('neutral');
@@ -55,6 +59,7 @@ export function SettingsView() {
         setFlags(flagsOf(current));
         setDefaults(flagsOf(initial));
         setKeys(current.keys ?? {});
+        setSingleKeys(current.single_key_shortcuts ?? true);
         setStyle(adoptStyle(current.style));
         setLook(current.starting_look ?? 'neutral');
       },
@@ -119,6 +124,21 @@ export function SettingsView() {
     }
   };
 
+  /** Saves the single-key switch the moment it is used; if saving fails it switches back. */
+  const saveSingleKeys = async (on: boolean) => {
+    setError(null);
+    setSavingSingleKeys(true);
+    setSingleKeys(on);
+    try {
+      setSingleKeys((await settingsSet({ single_key_shortcuts: on })).single_key_shortcuts ?? on);
+    } catch (e) {
+      setSingleKeys(!on);
+      setError(t('settings.saveFailed', { message: messageOf(e) }));
+    } finally {
+      setSavingSingleKeys(false);
+    }
+  };
+
   /** Shows the style at once and saves it; if saving fails the saved one comes back. */
   const saveStyle = async (next: Style) => {
     setStyleError(null);
@@ -152,7 +172,7 @@ export function SettingsView() {
 
   return (
     <section aria-labelledby="settings-title" className={styles.view}>
-      <h2 id="settings-title" className={styles.title}>
+      <h2 id="settings-title" className={styles.title} tabIndex={-1} data-view-heading>
         {t('settings.title')}
       </h2>
 
@@ -232,12 +252,10 @@ export function SettingsView() {
             <legend>{t('settings.flags.legend')}</legend>
             {FLAG_NAMES.map((name) => (
               <label key={name} className={styles.flag}>
-                <input
-                  type="checkbox"
-                  role="switch"
+                <HeldSwitch
                   checked={flags[name]}
-                  disabled={saving.has(name)}
-                  onChange={(e) => void save({ [name]: e.target.checked })}
+                  saving={saving.has(name)}
+                  onChange={(on) => void save({ [name]: on })}
                 />
                 <span className={styles.flagName}>
                   {t(`settings.flags.${name}.name`)}
@@ -256,8 +274,7 @@ export function SettingsView() {
           !error && <p role="status">{t('settings.loading')}</p>
         )}
         <div className={styles.buttons}>
-          <button
-            type="button"
+          <HeldButton
             disabled={differing.length === 0 || saving.size > 0}
             onClick={() =>
               defaults &&
@@ -265,12 +282,21 @@ export function SettingsView() {
             }
           >
             {t('settings.flags.reset')}
-          </button>
+          </HeldButton>
         </div>
         {error && <p role="alert">{error}</p>}
       </section>
 
-      {flags && <KeyboardSettings overrides={keys} onSave={saveKeys} busy={savingKeys} />}
+      {flags && (
+        <KeyboardSettings
+          overrides={keys}
+          onSave={saveKeys}
+          busy={savingKeys}
+          singleKeys={singleKeys}
+          savingSingleKeys={savingSingleKeys}
+          onSingleKeys={(on) => void saveSingleKeys(on)}
+        />
+      )}
 
       <AboutSection />
     </section>

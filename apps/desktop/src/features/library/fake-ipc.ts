@@ -235,6 +235,7 @@ interface SettingsPatchShape {
   starting_look?: 'neutral' | 'film_log' | 'frontier';
   flags?: Partial<typeof DEFAULT_FLAGS>;
   keys?: Record<string, string>;
+  single_key_shortcuts?: boolean;
   focus_reference?: FocusCheck['raw_map'];
   clear_focus_reference?: boolean;
   export_presets?: ExportPreset[];
@@ -386,6 +387,7 @@ export const state = {
   startingLook: 'neutral' as 'neutral' | 'film_log' | 'frontier',
   /** The keyboard shortcuts the user changed (action name to key). */
   keys: {} as Record<string, string>,
+  singleKeyShortcuts: true,
   /** The export presets, and the options the last export started with. */
   exportPresets: DEFAULT_EXPORT_PRESETS.map((p) => ({ ...p, options: { ...p.options } })),
   lastExport: null as LastExport | null,
@@ -698,6 +700,7 @@ export const ipc = {
       starting_look: state.startingLook,
       flags: { ...state.flags },
       keys: { ...state.keys },
+      single_key_shortcuts: state.singleKeyShortcuts,
       focus_reference: state.focusReference,
       export_presets: state.exportPresets.map((p) => ({ ...p, options: { ...p.options } })),
       last_export: state.lastExport,
@@ -714,6 +717,9 @@ export const ipc = {
     }
     state.flags = { ...state.flags, ...patch.flags };
     if (patch.keys) state.keys = { ...patch.keys };
+    if (patch.single_key_shortcuts !== undefined) {
+      state.singleKeyShortcuts = patch.single_key_shortcuts;
+    }
     if (patch.style) state.style = patch.style;
     if (patch.starting_look) state.startingLook = patch.starting_look;
     if (patch.focus_reference) state.focusReference = patch.focus_reference;
@@ -733,6 +739,7 @@ export const ipc = {
       starting_look: state.startingLook,
       flags: { ...state.flags },
       keys: { ...state.keys },
+      single_key_shortcuts: state.singleKeyShortcuts,
       focus_reference: state.focusReference,
       export_presets: state.exportPresets.map((p) => ({ ...p, options: { ...p.options } })),
       last_export: state.lastExport,
@@ -1275,6 +1282,7 @@ export function resetFake() {
   state.exports = [];
   state.flags = { ...DEFAULT_FLAGS };
   state.keys = {};
+  state.singleKeyShortcuts = true;
   state.exportPresets = DEFAULT_EXPORT_PRESETS.map((p) => ({ ...p, options: { ...p.options } }));
   state.lastExport = null;
   state.developPresets = [];

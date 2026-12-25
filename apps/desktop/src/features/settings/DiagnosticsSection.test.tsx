@@ -34,6 +34,7 @@ describe('DiagnosticsSection', () => {
     render(<DiagnosticsSection />);
     expect(await screen.findByText('Open a library to see its counters.')).toBeInTheDocument();
     expect(exportButton()).toBeEnabled();
+    await expectNoA11yViolations(document.body);
   });
 
   it('says why the counters could not be read', async () => {
@@ -42,6 +43,7 @@ describe('DiagnosticsSection', () => {
     expect(
       await screen.findByText('Could not read the counters: The library is damaged.'),
     ).toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
   });
 
   it('saves the diagnostics where the user chose and says where', async () => {

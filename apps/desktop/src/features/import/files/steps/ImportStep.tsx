@@ -1,4 +1,4 @@
-import { ProgressList } from '@gtp/ui';
+import { HeldButton, ProgressList } from '@gtp/ui';
 import { useTranslation } from 'react-i18next';
 import { jobCancel } from '../../../../shared/ipc';
 import { describeJob } from '../../../library/JobsPanel';
@@ -27,16 +27,20 @@ export function ImportStep() {
         !files.started && <p className={styles.muted}>{t('import.steps.import.none')}</p>
       )}
       <div className={styles.buttons}>
-        <button
-          type="button"
+        <HeldButton
           disabled={files.busy || files.readOnly || files.paths.length === 0 || !files.roll}
           onClick={() => void files.start()}
         >
           {t(camera ? 'import.files.import' : 'import.files.importTiff', { count: files.count })}
-        </button>
+        </HeldButton>
       </div>
       {files.startError && <p role="alert">{files.startError}</p>}
-      {files.started && <p role="status">{t('import.files.started')}</p>}
+      {/* Shown only: the app says when the import job starts and ends. */}
+      {files.started && (
+        <p role="status" aria-live="off">
+          {t('import.files.started')}
+        </p>
+      )}
       <ProgressList
         items={jobs.map((job) => describeJob(job, t, i18n.language))}
         label={t('jobs.label')}

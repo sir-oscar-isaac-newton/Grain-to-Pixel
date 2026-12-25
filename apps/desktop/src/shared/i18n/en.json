@@ -1,4 +1,8 @@
 {
+  "announce": {
+    "job": "{{label}}: {{state}}",
+    "jobDetail": "{{label}}: {{state}}, {{detail}}"
+  },
   "app": {
     "title": "Grain to Pixel"
   },
@@ -354,6 +358,10 @@
         "colour": "Colour"
       },
       "colourNote": "A press moves a colour slider by 10 steps, Shift and the key by 1. Shift never changes which action a key means.",
+      "single": {
+        "name": "Single-key shortcuts",
+        "purpose": "A letter, digit or punctuation mark pressed alone runs its action in Develop. Turn this off if keys run actions you did not mean, for example with speech input. Escape, the arrow keys and the buttons still work."
+      },
       "change": "Change",
       "changeFor": "Change the key for {{action}}",
       "changed": "(not the default)",
@@ -460,6 +468,7 @@
     }
   },
   "update": {
+    "label": "Update",
     "available": "Version {{version}} is available. You have {{current}}.",
     "notes": "What is new",
     "install": "Install",
@@ -675,7 +684,7 @@
       "manual": "Picked on this frame.",
       "values": "Red {{r}}, green {{g}}, blue {{b}}",
       "pick": "Pick film base",
-      "picking": "Click the clear film edge (the rebate), or drag a box over it. Escape cancels.",
+      "picking": "Click the clear film edge (the rebate), or drag a box over it. {{key}} cancels.",
       "preparingScan": "Preparing the whole scan…",
       "useRoll": "Use the roll’s base",
       "makeRollDefault": "Use as the roll’s default",
@@ -685,7 +694,7 @@
       "useRollFailed": "The roll’s film base could not be used: {{message}}",
       "rollDefaultSet": "This film base is now the roll’s default. The other frames that follow the roll keep their look; “Re-run auto levels” on a frame fits its levels again.",
       "rollDefaultFailed": "The roll’s film base could not be set: {{message}}",
-      "scanLabel": "The whole scan, for picking the film base"
+      "scanLabel": "{{frame}}: the whole scan, for picking the film base"
     },
     "levels": {
       "heading": "Levels",
@@ -694,8 +703,8 @@
       "autoFailed": "The automatic levels could not be found: {{message}}",
       "pickWhite": "Pick white point",
       "pickBlack": "Pick black point",
-      "pickingWhite": "Click the brightest part of the picture that should be white, or drag a box over it. Escape cancels.",
-      "pickingBlack": "Click the darkest part of the picture that should be black, or drag a box over it. Escape cancels.",
+      "pickingWhite": "Click the brightest part of the picture that should be white, or drag a box over it. {{key}} cancels.",
+      "pickingBlack": "Click the darkest part of the picture that should be black, or drag a box over it. {{key}} cancels.",
       "preparingFrame": "Preparing the picture…",
       "picked": "The {{kind}} was set from that area.",
       "pickFailed": "That area could not be used: {{message}}",
@@ -706,12 +715,16 @@
       "blue": "blue",
       "slider": "{{kind}}, {{channel}}"
     },
-    "cropLabel": "The whole scan, for cropping",
-    "pickFrameLabel": "The frame, for picking on it",
+    "cropLabel": "{{frame}}: the whole scan, for cropping",
+    "pickFrameLabel": "{{frame}}: the picture, for picking on it",
+    "picture": "Picture. When zoomed in, the arrow keys move it (Shift for larger steps).",
+    "picker": "Point to pick. Arrow keys move it (Shift for larger steps), Enter picks it.",
+    "pickerAt": "{{x}} % across, {{y}} % down",
+    "canvasTagged": "{{frame}}, tags: {{tags}}",
     "colour": {
       "heading": "Colour",
       "pickNeutral": "Pick neutral grey",
-      "picking": "Click a part of the picture that should be grey, or drag a box over it. Escape cancels.",
+      "picking": "Click a part of the picture that should be grey, or drag a box over it. {{key}} cancels.",
       "preparingFrame": "Preparing the picture…",
       "picked": "The colour balance was set from that area.",
       "pickFailed": "That area could not be used: {{message}}",
@@ -772,7 +785,7 @@
       "rollFrameFailed": "The roll’s frame size could not be set: {{message}}",
       "lowConfidence": "The edges of the frame could not be found reliably, so the whole scan is used. Adjust the crop by hand.",
       "preparing": "Preparing the whole scan…",
-      "editing": "Drag the frame or its sides, or move it with the arrow keys (Shift for larger steps). Escape stops.",
+      "editing": "Drag the frame or its sides, or move it with the arrow keys (Shift for larger steps). {{key}} stops.",
       "area": "Crop area. Move it with the arrow keys; hold Shift for larger steps.",
       "ratio": {
         "label": "Aspect ratio",
@@ -992,6 +1005,7 @@
       "previewCancel": "Stop the preview",
       "previewFailed": "The roll could not be previewed: {{message}}",
       "previewAlt": "The whole roll as the scanner sees it, {{count}} frames side by side",
+      "previewRegion": "Scan preview",
       "previewCaption": "{{count}} frames found. The lines mark where the frames start if they are evenly spaced."
     },
     "capture": {
@@ -1092,6 +1106,7 @@
         "wholeFrame": "Whole frame",
         "areaHint": "Click the picture to choose the spot to zoom to, or move it with the arrows.",
         "drawArea": "Draw the calibration area on the picture",
+        "areaKeys": "Calibration area. Arrow keys move it, Shift with the arrow keys resizes it.",
         "areaLabel": "Calibration area: {{x0}} % to {{x1}} % across, {{y0}} % to {{y1}} % down",
         "pickArea": "Choose the spot to zoom to (the middle, when pressed with the keyboard)",
         "move": "Move the zoomed spot",

@@ -51,7 +51,7 @@ src-tauri/           Rust shell: lib.rs (run), logging.rs, crash.rs, state.rs, c
 - The UI calls the backend only through `src/shared/ipc.ts`, which wraps the commands generated from Rust (`@gtp/ipc-types`, regenerate with `pnpm gen:ipc`; see [packages/README.md](../../packages/README.md)).
 - `src-tauri/build.rs` embeds a Windows application manifest (Common Controls v6) into every target, so unit tests and the `gen_ipc` example can start; without it they crash with `STATUS_ENTRYPOINT_NOT_FOUND`.
 - Commands are thin: validate, call a `gtp-app` service, map errors. No business logic in `src-tauri`.
-- `capabilities/default.json` grants only `core:default`; add permissions together with the command that needs them. There is no shell plugin.
+- `capabilities/default.json` grants `core:default`, the open and save dialogs, and `core:webview:allow-set-webview-zoom` (the app zoom keys on macOS, turned on by `zoomHotkeysEnabled` in `tauri.conf.json`); add permissions together with the command that needs them. There is no shell plugin.
 - CSP (production): `default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:`. The `connect-src` entry is what Tauri's IPC needs. `devCsp` is looser (inline styles and the Vite websocket) and applies only to `pnpm dev`.
 - `src-tauri/icons/source.png` is a generated placeholder (`tools/scripts/icons/make-placeholder-icon.mjs`); the other icons come from `tauri icon`. Replace with real artwork later.
 

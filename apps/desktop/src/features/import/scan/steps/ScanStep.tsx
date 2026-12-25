@@ -1,4 +1,4 @@
-import { ProgressList } from '@gtp/ui';
+import { HeldButton, ProgressList } from '@gtp/ui';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { jobCancel } from '../../../../shared/ipc';
@@ -25,8 +25,7 @@ export function ScanStep() {
       <p className={styles.muted}>{t('import.steps.scan.intro')}</p>
       {scan.complete && <p className={styles.muted}>{t('import.scanner.complete')}</p>}
       <div className={styles.buttons}>
-        <button
-          type="button"
+        <HeldButton
           disabled={
             scan.locked ||
             scan.starting ||
@@ -41,7 +40,7 @@ export function ScanStep() {
           {scan.valid
             ? t('import.scanner.start', { count: Number(last) - Number(first) + 1, first, last })
             : t('import.scanner.startPlain')}
-        </button>
+        </HeldButton>
         {scan.previewing && (
           <button type="button" onClick={scan.cancelPreview}>
             {t('import.scanner.previewCancel')}

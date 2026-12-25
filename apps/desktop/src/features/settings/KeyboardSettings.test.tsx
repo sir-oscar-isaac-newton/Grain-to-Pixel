@@ -175,7 +175,10 @@ describe('the Keyboard section of Settings', () => {
     await waitFor(() => expect(keyOf('Add red')).toBe('Q'));
     expect(state.settingsPatches).toEqual([{ keys: {} }]);
     expect(keyOf('Fit to the window')).toBe('0');
-    expect(section.getByRole('button', { name: 'Reset keyboard to defaults' })).toBeDisabled();
+    expect(section.getByRole('button', { name: 'Reset keyboard to defaults' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
   });
 
   it('has no accessibility violations: at rest, picking a key, and with a message', async () => {
@@ -186,5 +189,56 @@ describe('the Keyboard section of Settings', () => {
     await user.keyboard('a');
     await section.findByRole('alert');
     await expectNoA11yViolations(document.body);
+  });
+
+  it.each(['{Tab}', '{Shift>}{Tab}{/Shift}'])('stops picking and moves on with %s', async (tab) => {
+    const { user } = await openSettings();
+    await user.click(change('Add red'));
+    await user.keyboard(tab);
+    expect(change('Add red')).toHaveAttribute('aria-pressed', 'false');
+    expect(change('Add red')).not.toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(keyOf('Add red')).toBe('Q');
+  });
+});
+
+describe('the single-key shortcut switch (WCAG 2.1.4)', () => {
+  beforeEach(() => {
+    resetFake();
+    resetLibraryStore();
+    useUiStore.setState({ view: 'settings', developFrame: null });
+  });
+
+  const singleKeys = () => screen.getByRole('switch', { name: /Single-key shortcuts/ });
+
+  it('is on by default, and saves the moment it is switched, off and on again', async () => {
+    const { user } = await openSettings();
+    expect(singleKeys()).toBeChecked();
+    await user.click(singleKeys());
+    await waitFor(() => expect(state.singleKeyShortcuts).toBe(false));
+    expect(singleKeys()).not.toBeChecked();
+    await user.click(singleKeys());
+    await waitFor(() => expect(state.singleKeyShortcuts).toBe(true));
+    expect(state.settingsPatches).toEqual([
+      { single_key_shortcuts: false },
+      { single_key_shortcuts: true },
+    ]);
+  });
+
+  it('shows the switch as it was saved', async () => {
+    state.singleKeyShortcuts = false;
+    await openSettings();
+    await waitFor(() => expect(singleKeys()).not.toBeChecked());
+  });
+
+  it('switches back and says why when it could not be saved', async () => {
+    state.settingsRefused = 'The disk is full.';
+    const { user } = await openSettings();
+    await user.click(singleKeys());
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The setting could not be saved: The disk is full.',
+    );
+    expect(singleKeys()).toBeChecked();
   });
 });

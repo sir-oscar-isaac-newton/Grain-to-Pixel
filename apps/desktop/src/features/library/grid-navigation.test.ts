@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { CELL_GAP, CELL_WIDTH, columnsFor, rangeBetween, targetIndex } from './grid-navigation';
+import {
+  CELL_GAP,
+  CELL_WIDTH,
+  ROW_HEIGHT,
+  columnsFor,
+  rangeBetween,
+  rowHeightFor,
+  targetIndex,
+} from './grid-navigation';
 
 const opts = { columns: 4, total: 10, ctrl: false, pageRows: 2 };
 
@@ -12,6 +20,15 @@ describe('columnsFor', () => {
     expect(columnsFor(2 * CELL_WIDTH + CELL_GAP - 1)).toBe(1);
     expect(columnsFor(1280)).toBe(7);
     expect(columnsFor(1000)).toBe(5);
+  });
+});
+
+describe('rowHeightFor', () => {
+  it('is the usual row at the usual text size, and grows with a larger one', () => {
+    expect(rowHeightFor(16)).toBe(ROW_HEIGHT);
+    expect(rowHeightFor(12)).toBe(ROW_HEIGHT);
+    // At twice the text size the two caption lines take 32 px more, and a little for leading.
+    expect(rowHeightFor(32)).toBe(ROW_HEIGHT + 40);
   });
 });
 

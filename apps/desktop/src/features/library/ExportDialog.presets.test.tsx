@@ -189,7 +189,7 @@ describe('ExportDialog presets', () => {
       await user.selectOptions(size(), 'full');
       expect(button('Update')).toBeEnabled();
       await user.click(button('Update'));
-      await waitFor(() => expect(button('Update')).toBeDisabled());
+      await waitFor(() => expect(button('Update')).toHaveAttribute('aria-disabled', 'true'));
       expect(state.exportPresets[1]?.options.long_edge).toBeNull();
 
       await user.selectOptions(presetSelect(), 'Archive (TIFF 16-bit)');
@@ -210,7 +210,7 @@ describe('ExportDialog presets', () => {
       await user.click(d.getByRole('radio', { name: 'Always RGB' }));
       expect(button('Update')).toBeEnabled();
       await user.click(button('Update'));
-      await waitFor(() => expect(button('Update')).toBeDisabled());
+      await waitFor(() => expect(button('Update')).toHaveAttribute('aria-disabled', 'true'));
       expect(state.exportPresets[0]?.options.colour).toBe('rgb');
 
       await user.selectOptions(presetSelect(), 'Share (JPEG sRGB)');
@@ -365,7 +365,7 @@ describe('ExportDialog presets', () => {
     await user.selectOptions(colourSpace(), 'adobe_rgb');
     await user.click(button('Update'));
 
-    await waitFor(() => expect(button('Update')).toBeDisabled());
+    await waitFor(() => expect(button('Update')).toHaveAttribute('aria-disabled', 'true'));
     expect(state.exportPresets.map((p) => p.name)).toEqual([
       'Archive (TIFF 16-bit)',
       'Share (JPEG sRGB)',
@@ -479,6 +479,7 @@ describe('ExportDialog presets', () => {
     expect(within(presetSelect()).queryByRole('option', { name: 'Print' })).toBeNull();
     // The name stays to try again.
     expect(within(dialog()).getByRole('textbox', { name: 'Preset name' })).toHaveValue('Print');
+    await expectNoA11yViolations(document.body);
   });
 
   it('shows why presets could not be loaded, and still exports', async () => {
@@ -496,6 +497,7 @@ describe('ExportDialog presets', () => {
       'The presets could not be loaded: The settings file is damaged.',
     );
     expect(button('Choose folder…')).toBeEnabled();
+    await expectNoA11yViolations(document.body);
   });
 
   it('has no accessibility violations: the preset controls, naming and deleting', async () => {

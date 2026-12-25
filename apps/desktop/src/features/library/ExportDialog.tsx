@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ProgressList, Slider } from '@gtp/ui';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
@@ -14,6 +15,7 @@ import {
 } from '../../shared/ipc';
 import { describeJob } from './JobsPanel';
 import { applyPreset, findPreset, isModified, nameProblem } from './export-presets';
+import { useReturnFocus } from '../../shared/focus/focus';
 import styles from './library.module.css';
 import { messageOf, useLibraryStore } from './library-store';
 
@@ -109,6 +111,7 @@ interface ExportDialogProps {
  * not stop the job; reopening it shows the export that is running.
  */
 export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
+  const returnFocus = useReturnFocus(open);
   const { t, i18n } = useTranslation();
   const addJob = useLibraryStore((s) => s.addJob);
   const dismissJob = useLibraryStore((s) => s.dismissJob);
@@ -171,6 +174,7 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
   const nameErrorId = useId();
   const sizeId = useId();
   const sizeErrorId = useId();
+  const templateErrorId = useId();
   useEffect(() => {
     let alive = true;
     settingsGet().then(
@@ -330,7 +334,7 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className={styles.overlay} />
-        <Dialog.Content className={styles.dialog}>
+        <Dialog.Content onCloseAutoFocus={returnFocus} className={styles.dialog}>
           <Dialog.Title>{t('export.title')}</Dialog.Title>
           <Dialog.Description>
             {limited && !job
@@ -351,8 +355,9 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
                   setJobId(null);
                 }}
               />
+              {/* Shown only: the app says how the export ended. */}
               {job.state === 'done' && job.exported && (
-                <p role="status">
+                <p role="status" aria-live="off">
                   {t('export.summary', {
                     count: job.exported.length,
                     folder: job.destination ?? '',
@@ -390,27 +395,24 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
                 </select>
               </label>
               <div className={styles.buttons}>
-                <button
-                  type="button"
+                <HeldButton
                   onClick={() => setNaming('')}
                   disabled={naming !== null || sizeProblem !== null}
                 >
                   {t('export.presets.saveAs')}
-                </button>
-                <button
-                  type="button"
+                </HeldButton>
+                <HeldButton
                   onClick={() => void update()}
                   disabled={!modified || sizeProblem !== null}
                 >
                   {t('export.presets.update')}
-                </button>
-                <button
-                  type="button"
+                </HeldButton>
+                <HeldButton
                   onClick={() => setConfirmingDelete(true)}
                   disabled={!chosenPreset || confirmingDelete}
                 >
                   {t('export.presets.delete')}
-                </button>
+                </HeldButton>
               </div>
               {naming !== null && (
                 <div className={styles.field}>
@@ -597,6 +599,9 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
                   maxLength={200}
                   spellCheck={false}
                   aria-invalid={problem !== null && !folderProblem}
+                  aria-describedby={
+                    problem !== null && !folderProblem ? templateErrorId : undefined
+                  }
                   onChange={(e) => change({ template: e.target.value })}
                 />
                 <span className={styles.hint}>{t('export.templateHint')}</span>
@@ -620,15 +625,19 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
                 </span>
               </div>
 
-              {problem !== null && !folderProblem && <p role="alert">{t(problem)}</p>}
+              {problem !== null && !folderProblem && (
+                <p id={templateErrorId} role="alert">
+                  {t(problem)}
+                </p>
+              )}
               {error && <p role="alert">{error}</p>}
               <div className={styles.buttons}>
-                <button
+                <HeldButton
                   type="submit"
                   disabled={problem !== null || sizeProblem !== null || starting}
                 >
                   {starting ? t('export.starting') : t('export.start')}
-                </button>
+                </HeldButton>
                 <button type="button" onClick={onClose}>
                   {t('export.close')}
                 </button>

@@ -198,6 +198,7 @@ describe('Develop presets', () => {
         'The presets could not be saved: The disk is full.',
       );
       expect(d.queryByText('Warm', { selector: 'strong' })).not.toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
     });
   });
 
@@ -231,6 +232,7 @@ describe('Develop presets', () => {
       await user.type(name, 'cool');
       expect(save).toBeDisabled();
       expect(d.getByRole('alert')).toHaveTextContent('A preset with that name already exists.');
+      await expectNoA11yViolations(document.body);
 
       await user.clear(name);
       await user.type(name, 'warm');
@@ -250,6 +252,7 @@ describe('Develop presets', () => {
       await user.click(await d.findByRole('button', { name: 'Delete the preset Warm' }));
       const ask = d.getByRole('group', { name: 'Delete preset' });
       expect(ask).toHaveTextContent('Delete the preset “Warm”? This cannot be undone.');
+      await expectNoA11yViolations(document.body);
       expect(state.settingsPatches).toHaveLength(0);
 
       await user.click(within(ask).getByRole('button', { name: 'Keep it' }));
@@ -280,6 +283,7 @@ describe('Develop presets', () => {
       expect(await inDialog().findByRole('status')).toHaveTextContent(
         'Applied the preset “Contrasty” to this frame.',
       );
+      await expectNoA11yViolations(document.body);
       await user.click(inDialog().getByRole('button', { name: 'Close' }));
 
       expect(value('Contrast')).toBe(25);
@@ -296,7 +300,7 @@ describe('Develop presets', () => {
 
       await user.click(button('Undo'));
       await waitFor(() => expect(value('Contrast')).toBe(0));
-      expect(button('Undo'), 'it was one step').toBeDisabled();
+      expect(button('Undo'), 'it was one step').toHaveAttribute('aria-disabled', 'true');
       expect(button('Redo')).toBeEnabled();
     });
 
@@ -395,6 +399,7 @@ describe('Develop presets', () => {
       await user.click(inDialog().getByRole('button', { name: 'Close' }));
       expect(value('Contrast')).toBe(0);
       expect(button('Undo')).toBeDisabled();
+      await expectNoA11yViolations(document.body);
     });
   });
 

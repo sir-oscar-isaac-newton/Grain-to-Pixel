@@ -45,6 +45,17 @@ Your originals are never changed. Editing only changes the saved recipe in the c
 
 **Style.** To change the look of the app, open **Settings** and choose a **Style** under **Appearance**: **Classic dark** (the default), **Classic grey** or **Minilab**. It applies at once and is remembered. Only the colours of the app change: the grey around a picture and the marks drawn over it are the same in every style, so you judge colour the same way in each.
 
+**Using the keyboard.** Everything can be done without a mouse: Tab moves between controls, Enter and Space press them, and Escape closes a dialog or goes back.
+
+- In the Library grid the arrows move between frames, Enter opens one, Delete removes the selected ones, and `P`, `X` and `U` pick, reject and clear.
+- In Develop the shortcuts are listed in **Settings** under **Keyboard**, where you can change them. When the picture is zoomed in, Tab to it and move it with the arrows. For the four pick buttons (film base, white point, black point, neutral grey), a marker appears on the picture: move it with the arrows (Shift for larger steps) and press Enter.
+- In the filmstrip the arrows open the frame before or after. While **Compare with** waits for a reference, the arrows only move the outline, and Enter chooses.
+- In camera capture, the calibration area moves with the arrows and changes size with Shift and the arrows.
+
+**Single-key shortcuts.** If keys run actions you did not mean, for example with speech input, open **Settings** and switch **Single-key shortcuts** off under **Keyboard**. A letter, digit or punctuation mark then does nothing in Develop; Escape, the arrows and the buttons still work. It applies the next time you open Develop.
+
+**Larger text and controls.** Press Ctrl (Cmd on the Mac) with `+` or `-` to make the whole app larger or smaller, and with `0` to go back. This does not change the zoom of a picture, which has its own buttons.
+
 The app remembers the last library you opened. A library made by a newer version of the app opens read-only: you can look at it, not change it.
 
 ## 3. Back up your library

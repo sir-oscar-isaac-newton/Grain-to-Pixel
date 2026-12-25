@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -7,6 +8,7 @@ import {
   type Counters,
 } from '../../shared/ipc';
 import { messageOf } from '../library/library-store';
+import { Status } from '../../shared/announce/Status';
 import styles from './settings.module.css';
 
 /**
@@ -67,11 +69,11 @@ export function DiagnosticsSection() {
       </h3>
       <p className={styles.muted}>{t('settings.diagnostics.intro')}</p>
       <div className={styles.buttons}>
-        <button type="button" disabled={saving} onClick={() => void save()}>
+        <HeldButton disabled={saving} onClick={() => void save()}>
           {saving ? t('settings.diagnostics.exporting') : t('settings.diagnostics.export')}
-        </button>
+        </HeldButton>
       </div>
-      {saved && <p role="status">{saved}</p>}
+      {saved && <Status>{saved}</Status>}
       {error && <p role="alert">{error}</p>}
 
       <h4 className={styles.subheading}>{t('settings.diagnostics.countersHeading')}</h4>

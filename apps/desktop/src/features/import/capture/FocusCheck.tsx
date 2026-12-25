@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,6 +12,7 @@ import {
   type TripletChannel,
 } from '../../../shared/ipc';
 import { messageOf } from '../../library/library-store';
+import { Status } from '../../../shared/announce/Status';
 import styles from '../import.module.css';
 import { formatExposure } from './exposure';
 
@@ -123,19 +125,18 @@ export function FocusCheck({ disabled, levels, onBusyChange }: FocusCheckProps) 
         ))}
       </fieldset>
       <div className={styles.buttons}>
-        <button
-          type="button"
+        <HeldButton
           disabled={disabled || busy}
           aria-describedby="import-focus-check-help"
           onClick={check}
         >
           {busy ? t('import.capture.focusCheck.running') : t('import.capture.focusCheck.label')}
-        </button>
+        </HeldButton>
       </div>
       <p id="import-focus-check-help" className={styles.muted}>
         {t('import.capture.focusCheck.help')}
       </p>
-      {busy && <p role="status">{t('import.capture.focusCheck.taking')}</p>}
+      {busy && <Status>{t('import.capture.focusCheck.taking')}</Status>}
       {error && <p role="alert">{error}</p>}
       {result && (
         <div className={styles.captureFocusResult}>
@@ -149,17 +150,17 @@ export function FocusCheck({ disabled, levels, onBusyChange }: FocusCheckProps) 
               })}
             />
           </div>
-          <p role="status">
+          <Status>
             {result.sharpness === null
               ? t('import.capture.focusCheck.sharpnessNone')
               : t('import.capture.focusCheck.sharpness', { value: oneDecimal(result.sharpness) })}
             {best !== null &&
               ` ${t('import.capture.focusCheck.best', { value: oneDecimal(best) })}`}
-          </p>
+          </Status>
           <div className={styles.buttons}>
-            <button type="button" disabled={best === null} onClick={() => setBest(null)}>
+            <HeldButton disabled={best === null} onClick={() => setBest(null)}>
               {t('import.capture.focusCheck.resetBest')}
-            </button>
+            </HeldButton>
           </div>
           <table className={styles.captureFocusMap}>
             <caption>
@@ -204,41 +205,39 @@ export function FocusCheck({ disabled, levels, onBusyChange }: FocusCheckProps) 
             </tbody>
           </table>
           {result.against_reference && (
-            <p role="status">{t('import.capture.focusCheck.againstReference')}</p>
+            <Status>{t('import.capture.focusCheck.againstReference')}</Status>
           )}
-          <p role="status">
+          <Status>
             {t(`import.capture.focusCheck.pattern.${patternKey(result.pattern)}`, {
               side:
                 result.pattern.kind === 'tilted'
                   ? t(`import.capture.focusCheck.side.${result.pattern.side}`)
                   : '',
             })}
-          </p>
+          </Status>
           <p className={styles.muted}>
             {t('import.capture.focusCheck.caveat')}
             {aperture && ` ${t('import.capture.focusCheck.aperture', { aperture })}`}
           </p>
           <div className={styles.buttons}>
-            <button
-              type="button"
+            <HeldButton
               disabled={saving}
               onClick={() => void saveReference({ focus_reference: result.raw_map })}
             >
               {t('import.capture.focusCheck.saveReference')}
-            </button>
+            </HeldButton>
           </div>
         </div>
       )}
       {reference && (
         <div className={styles.buttons}>
-          <p role="status">{t('import.capture.focusCheck.referenceSaved')}</p>
-          <button
-            type="button"
+          <Status>{t('import.capture.focusCheck.referenceSaved')}</Status>
+          <HeldButton
             disabled={saving}
             onClick={() => void saveReference({ clear_focus_reference: true })}
           >
             {t('import.capture.focusCheck.clearReference')}
-          </button>
+          </HeldButton>
         </div>
       )}
     </div>

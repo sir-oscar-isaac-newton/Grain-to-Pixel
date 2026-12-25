@@ -1,3 +1,4 @@
+import { HeldButton } from '@gtp/ui';
 import { useTranslation } from 'react-i18next';
 import styles from '../../import.module.css';
 import { Calibrate } from '../Calibrate';
@@ -76,19 +77,17 @@ export function LevelsStep() {
                     : 'import.capture.levels.defaultNoticeNoStock',
                 )}
               </p>
-              <button
-                type="button"
+              <HeldButton
                 disabled={calibrateDisabled}
                 onClick={() => rig.calibrateStart.current?.()}
               >
                 {t('import.capture.levels.defaultNoticeAction')}
-              </button>
+              </HeldButton>
             </div>
           )}
           {canUseGlobal && (
             <div className={styles.buttons}>
-              <button
-                type="button"
+              <HeldButton
                 disabled={rig.busy}
                 onClick={() => {
                   rig.setGlobalLevels(true);
@@ -96,7 +95,7 @@ export function LevelsStep() {
                 }}
               >
                 {t('import.steps.levels.useGlobal')}
-              </button>
+              </HeldButton>
             </div>
           )}
           {state.mark === 'attention' && (

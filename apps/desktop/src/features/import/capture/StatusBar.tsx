@@ -1,6 +1,9 @@
-import { StatusBadge, type BadgeTone } from '@gtp/ui';
+import { HeldButton, StatusBadge, type BadgeTone } from '@gtp/ui';
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CameraInfo, LightStatus } from '../../../shared/ipc';
+import { announce } from '../../../shared/announce/announce';
+import { Status } from '../../../shared/announce/Status';
 import styles from '../import.module.css';
 
 /** The supply voltage under which the light is warned about (spec section 6.1), in millivolts. */
@@ -28,6 +31,16 @@ interface StatusBarProps {
 /** Whether the light is warm: above the profile's warn temperature. */
 export function isWarm(temp: number | null | undefined, warnC: number | null): boolean {
   return temp !== null && temp !== undefined && warnC !== null && temp > warnC;
+}
+
+/** Says `text` when `state` changes to something worth saying; not what is there at first. */
+function useSayOnChange(state: string, text: string | null) {
+  const last = useRef(state);
+  useEffect(() => {
+    if (last.current === state) return;
+    last.current = state;
+    if (text !== null) announce(text);
+  }, [state, text]);
 }
 
 /** Badges for the light and the camera, and the buttons that connect them. */
@@ -61,28 +74,41 @@ export function StatusBar({
           });
   }
 
+  const cameraText =
+    cameras.length > 0
+      ? t('import.capture.camera.found', { name: cameras.map((c) => c.name).join(', ') })
+      : t('import.capture.camera.none');
+  // What connecting did. A trip is told by the rig, on whichever step it happens.
+  useSayOnChange(
+    tripped ? 'tripped' : light.connected ? 'connected' : 'off',
+    light.connected && !tripped ? t('import.capture.light.connected') : null,
+  );
+  useSayOnChange(cameraText, cameraText);
+  // The voltage changes with every reading: the warning is said once, when it appears.
+  const supplyText =
+    light.connected && lowSupply
+      ? t('import.capture.light.lowSupply', { mv: light.status?.vbus_mv ?? 0 })
+      : null;
+  useSayOnChange(supplyText === null ? 'fine' : 'low', supplyText);
+
   return (
     <div className={styles.captureStatus}>
       <div className={styles.row}>
         <StatusBadge tone={tone}>{text}</StatusBadge>
-        <button type="button" disabled={busy} onClick={onConnect}>
+        <HeldButton disabled={busy} onClick={onConnect}>
           {light.connected || tripped
             ? t('import.capture.light.reconnect')
             : t('import.capture.light.connect')}
-        </button>
-        <StatusBadge tone={cameras.length > 0 ? 'ok' : 'warn'}>
-          {cameras.length > 0
-            ? t('import.capture.camera.found', { name: cameras.map((c) => c.name).join(', ') })
-            : t('import.capture.camera.none')}
-        </StatusBadge>
-        <button type="button" disabled={busy} onClick={onRefreshCameras}>
+        </HeldButton>
+        <StatusBadge tone={cameras.length > 0 ? 'ok' : 'warn'}>{cameraText}</StatusBadge>
+        <HeldButton disabled={busy} onClick={onRefreshCameras}>
           {t('import.capture.camera.refresh')}
-        </button>
+        </HeldButton>
       </div>
-      {warm && !tripped && <p role="status">{t('import.capture.light.warmHint')}</p>}
-      {light.connected && lowSupply && (
-        <p role="status">
-          {t('import.capture.light.lowSupply', { mv: light.status?.vbus_mv ?? 0 })}
+      {warm && !tripped && <Status>{t('import.capture.light.warmHint')}</Status>}
+      {supplyText !== null && (
+        <p role="status" aria-live="off">
+          {supplyText}
         </p>
       )}
       {error && <p role="alert">{error}</p>}

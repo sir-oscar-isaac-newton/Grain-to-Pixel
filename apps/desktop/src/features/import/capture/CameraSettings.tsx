@@ -1,3 +1,4 @@
+import { useHeld } from '@gtp/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -114,6 +115,7 @@ interface SettingFieldProps {
 function SettingField({ kind, setting, disabled, onChange }: SettingFieldProps) {
   const { t } = useTranslation();
   const label = t(`import.capture.settings.kind.${kind}`);
+  const held = useHeld(disabled || setting?.writable === false);
   if (!setting || setting.choices.length === 0) {
     return (
       <div className={styles.field}>
@@ -133,8 +135,13 @@ function SettingField({ kind, setting, disabled, onChange }: SettingFieldProps) 
       {label}
       <select
         value={setting.value ?? ''}
-        disabled={disabled || !setting.writable}
-        onChange={(e) => onChange(e.target.value)}
+        disabled={held.disabled}
+        aria-disabled={held.ariaDisabled}
+        onFocus={held.onFocus}
+        onBlur={held.onBlur}
+        onChange={(e) => {
+          if (!held.blocked) onChange(e.target.value);
+        }}
       >
         {setting.value === null && <option value="" disabled />}
         {setting.choices.map((choice) => (

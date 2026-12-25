@@ -142,6 +142,7 @@ describe('DevelopView', () => {
         expect(screen.queryByRole('slider', { name: 'Colour' })).not.toBeInTheDocument();
         const histogram = screen.getByRole('img', { name: 'Histogram of the picture shown' });
         expect(histogram.querySelectorAll('path')).toHaveLength(1);
+        await expectNoA11yViolations(document.body);
       });
 
       it('keeps the Colour panel, colour noise and four histogram paths for a colour frame', async () => {
@@ -191,6 +192,7 @@ describe('DevelopView', () => {
       );
       expect(screen.queryByRole('img', { name: /^Frame/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Library' })).toBeEnabled();
+      await expectNoA11yViolations(document.body);
     });
 
     it('reports a picture that could not be updated and keeps the last one', async () => {
@@ -207,6 +209,7 @@ describe('DevelopView', () => {
         'The picture could not be updated: The recipe could not be rendered.',
       );
       expect(screen.getByRole('img', { name: 'Frame 1' })).toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
     });
   });
 
@@ -373,7 +376,7 @@ describe('DevelopView', () => {
   });
 
   describe('pan and zoom', () => {
-    const zoomText = () => screen.getByLabelText('Zoom level').textContent;
+    const zoomText = () => screen.getByText('Zoom level').nextElementSibling?.textContent;
 
     it('starts fitted, zooms with the buttons and the keys, and shows the zoom', async () => {
       const user = userEvent.setup();
@@ -811,7 +814,9 @@ describe('DevelopView', () => {
           const user = await openFrame();
           await user.click(screen.getByRole('button', { name: 'Edit crop' }));
           expect(await screen.findByText(/Drag the frame or its sides/)).toBeInTheDocument();
-          expect(screen.getByRole('img', { name: 'The whole scan, for cropping' })).toBeVisible();
+          expect(
+            screen.getByRole('img', { name: 'Frame 1: the whole scan, for cropping' }),
+          ).toBeVisible();
           expect(cropArea()).toHaveStyle({ left: '10%', top: '10%', width: '80%', height: '80%' });
           expect(screen.getByRole('button', { name: 'Edit crop' })).toHaveAttribute(
             'aria-pressed',
@@ -1002,7 +1007,10 @@ describe('DevelopView', () => {
             timeout: SAVE_DELAY_MS * 4,
           });
           expect(cropOf(savedRecipe())).toEqual({ x: 0.05, y: 0.1, w: 0.9, h: 0.8 });
-          expect(screen.getByRole('button', { name: 'Use the detected frame' })).toBeDisabled();
+          expect(screen.getByRole('button', { name: 'Use the detected frame' })).toHaveAttribute(
+            'aria-disabled',
+            'true',
+          );
           expect(screen.queryByRole('note')).not.toBeInTheDocument();
         });
 
@@ -1318,7 +1326,7 @@ describe('DevelopView', () => {
         expect(neutralButton()).toHaveAttribute('aria-pressed', 'true');
         expect(
           screen.getByRole('img', {
-            name: 'The frame, for picking on it',
+            name: 'Frame 1: the picture, for picking on it',
           }),
         ).toBeInTheDocument();
 
@@ -1422,9 +1430,10 @@ describe('DevelopView', () => {
       it('shows the frame as edited, sets the white point from a click, and saves it', async () => {
         await startLevelPicking('Pick white point', /brightest part/);
         expect(frameRequests()).toHaveLength(2);
+        await expectNoA11yViolations(document.body);
         expect(
           screen.getByRole('img', {
-            name: 'The frame, for picking on it',
+            name: 'Frame 1: the picture, for picking on it',
           }),
         ).toBeInTheDocument();
 
@@ -1543,7 +1552,7 @@ describe('DevelopView', () => {
         await startPicking();
         expect(wholeScanRequests()).toHaveLength(1);
         expect(
-          screen.getByRole('img', { name: 'The whole scan, for picking the film base' }),
+          screen.getByRole('img', { name: 'Frame 1: the whole scan, for picking the film base' }),
         ).toBeInTheDocument();
         expect(pickButton()).toHaveAttribute('aria-pressed', 'true');
 
@@ -1722,7 +1731,10 @@ describe('DevelopView', () => {
         await user.click(screen.getByRole('button', { name: 'Undo' }));
         await waitFor(() => expectMovedBy(1));
         expect(screen.getByText(/The roll has no film base yet/)).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute(
+          'aria-disabled',
+          'true',
+        );
 
         await user.click(screen.getByRole('button', { name: 'Redo' }));
         await waitFor(() => expectMovedBy(0.8));
@@ -2080,6 +2092,7 @@ describe('DevelopView', () => {
         expect(
           await screen.findByRole('alert', undefined, { timeout: SAVE_DELAY_MS * 4 }),
         ).toHaveTextContent('The edit could not be saved: The disk is full.');
+        await expectNoA11yViolations(document.body);
       });
 
       it('saves an edit that is waiting when another frame is opened', async () => {
@@ -2120,6 +2133,7 @@ describe('DevelopView', () => {
       expect(screen.getByRole('button', { name: 'Edit crop' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Rotate right' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Reset curve' })).toBeDisabled();
+      await expectNoA11yViolations(document.body);
     });
   });
   describe('accessibility', () => {

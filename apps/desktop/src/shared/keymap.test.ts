@@ -10,6 +10,7 @@ import {
   keyLabel,
   normalizeKey,
   overridesOf,
+  withoutCharacterKeys,
 } from './keymap';
 
 describe('the default keys', () => {
@@ -184,5 +185,16 @@ describe('keys as text', () => {
     expect(keyLabel('q')).toBe('Q');
     expect(keyLabel('Escape')).toBe('Esc');
     expect(keyLabel('[')).toBe('[');
+  });
+});
+
+describe('with single-key shortcuts off', () => {
+  it('leaves no character key, and keeps Escape for leaving', () => {
+    const map = withoutCharacterKeys(effectiveKeys({ 'develop.backToLibrary': 'b' }));
+    for (const id of ACTION_IDS) {
+      expect(map[id]).toBe(id === 'develop.backToLibrary' ? 'Escape' : '');
+    }
+    for (const key of ['b', '\\', 'q', '=', '+', ' ']) expect(actionForKey(map, key)).toBeNull();
+    expect(actionForKey(map, 'Escape')).toBe('develop.backToLibrary');
   });
 });

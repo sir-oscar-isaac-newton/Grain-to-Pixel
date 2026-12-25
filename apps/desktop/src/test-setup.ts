@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
+import { resetAnnouncements } from './shared/announce/announce';
 import './shared/i18n';
 
 // jsdom has no object URLs; thumbnails use them.
@@ -36,4 +37,5 @@ if (typeof PointerEvent === 'undefined') {
 
 afterEach(() => {
   cleanup();
+  resetAnnouncements();
 });

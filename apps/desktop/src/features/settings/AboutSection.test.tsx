@@ -28,6 +28,7 @@ describe('AboutSection', () => {
     await user.click(screen.getByText('The licence text of every component'));
     await user.click(screen.getByText('The licence text of every component'));
     expect(load).toHaveBeenCalledTimes(1);
+    await expectNoA11yViolations(document.body);
   });
 
   it('says why the component licences could not be shown, and tries again when reopened', async () => {
@@ -50,6 +51,13 @@ describe('AboutSection', () => {
 
   it('has no accessibility violations', async () => {
     const { container } = render(<AboutSection load={() => Promise.resolve('text')} />);
+    // The long texts scroll, so they can be reached to scroll them with the keyboard.
+    const texts = container.querySelectorAll('pre');
+    expect(texts.length).toBeGreaterThan(0);
+    for (const text of texts) {
+      expect(text).toHaveAttribute('tabindex', '0');
+      expect(text).toHaveAccessibleName();
+    }
     await expectNoA11yViolations(container);
   });
 });

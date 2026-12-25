@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Slider } from '@gtp/ui';
+import { HeldButton, Slider } from '@gtp/ui';
 import type { Recipe } from '../../../shared/ipc';
+import { Status } from '../../../shared/announce/Status';
 import styles from '../develop.module.css';
 import { type BalanceAxis, axisGradientCss, bandCss, bandHueGradientCss } from '../hue-colour';
 import {
@@ -41,6 +42,8 @@ const CHANNELS: ReadonlyArray<{ channel: Channel; name: 'red' | 'green' | 'blue'
 ];
 
 interface ColourPanelProps {
+  /** The key that stops picking, as the user knows it ("back to library" can be remapped). */
+  escapeKey?: string;
   recipe: Recipe;
   /** The library cannot be changed: everything is shown but nothing can be edited. */
   readOnly: boolean;
@@ -76,6 +79,7 @@ export function ColourPanel({
   onPickingChange,
   onChange,
   auto = null,
+  escapeKey = 'Escape',
 }: ColourPanelProps) {
   const { t, i18n } = useTranslation();
   const colour = colourOf(recipe);
@@ -110,19 +114,20 @@ export function ColourPanel({
           />
         </div>
         <div className={styles.panelButtons}>
-          <button
-            type="button"
+          <HeldButton
             aria-pressed={picking}
             disabled={locked}
             onClick={() => onPickingChange(!picking)}
           >
             {t('develop.colour.pickNeutral')}
-          </button>
+          </HeldButton>
         </div>
         {picking && (
-          <p className={styles.panelText} role="status">
-            {pickReady ? t('develop.colour.picking') : t('develop.colour.preparingFrame')}
-          </p>
+          <Status className={styles.panelText}>
+            {pickReady
+              ? t('develop.colour.picking', { key: escapeKey })
+              : t('develop.colour.preparingFrame')}
+          </Status>
         )}
         <div className={styles.sliders}>
           {BALANCE.map((key) => (

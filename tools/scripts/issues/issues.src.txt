@@ -1439,11 +1439,11 @@ type: test
 size: M
 estimate: 1d
 legacy: GTP-093
-deps: U-10, U-11, U-07, H-13, H-20
+deps: U-10, U-11, U-07, H-20
 needs: human
 adr: no
 spec: specification section 13
-desc: Audit and fix keyboard paths, focus, contrast, live regions and reduced motion across all views. It runs after the last issues that change the UI (H-13, H-20).
+desc: Audit and fix keyboard paths, focus, contrast, live regions and reduced motion across all views. It runs after the last issues that change the UI (H-20). It no longer waits for H-13, whose screen carries its own accessibility criterion (owner's decision, 2026-12-24).
 ac:
 - vitest-axe passes for every view
 - Keyboard operation, visible focus, contrast at least 4.5:1, aria-live job status, prefers-reduced-motion respected
@@ -2044,6 +2044,7 @@ ac:
 - The adjusted grid is stored with the roll and used again when the scan is resumed
 - The grid reaches the scanner as far as the outcome of R-06 allows; where it cannot, the grid selects frames and the app crops, and the screen says so
 - Tests cover the grid maths (move, pitch, nudge, reset), the stored grid, the frame selection and the screen with mocked ipc and a fixture strip
+- The screen passes vitest-axe, works by keyboard and follows docs/research/a11y.md
 tech:
 FILES: apps/desktop/src/features/scan (the contact sheet view and the grid editor), crates/gtp-catalog (the grid stored per roll), crates/gtp-app (the chosen frames and positions in the scan job), en.json.
 ROUTES: scan_start carries the chosen frames and positions; roll_set_frame_grid(roll_id, grid) and the grid in roll_list.

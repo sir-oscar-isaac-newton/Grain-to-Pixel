@@ -124,7 +124,12 @@ export function FlatFieldCapture({ ready, roll, levels, onBusyChange }: FlatFiel
       </div>
       {readOnly && <p role="status">{t('import.capture.flatField.readOnly')}</p>}
 
-      {running && job?.stage && <Status>{job.stage}</Status>}
+      {/* Shown only: it changes with every shot, and the app says when the job starts and ends. */}
+      {running && job?.stage && (
+        <p role="status" aria-live="off">
+          {job.stage}
+        </p>
+      )}
       {running && capturing && <CaptureSteps steps={steps} />}
 
       {error && <p role="alert">{error}</p>}

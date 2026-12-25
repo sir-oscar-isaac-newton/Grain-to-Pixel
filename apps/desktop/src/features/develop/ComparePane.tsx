@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Canvas } from './Canvas';
 import styles from './develop.module.css';
@@ -47,6 +47,20 @@ export function ComparePane({ id, frameLabel, nextSeq, link, revision }: Compare
     const observer = new ResizeObserver(read);
     observer.observe(element);
     return () => observer.disconnect();
+  }, []);
+
+  // The reference takes no wheel input, and Ctrl with the wheel over it must not zoom the whole app
+  // either, as over the picture being edited. React's own wheel handlers cannot cancel it.
+  useEffect(() => {
+    const element = stageRef.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
   }, []);
 
   const following = link !== null && !link.view.fit;

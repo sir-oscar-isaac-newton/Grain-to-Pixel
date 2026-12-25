@@ -172,15 +172,10 @@ export function Calibrate({
         </div>
       )}
       {jobState === 'running' && (
-        <>
-          {job?.stage ? (
-            <Status>{job.stage}</Status>
-          ) : (
-            <p role="status" aria-live="off">
-              {t('import.capture.calibrate.starting')}
-            </p>
-          )}
-        </>
+        // Shown only: it changes with every test shot, and the app says when the job starts and ends.
+        <p role="status" aria-live="off">
+          {job?.stage || t('import.capture.calibrate.starting')}
+        </p>
       )}
       {problem && <p role="alert">{problem}</p>}
       {jobState === 'cancelled' && <Status>{t('import.capture.calibrate.cancelled')}</Status>}

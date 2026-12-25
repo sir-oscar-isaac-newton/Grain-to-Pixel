@@ -1001,6 +1001,8 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
               )}
               {preview && picking && (
                 <PickCursor
+                  // Another picker is another cursor: it takes focus and knows what opened it.
+                  key={pick}
                   picture={preview}
                   style={pictureStyle(preview, viewport.view)}
                   onPick={onRegion}

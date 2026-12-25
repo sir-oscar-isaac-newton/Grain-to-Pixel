@@ -1,6 +1,7 @@
 import { HeldButton, ProgressList } from '@gtp/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { announce } from '../../shared/announce/announce';
 import { formatBytes } from '../../shared/format';
 import { jobCancel, libraryVerify, type VerifyResult } from '../../shared/ipc';
 import { describeJob } from '../library/JobsPanel';
@@ -75,11 +76,18 @@ export function VerifySection({ onFinished }: VerifySectionProps) {
   const [error, setError] = useState<string | null>(null);
 
   const running = job?.state === 'running';
+  const found = job?.state === 'done' ? job.verified : undefined;
   const wasRunning = useRef(running);
   useEffect(() => {
-    if (wasRunning.current && !running) onFinished();
+    if (wasRunning.current && !running) {
+      onFinished();
+      // The app says how many originals have a problem; these it does not count as one.
+      const missing = found?.thumbnails_missing ?? 0;
+      if (missing > 0) announce(t('settings.verify.thumbnails', { count: missing }));
+      if (found && found.stray_folders.length > 0) announce(t('settings.verify.strayHeading'));
+    }
     wasRunning.current = running;
-  }, [running, onFinished]);
+  }, [running, onFinished, found, t]);
 
   const start = async () => {
     if (running || starting) return;

@@ -350,6 +350,20 @@ describe('Develop: compare', () => {
       expect(shiftOf(reference)).toEqual(before.shift);
     });
 
+    it('keeps Ctrl with the wheel over the reference from zooming the app', async () => {
+      const { container } = await compareWithThree();
+      const [, stage] = stages(container);
+      const heard = vi.fn();
+      window.addEventListener('wheel', heard);
+      try {
+        // False: the browser's own zoom is cancelled too.
+        expect(fireEvent.wheel(stage as HTMLElement, { deltaY: -100, ctrlKey: true })).toBe(false);
+        expect(heard).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('wheel', heard);
+      }
+    });
+
     it('keeps the reference fitted while the switch is off', async () => {
       const { user } = await compareWithThree();
       await user.click(button('Link zoom'));

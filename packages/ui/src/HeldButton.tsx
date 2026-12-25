@@ -1,4 +1,10 @@
-import { forwardRef, useState, type ButtonHTMLAttributes, type MouseEvent } from 'react';
+import {
+  forwardRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type FocusEvent,
+  type MouseEvent,
+} from 'react';
 
 /**
  * A control that turns unavailable while it has focus would drop focus to the page. So it is only
@@ -12,7 +18,10 @@ export function useHeld(unavailable: boolean) {
     disabled: unavailable && !focused,
     ariaDisabled: unavailable && focused ? true : undefined,
     onFocus: () => setFocused(true),
-    onBlur: () => setFocused(false),
+    onBlur: (event: FocusEvent) => {
+      // Leaving the window blurs the control too, but it still has the page's focus.
+      if (document.activeElement !== event.currentTarget) setFocused(false);
+    },
   };
 }
 
@@ -33,7 +42,7 @@ export const HeldButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
           onFocus?.(event);
         }}
         onBlur={(event) => {
-          held.onBlur();
+          held.onBlur(event);
           onBlur?.(event);
         }}
       />

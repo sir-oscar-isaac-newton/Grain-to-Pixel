@@ -1,7 +1,7 @@
 // Q-04: focus is not lost when a dialog closes or the focused control goes away.
 import { HeldButton } from '@gtp/ui';
 import * as Dialog from '@radix-ui/react-dialog';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -154,5 +154,16 @@ describe('HeldButton', () => {
     expect(onRun).toHaveBeenCalledTimes(1);
     await user.tab();
     expect(button('Run')).toBeDisabled();
+  });
+
+  it('stays focusable when only the window is left while it is busy', () => {
+    const { rerender } = render(<HeldButton>{TEXT.run}</HeldButton>);
+    act(() => button('Run').focus());
+    rerender(<HeldButton disabled>{TEXT.run}</HeldButton>);
+    // The window loses focus: the button is blurred, but it is still the page's focused element.
+    fireEvent.blur(button('Run'));
+    expect(button('Run')).toHaveFocus();
+    expect(button('Run')).not.toHaveAttribute('disabled');
+    expect(button('Run')).toHaveAttribute('aria-disabled', 'true');
   });
 });

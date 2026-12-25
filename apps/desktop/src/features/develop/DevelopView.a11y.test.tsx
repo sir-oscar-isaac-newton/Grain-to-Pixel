@@ -134,6 +134,17 @@ describe('Develop view accessibility (Q-04)', () => {
       expect(ipc.developSampleNeutral).not.toHaveBeenCalled();
     });
 
+    it('moves to the new marker when another picker is turned on, and back to that one', async () => {
+      const user = await openFrame();
+      button('Pick white point').focus();
+      await user.keyboard('{Enter}');
+      button('Pick black point').focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('application')).toHaveFocus();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(button('Pick black point')).toHaveFocus());
+    });
+
     it('names the key that cancels as it is bound', async () => {
       state.keys = { 'develop.backToLibrary': 'k' };
       await pick('Pick neutral grey');

@@ -398,6 +398,7 @@ fn true_recipe(s: &synthetic::Synthetic, white_scale: f32) -> Recipe {
         black: s.truth.black,
         white: s.truth.white.map(|v| v * white_scale),
         combine: None,
+        daylight: 0.0,
     };
     recipe
 }

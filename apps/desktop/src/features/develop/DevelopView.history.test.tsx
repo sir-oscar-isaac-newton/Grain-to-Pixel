@@ -15,7 +15,7 @@ import {
 import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { resetThumbnails } from '../library/thumbnails';
 import { DevelopView } from './DevelopView';
-import { levelsOf } from './recipe-parts';
+import { daylightOf, levelsOf } from './recipe-parts';
 import { MERGE_WINDOW_MS } from './history';
 import { SAVE_DELAY_MS } from './use-develop';
 
@@ -553,6 +553,57 @@ describe('Develop undo, redo and reset', () => {
       await waitFor(() => expect(ipc.developOpen).toHaveBeenCalledTimes(3));
       expect(value('Contrast')).toBe(10);
       expect(lastRender()).toMatchObject({ tone: { contrast: 10 } });
+    });
+  });
+
+  describe('the daylight correction', () => {
+    const DAYLIGHT = 'Daylight correction';
+    const sent = () => daylightOf(lastRender());
+
+    /** Moves the slider one page up (50) with the keyboard: one step. */
+    async function correct(user: ReturnType<typeof userEvent.setup>) {
+      slider(DAYLIGHT).focus();
+      await user.keyboard('{PageUp}');
+      await waitFor(() => expect(value(DAYLIGHT)).toBe(50));
+    }
+
+    it('is rendered, saved, undone and redone like the other settings', async () => {
+      const { user } = await openFrame();
+      expect(value(DAYLIGHT)).toBe(0);
+      await correct(user);
+      expect(sent()).toBe(50);
+      await waitFor(() => expect(daylightOf(savedRecipe())).toBe(50), {
+        timeout: SAVE_DELAY_MS * 4,
+      });
+      await user.click(button('Undo'));
+      await waitFor(() => expect(value(DAYLIGHT)).toBe(0));
+      await waitFor(() => expect(daylightOf(savedRecipe())).toBe(0), {
+        timeout: SAVE_DELAY_MS * 4,
+      });
+      await user.click(button('Redo'));
+      await waitFor(() => expect(value(DAYLIGHT)).toBe(50));
+    });
+
+    it.each(['Re-run auto levels', 'Reset Film base to automatic'])(
+      'goes back to 0 with "%s", and undo brings it back',
+      async (name) => {
+        const { user } = await openFrame();
+        await correct(user);
+        await user.click(button(name));
+        await waitFor(() => expect(value(DAYLIGHT)).toBe(0));
+        expect(sent()).toBe(0);
+        await user.click(button('Undo'));
+        await waitFor(() => expect(value(DAYLIGHT)).toBe(50));
+      },
+    );
+
+    it('stays when one level is put back to automatic', async () => {
+      const { user } = await openFrame();
+      await correct(user);
+      fireEvent.doubleClick(slider(BLACK_RED));
+      await waitFor(() => expect(value(BLACK_RED)).toBe(0.05));
+      expect(value(DAYLIGHT)).toBe(50);
+      expect(sent()).toBe(50);
     });
   });
 

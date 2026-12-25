@@ -5,8 +5,10 @@ import {
   baseOf,
   levelsOf,
   triple,
+  daylightOf,
   withAutoLevels,
   withBase,
+  withDaylight,
   withLevel,
   withLevels,
 } from './recipe-parts';
@@ -92,5 +94,31 @@ describe('recipe parts', () => {
     const back = withAutoLevels(mono, colour);
     expect(back.invert?.combine).toBeUndefined();
     expect(levelsOf(back)).toEqual(levelsOf(colour));
+  });
+
+  it('reads the daylight correction as 0 when missing, and keeps it inside its range', () => {
+    expect(daylightOf(makeRecipe('x'))).toBe(0);
+    expect(daylightOf(recipe({}))).toBe(0);
+    expect(daylightOf(recipe({ invert: { daylight: null } }))).toBe(0);
+    expect(daylightOf(recipe({ invert: { daylight: 37 } }))).toBe(37);
+    expect(daylightOf(recipe({ invert: { daylight: 400 } }))).toBe(200);
+    expect(daylightOf(recipe({ invert: { daylight: -1 } }))).toBe(0);
+  });
+
+  it('sets the daylight correction, and leaves it out again at 0', () => {
+    const before = makeRecipe('x');
+    const on = withDaylight(before, 100);
+    expect(daylightOf(on)).toBe(100);
+    expect(levelsOf(on)).toEqual(levelsOf(before));
+    expect(before.invert).not.toHaveProperty('daylight');
+    // The same text as before, which is how the undo history tells recipes apart.
+    expect(JSON.stringify(withDaylight(on, 0))).toBe(JSON.stringify(before));
+  });
+
+  it('keeps the daylight correction when a level is set, and drops it with automatic levels', () => {
+    const on = withDaylight(makeRecipe('x'), 100);
+    expect(daylightOf(withLevels(on, { black: [0, 0, 0], white: [1, 1, 1] }))).toBe(100);
+    expect(daylightOf(withLevel(on, 'white', 0, 0.5))).toBe(100);
+    expect(withAutoLevels(on, makeRecipe('auto')).invert).not.toHaveProperty('daylight');
   });
 });

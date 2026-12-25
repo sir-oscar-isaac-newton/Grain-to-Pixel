@@ -140,6 +140,17 @@ pub struct Invert {
     /// it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub combine: Option<[f32; 3]>,
+    /// Daylight correction for tungsten film shot in daylight without a filter, from 0 (as shot,
+    /// the default) to 200; 100 is an 85C filter. The colour inversion shifts the density of red
+    /// and blue by this much before the black and white points apply (ADR 0031); a combined
+    /// inversion ignores it. 0 is not written, and a recipe saved without the field loads as 0.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub daylight: f32,
+}
+
+/// Whether a value that is left out of the recipe at 0 is 0.
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
 }
 
 impl Default for Invert {
@@ -148,6 +159,7 @@ impl Default for Invert {
             black: [0.0; 3],
             white: [1.0; 3],
             combine: None,
+            daylight: 0.0,
         }
     }
 }

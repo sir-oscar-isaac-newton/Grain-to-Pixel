@@ -449,9 +449,30 @@ export function withLevels(recipe: Recipe, levels: Levels): Recipe {
   } as Recipe;
 }
 
+/** The daylight correction's largest value (the recipe's own limit), and that of an 85C filter. */
+export const DAYLIGHT_MAX = 200;
+export const DAYLIGHT_FILTER = 100;
+
+/** The daylight correction of a recipe (`invert.daylight`); 0, which is as shot, when missing. */
+export function daylightOf(recipe: Recipe): number {
+  return clampTo(plain(recipe.invert?.daylight, 0), 0, DAYLIGHT_MAX);
+}
+
+/**
+ * The recipe with its daylight correction set, the rest of the inversion kept. 0 is left out, as
+ * the backend writes it, so a recipe put back to 0 equals the one from before.
+ */
+export function withDaylight(recipe: Recipe, daylight: number): Recipe {
+  const invert: Record<string, unknown> = { ...recipe.invert };
+  if (daylight === 0) delete invert.daylight;
+  else invert.daylight = daylight;
+  return { ...recipe, invert } as Recipe;
+}
+
 /**
  * The recipe with the inversion of `auto` (an automatic recipe): its black and white points and,
- * for a black-and-white frame, its channel weights. A colour frame ends with none.
+ * for a black-and-white frame, its channel weights. A colour frame ends with none. The daylight
+ * correction ends at 0: automatic levels already take part of the same cast.
  */
 export function withAutoLevels(recipe: Recipe, auto: Recipe): Recipe {
   const levels = levelsOf(auto);

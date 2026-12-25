@@ -164,9 +164,15 @@ What you can do on Windows: if you can take three pictures of a frame lit red, g
 
 ## The film base
 
-The app measures the film base, the colour of clear film, at the edge of the picture. When it finds no clear film it guesses, and the roll shows that its base is a guess. Frames are still imported. A later frame of the same roll with a better edge replaces the guess by itself, and the other frames keep their look. You can also pick the base yourself: open a frame, choose **Pick film base** in Develop, click clear film, then press **Use as the roll's default**. Picking a base does not change how the pictures look: the black and white points move with it, on this frame and, for the roll's default, on the other frames that follow the roll. To fit the levels to the new base, press **Re-run auto levels** on a frame.
+The app measures the film base, the colour of clear film, at the edge of the picture. When it finds no clear film it guesses, and the roll shows that its base is a guess. Frames are still imported. A later frame of the same roll with a better edge replaces the guess by itself, and the other frames keep their look. You can also pick the base yourself: open a frame, choose **Pick film base** in Develop, click clear film, then press **Use as the roll's default**. Picking a base does not change how the pictures look: the black and white points move with it, on this frame and, for the roll's default, on the other frames that follow the roll. The one exception is a frame with **Daylight correction** above 0, whose darkest tones can change slightly. To fit the levels to the new base, press **Re-run auto levels** on a frame.
 
 If a frame from an earlier version is black, open it in Develop and press **Re-run auto levels**.
+
+## Tungsten film in daylight
+
+Tungsten film such as Vision3 500T looks blue when it was shot in daylight without a filter. To correct it, take a frame of the same film that already looks neutral, and use **Apply settings** to copy its **Film base** and **Levels** to the blue frame. Then, in Develop, raise **Daylight correction** under **Levels**: 100 does what an 85C filter on the camera would have done. Copy the levels first, because automatic levels already hide part of the blue, and **Re-run auto levels** sets the slider back to 0.
+
+The strength was measured on one film with a Coolscan LS-50, so camera captures may want another value. In a strongly underexposed frame the darker greys stay off.
 
 ## 6. Known limitations
 

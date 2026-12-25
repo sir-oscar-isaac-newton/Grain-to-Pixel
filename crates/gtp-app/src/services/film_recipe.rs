@@ -220,6 +220,24 @@ mod tests {
     }
 
     #[test]
+    fn fitting_to_the_film_type_resets_the_daylight_correction() {
+        let t = Fixture::new("film-recipe-daylight");
+        let mut saved = edited();
+        saved.invert.daylight = 100.0;
+        let id = t.imported(&params(), &saved);
+        assert_eq!(
+            t.service.open(&t.library, id).unwrap().recipe,
+            saved,
+            "a recipe that fits keeps it"
+        );
+        for film_type in [FilmType::BwSilver, FilmType::ColorNegative] {
+            set_film_type(&t, film_type);
+            let fitted = t.service.open(&t.library, id).unwrap().recipe;
+            assert_eq!(fitted.invert.daylight, 0.0, "{film_type:?}");
+        }
+    }
+
+    #[test]
     fn a_recipe_that_fits_is_returned_as_it_is_without_looking_at_the_scan() {
         let t = Fixture::new("film-recipe-fits");
         let id = t.imported(&params(), &edited());

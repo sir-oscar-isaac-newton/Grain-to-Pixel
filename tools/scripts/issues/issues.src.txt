@@ -3496,7 +3496,7 @@ desc: Tungsten film such as Vision3 500T turns blue in daylight without a filter
 ac:
 - A Daylight correction slider in Base & Invert, 0 to 200 with 100 marked as an 85C filter; 0 (the default) is as shot
 - At 0, and for every recipe saved before, the picture is bit for bit the same
-- With levels shared from the 85C frame, the shift found from the normal pair of the owner's 500T brackets brings the unfiltered +2 frame within 0.05 stop of its 85C frame, in red and blue relative to green, on the five lightest grey patches
+- With levels shared from the normal 85C frame, one shift fitted to the normal and the +2 pair of the owner's 500T brackets brings each unfiltered frame within 0.05 stop of its 85C frame, in red and blue relative to green, on the five lightest grey patches
 - Unexposed film stays neutral black at every setting: the shift fades out close to the film base
 - Auto levels sets the slider to 0, so the same cast is never corrected twice
 - The setting can be undone, is copied with Levels by Apply settings, and can be saved in a develop preset
@@ -3508,7 +3508,7 @@ FILES: crates/gtp-core/src/recipe (the new field and its range), crates/gtp-nega
 ROUTES: none.
 MIGRATIONS: none; a missing field means 0 and `v` stays 1.
 TESTS: as in ac.
-NOTES: approved by the owner on 2026-12-24. Decisions: a recipe field, not a button that rewrites the levels; Auto levels resets the slider, and a true "as shot" comes from copying Film base and Levels from a neutral frame; the shift fades out near the base; the range goes to 200, although only 85C frames were measured. Starting value at 100, in density relative to green: red +0.06, blue -0.045, measured on the owner's LS-50 scans; camera scans may need another value. Known limit: a strongly underexposed frame has almost no red density in the shadows, so only its lighter tones can be corrected. The scans stay local and are never committed. Out of scope: finding unfiltered frames automatically, other film stocks, and red the film did not record.
+NOTES: approved by the owner on 2026-12-24. Decisions: a recipe field, not a button that rewrites the levels; Auto levels resets the slider, and a true "as shot" comes from copying Film base and Levels from a neutral frame; the shift fades out near the base; the range goes to 200, although only 85C frames were measured. Value at 100, in density relative to green: red +0.065, blue -0.038, fitted to both pairs of the owner's LS-50 scans (the owner's choice of 2026-12-25: the normal pair alone left 0.065 stop on the +2 pair); camera scans may need another value. Known limit: a strongly underexposed frame has almost no red density in the shadows, so only its lighter tones can be corrected. The scans stay local and are never committed. Out of scope: finding unfiltered frames automatically, other film stocks, and red the film did not record.
 
 ## T-15
 title: Dependency checks pass again after a vulnerability in url

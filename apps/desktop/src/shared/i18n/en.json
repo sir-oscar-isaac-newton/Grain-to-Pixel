@@ -713,7 +713,10 @@
       "red": "red",
       "green": "green",
       "blue": "blue",
-      "slider": "{{kind}}, {{channel}}"
+      "slider": "{{kind}}, {{channel}}",
+      "daylight": "Daylight correction",
+      "daylightFilter": "{{value}}, 85C filter",
+      "daylightHint": "For tungsten film shot in daylight without a filter. First copy Film base and Levels from a neutral frame with Apply settings, because automatic levels already hide part of the blue. Re-run auto levels sets this back to 0."
     },
     "cropLabel": "{{frame}}: the whole scan, for cropping",
     "pickFrameLabel": "{{frame}}: the picture, for picking on it",

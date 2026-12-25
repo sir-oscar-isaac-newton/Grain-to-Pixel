@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest';
 import develop from '../../features/develop/develop.module.css?raw';
 import imports from '../../features/import/import.module.css?raw';
 import library from '../../features/library/library.module.css?raw';
+import capabilities from '../../../src-tauri/capabilities/default.json?raw';
+import e2eConfig from '../../../src-tauri/tauri.e2e.conf.json?raw';
+import config from '../../../src-tauri/tauri.conf.json?raw';
 import base from './base.css?raw';
 import forced from './forced-colors.css?raw';
 
@@ -72,6 +75,19 @@ describe('controls and text', () => {
 
   it('placeholders have the muted text colour, not a fainter one', () => {
     expect(rule(base, '::placeholder')).toBe('color: var(--text-muted); opacity: 1;');
+  });
+});
+
+describe('the app zoom (Ctrl or Cmd with +, - and 0)', () => {
+  it.each([
+    ['the app', config],
+    ['the end-to-end build, whose window replaces it', e2eConfig],
+  ])('is on in %s', (_name, json) => {
+    expect(json).toContain('"zoomHotkeysEnabled": true');
+  });
+
+  it('may set the zoom, which the keys do on macOS', () => {
+    expect(capabilities).toContain('"core:webview:allow-set-webview-zoom"');
   });
 });
 

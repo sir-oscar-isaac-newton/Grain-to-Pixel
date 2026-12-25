@@ -254,6 +254,8 @@ describe('Scanner steps', () => {
     expect(image).toHaveAttribute('width', '5149');
     // The strip scrolls, so it can be reached to scroll it with the keyboard.
     expect(screen.getByRole('region', { name: 'Scan preview' })).toHaveAttribute('tabindex', '0');
+    // Its pitch lines are a gradient, which a contrast theme would drop.
+    expect(document.querySelector('[class*="previewStrip"]')).toHaveAttribute('data-keep-colours');
     expect(screen.getByText(/36 frames found/)).toBeInTheDocument();
     expect(ipc.scanPreview).toHaveBeenCalledWith('usb:1');
   });

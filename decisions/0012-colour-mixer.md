@@ -1,6 +1,6 @@
 # 0012. The colour mixer works in Oklch, with eight smoothly weighted hue bands
 
-- Status: Accepted; cube root superseded by 0022 (the owner approved the design, issue P-25 / GitHub #302)
+- Status: Accepted; cube root superseded by 0022, red and orange bands amended by 0030 (the owner approved the design, issue P-25 / GitHub #302)
 - Date: 2026-11-11
 
 ## Context
@@ -71,3 +71,10 @@ sits in the pipeline.
 - **The Oklab white is not exactly neutral** in this chain (it comes from Oklab's published D65
   matrices), so a grey has a chroma of about 1e-4; the gate makes the change there about 1e-5 of
   the effect, and a test bounds it.
+
+## Note, 2026-12-24 (Q-11)
+
+Red and orange moved: `MIXER_BAND_HUES` is now 20, 58, 110, 143, 195, 264, 296, 328, so that skin
+tones follow Orange. Red and orange are no longer derived from the sRGB primaries; the other six
+are. The knee (0.04), the hue turn (30 degrees) and the lightness range (1 stop) are kept. See
+[ADR 0030](0030-tuned-editing-constants.md).

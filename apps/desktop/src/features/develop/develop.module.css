@@ -92,11 +92,6 @@
   box-shadow: inset 0 0 0 2px var(--mark-guide-edge);
 }
 
-/* A message over a picture (a reference that could not be drawn again) has its own dark ground. */
-.stage > canvas ~ .message {
-  color: var(--mark-badge-text);
-  background: var(--mark-badge);
-}
 
 /* The frame on the stage, and (while comparing) the reference beside it. */
 .panes {
@@ -211,6 +206,20 @@
   color: var(--canvas-text);
   text-align: center;
   pointer-events: none;
+}
+
+/*
+ * A message over a picture (a reference that could not be drawn again) has its own dark ground,
+ * only as large as its text, so the picture is not dimmed.
+ */
+.stage > canvas ~ .message {
+  width: fit-content;
+  height: fit-content;
+  max-width: calc(100% - 2 * var(--space-3));
+  padding: var(--space-2) var(--space-3);
+  margin: auto;
+  color: var(--mark-badge-text);
+  background: var(--mark-badge);
 }
 
 .side {

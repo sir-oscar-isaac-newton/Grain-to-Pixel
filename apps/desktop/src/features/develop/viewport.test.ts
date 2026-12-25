@@ -11,11 +11,20 @@ import {
   panBy,
   referenceSize,
   resolveView,
+  roomFor,
   zoomLimits,
   zoomTo,
 } from './viewport';
 
 const stage = { width: 1000, height: 600 };
+
+describe('roomFor', () => {
+  it('takes the margin off every side, and never goes below nothing', () => {
+    expect(roomFor(stage, 8)).toEqual({ width: 984, height: 584 });
+    expect(roomFor(stage, 0)).toEqual(stage);
+    expect(roomFor({ width: 10, height: 0 }, 8)).toEqual({ width: 0, height: 0 });
+  });
+});
 /** A 3:2 preview, at either size. */
 const big = { width: 2048, height: 1365 };
 const small = { width: 1600, height: 1067 };

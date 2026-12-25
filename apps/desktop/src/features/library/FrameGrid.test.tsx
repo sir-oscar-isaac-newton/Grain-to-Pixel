@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectNoA11yViolations, mockLayout } from '../../test-support';
 import { ipc, makeFrames, makeRoll, resetFake, state } from './fake-ipc';
 import { FrameGrid } from './FrameGrid';
+import { CELL_GAP, rowHeightFor } from './grid-navigation';
 import { resetLibraryStore, useLibraryStore } from './library-store';
 import { resetThumbnails } from './thumbnails';
 
@@ -249,6 +250,43 @@ describe('FrameGrid', () => {
     ipc.frameList.mockRejectedValueOnce(new Error('database is busy'));
     renderGrid();
     expect(await screen.findByRole('alert')).toHaveTextContent('database is busy');
+  });
+
+  it('shows the focus on a frame that is still loading', async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    // The first page arrives, with the total; the page of the last frame never does.
+    const firstPageOnly: typeof fetchPage = (page, size) =>
+      (calls += 1) === 1 ? fetchPage(page, size) : new Promise(() => {});
+    render(
+      <FrameGrid fetchPage={firstPageOnly} queryKey="all" showRoll={false} emptyText="none" />,
+    );
+    await screen.findByText('Frame 1');
+    screen.getByRole('grid').focus();
+    await user.keyboard('{Control>}{End}{/Control}');
+    const focused = () => document.querySelector('[data-focused="true"]');
+    await waitFor(() => expect(focused()).toHaveAttribute('aria-busy', 'true'));
+    expect(document.querySelectorAll('[data-focused="true"]')).toHaveLength(1);
+  });
+
+  it('leaves room for the focus ring beside the outer cells, and counts it in the columns', async () => {
+    // Five cells and their gaps are 912 px: they would fit in 916, but not beside the margins.
+    restoreLayout();
+    restoreLayout = mockLayout(916, 600);
+    renderGrid();
+    expect(await screen.findByRole('grid')).toHaveAttribute('aria-colcount', '4');
+  });
+
+  it('makes the rows higher for a larger text size', async () => {
+    document.documentElement.style.fontSize = '32px';
+    try {
+      renderGrid();
+      await screen.findAllByRole('gridcell');
+      const row = cells()[0]?.closest<HTMLElement>('[role="row"]');
+      expect(row?.style.height).toBe(`${rowHeightFor(32) - CELL_GAP}px`);
+    } finally {
+      document.documentElement.style.fontSize = '';
+    }
   });
 
   it('has no accessibility violations', async () => {

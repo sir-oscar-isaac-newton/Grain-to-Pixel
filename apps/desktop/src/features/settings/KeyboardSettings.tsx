@@ -13,6 +13,7 @@ import {
   type ActionId,
 } from '../../shared/keymap';
 import { Status } from '../../shared/announce/Status';
+import { HeldSwitch } from './HeldSwitch';
 import styles from './settings.module.css';
 
 /** Keys that only modify another key: pressing one alone does not choose anything. */
@@ -25,14 +26,27 @@ interface KeyboardSettingsProps {
   onSave: (overrides: Record<string, string>) => Promise<void>;
   /** Nothing can be changed (a save is under way). */
   busy: boolean;
+  /** Whether a key pressed alone runs its shortcut. */
+  singleKeys: boolean;
+  /** The switch is being saved. */
+  savingSingleKeys: boolean;
+  /** Turns the single-key shortcuts on or off. */
+  onSingleKeys: (on: boolean) => void;
 }
 
 /**
- * The keyboard section of Settings: every shortcut with its key, a button to change it (the next
- * key pressed becomes the new one, Escape cancels) and a reset to the defaults. A key that
- * another action has is refused, naming that action.
+ * The keyboard section of Settings: the switch for single-key shortcuts, every shortcut with its
+ * key, a button to change it (the next key pressed becomes the new one, Escape cancels) and a
+ * reset to the defaults. A key that another action has is refused, naming that action.
  */
-export function KeyboardSettings({ overrides, onSave, busy }: KeyboardSettingsProps) {
+export function KeyboardSettings({
+  overrides,
+  onSave,
+  busy,
+  singleKeys,
+  savingSingleKeys,
+  onSingleKeys,
+}: KeyboardSettingsProps) {
   const { t } = useTranslation();
   const map = effectiveKeys(overrides);
   const [picking, setPicking] = useState<ActionId | null>(null);
@@ -125,6 +139,13 @@ export function KeyboardSettings({ overrides, onSave, busy }: KeyboardSettingsPr
         {t('settings.keys.heading')}
       </h3>
       <p className={styles.muted}>{t('settings.keys.intro')}</p>
+      <label className={styles.flag}>
+        <HeldSwitch checked={singleKeys} saving={savingSingleKeys} onChange={onSingleKeys} />
+        <span className={styles.flagName}>{t('settings.keys.single.name')}</span>
+        <span className={`${styles.muted} ${styles.flagInfo}`}>
+          {t('settings.keys.single.purpose')}
+        </span>
+      </label>
       {group('develop', develop)}
       {group('colour', colour, t('settings.keys.colourNote'))}
       {picking !== null && <Status>{t('settings.keys.press', { action: nameOf(picking) })}</Status>}

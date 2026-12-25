@@ -95,6 +95,9 @@ export function useViewport(
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      // With Ctrl held, the app zoom (tauri.conf.json) listens on the window: over the picture the
+      // wheel zooms the picture only.
+      if (event.ctrlKey) event.stopPropagation();
       const box = element.getBoundingClientRect();
       const anchor = {
         x: event.clientX - box.left - box.width / 2,

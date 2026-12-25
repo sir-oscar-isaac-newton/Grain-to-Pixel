@@ -1,4 +1,4 @@
-import { HeldButton, useHeld } from '@gtp/ui';
+import { HeldButton } from '@gtp/ui';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUiStore } from '../../app/store';
@@ -19,38 +19,12 @@ import { AboutSection } from './AboutSection';
 import { AppearanceSection } from './AppearanceSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { FLAG_NAMES, flagsOf, type FlagName, type FlagValues } from './flags';
+import { HeldSwitch } from './HeldSwitch';
 import { KeyboardSettings } from './KeyboardSettings';
 import { StartingLookSection } from './StartingLookSection';
 import { UpdatesSection } from './UpdatesSection';
 import { VerifySection } from './VerifySection';
 import styles from './settings.module.css';
-
-/** A feature flag's switch: it keeps focus while its own change is being saved. */
-function FlagSwitch({
-  checked,
-  saving,
-  onChange,
-}: {
-  checked: boolean;
-  saving: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  const held = useHeld(saving);
-  return (
-    <input
-      type="checkbox"
-      role="switch"
-      checked={checked}
-      disabled={held.disabled}
-      aria-disabled={held.ariaDisabled}
-      onFocus={held.onFocus}
-      onBlur={held.onBlur}
-      onChange={(e) => {
-        if (!held.blocked) onChange(e.target.checked);
-      }}
-    />
-  );
-}
 
 /**
  * Settings: where the library is and how much room is left, and the runtime feature flags with
@@ -67,6 +41,8 @@ export function SettingsView() {
   const [flags, setFlags] = useState<FlagValues | null>(null);
   const [defaults, setDefaults] = useState<FlagValues | null>(null);
   const [keys, setKeys] = useState<Record<string, string>>({});
+  const [singleKeys, setSingleKeys] = useState(true);
+  const [savingSingleKeys, setSavingSingleKeys] = useState(false);
   const [style, setStyle] = useState<Style>(shownStyle);
   const [styleError, setStyleError] = useState<string | null>(null);
   const [look, setLook] = useState<Look>('neutral');
@@ -83,6 +59,7 @@ export function SettingsView() {
         setFlags(flagsOf(current));
         setDefaults(flagsOf(initial));
         setKeys(current.keys ?? {});
+        setSingleKeys(current.single_key_shortcuts ?? true);
         setStyle(adoptStyle(current.style));
         setLook(current.starting_look ?? 'neutral');
       },
@@ -144,6 +121,21 @@ export function SettingsView() {
       setError(t('settings.saveFailed', { message: messageOf(e) }));
     } finally {
       setSavingKeys(false);
+    }
+  };
+
+  /** Saves the single-key switch the moment it is used; if saving fails it switches back. */
+  const saveSingleKeys = async (on: boolean) => {
+    setError(null);
+    setSavingSingleKeys(true);
+    setSingleKeys(on);
+    try {
+      setSingleKeys((await settingsSet({ single_key_shortcuts: on })).single_key_shortcuts ?? on);
+    } catch (e) {
+      setSingleKeys(!on);
+      setError(t('settings.saveFailed', { message: messageOf(e) }));
+    } finally {
+      setSavingSingleKeys(false);
     }
   };
 
@@ -260,7 +252,7 @@ export function SettingsView() {
             <legend>{t('settings.flags.legend')}</legend>
             {FLAG_NAMES.map((name) => (
               <label key={name} className={styles.flag}>
-                <FlagSwitch
+                <HeldSwitch
                   checked={flags[name]}
                   saving={saving.has(name)}
                   onChange={(on) => void save({ [name]: on })}
@@ -295,7 +287,16 @@ export function SettingsView() {
         {error && <p role="alert">{error}</p>}
       </section>
 
-      {flags && <KeyboardSettings overrides={keys} onSave={saveKeys} busy={savingKeys} />}
+      {flags && (
+        <KeyboardSettings
+          overrides={keys}
+          onSave={saveKeys}
+          busy={savingKeys}
+          singleKeys={singleKeys}
+          savingSingleKeys={savingSingleKeys}
+          onSingleKeys={(on) => void saveSingleKeys(on)}
+        />
+      )}
 
       <AboutSection />
     </section>

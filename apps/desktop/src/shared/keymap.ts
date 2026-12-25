@@ -128,6 +128,17 @@ export function bindingProblem(map: KeyMap, action: ActionId, key: string): Bind
   return owner ? { kind: 'taken', by: owner } : null;
 }
 
+/**
+ * The keys that work when single-key shortcuts are off (WCAG 2.1.4): no letter, number or symbol
+ * does anything, and Escape still leaves, even if the user had given that action another key.
+ */
+export function withoutCharacterKeys(map: KeyMap): KeyMap {
+  const kept = { ...map };
+  for (const id of ACTION_IDS) if ([...kept[id]].length === 1) kept[id] = '';
+  kept['develop.backToLibrary'] = DEFAULT_KEYS['develop.backToLibrary'];
+  return kept;
+}
+
 /** A key as people read it. */
 export function keyLabel(key: string): string {
   if (key === 'Escape') return 'Esc';

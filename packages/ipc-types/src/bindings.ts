@@ -2487,6 +2487,8 @@ export type SettingsPatch_Deserialize = {
 	flags?: FlagsPatch_Deserialize | null,
 	/**  Replaces all the key bindings (an empty map goes back to the defaults). */
 	keys?: { [key in string]: string } | null,
+	/**  Turns the single-key shortcuts on or off. */
+	single_key_shortcuts?: boolean | null,
 	/**  Saves this map as the focus check's flat reference (all nine values finite and above zero). */
 	focus_reference?: [([(number | null), (number | null), (number | null)]), ([(number | null), (number | null), (number | null)]), ([(number | null), (number | null), (number | null)])] | null,
 	/**  Clears the focus check's flat reference. Not together with `focus_reference`. */
@@ -2518,6 +2520,8 @@ export type SettingsPatch_Serialize = {
 	flags: FlagsPatch_Serialize | null,
 	/**  Replaces all the key bindings (an empty map goes back to the defaults). */
 	keys: { [key in string]: string } | null,
+	/**  Turns the single-key shortcuts on or off. */
+	single_key_shortcuts: boolean | null,
 	/**  Saves this map as the focus check's flat reference (all nine values finite and above zero). */
 	focus_reference: [([(number | null), (number | null), (number | null)]), ([(number | null), (number | null), (number | null)]), ([(number | null), (number | null), (number | null)])] | null,
 	/**  Clears the focus check's flat reference. Not together with `focus_reference`. */
@@ -2555,6 +2559,11 @@ export type Settings_Deserialize = {
 	 *  that is not here has its default key, which the UI knows; the app only keeps the shape.
 	 */
 	keys?: { [key in string]: string },
+	/**
+	 *  Whether a character key alone does its action in the UI. Off leaves Escape and the arrow
+	 *  keys. On unless the user turned it off, and in a file written before the switch existed.
+	 */
+	single_key_shortcuts?: boolean,
 	/**
 	 *  The flat reference of the focus check (H-19): the 3 x 3 sharpness map of a flat target,
 	 *  relative to its best region, which later maps are divided by to leave what is the film's.
@@ -2597,6 +2606,11 @@ export type Settings_Serialize = {
 	 *  that is not here has its default key, which the UI knows; the app only keeps the shape.
 	 */
 	keys: { [key in string]: string },
+	/**
+	 *  Whether a character key alone does its action in the UI. Off leaves Escape and the arrow
+	 *  keys. On unless the user turned it off, and in a file written before the switch existed.
+	 */
+	single_key_shortcuts: boolean,
 	/**
 	 *  The flat reference of the focus check (H-19): the 3 x 3 sharpness map of a flat target,
 	 *  relative to its best region, which later maps are divided by to leave what is the film's.

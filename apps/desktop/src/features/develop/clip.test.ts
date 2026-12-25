@@ -1,4 +1,11 @@
 import { describe, expect, it } from 'vitest';
+
+/** WCAG relative luminance of an [r, g, b] colour. */
+function luminance([r, g, b]: readonly [number, number, number]): number {
+  const linear = (v: number) =>
+    v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4;
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
 import { CLIP_BLACK, CLIP_COLOURS, CLIP_NONE, CLIP_WHITE, buildClipMask, clipClass } from './clip';
 import { clipping, computeHistogram } from './histogram';
 
@@ -73,5 +80,14 @@ describe('the clipping rule', () => {
     expect([bins.whiteClipped, bins.blackClipped]).toEqual([mask.white, mask.black]);
     expect(clipping(bins)).toEqual({ white: mask.white / 8, black: mask.black / 8 });
     expect(clipping(bins)).toEqual({ white: 3 / 8, black: 2 / 8 });
+  });
+});
+
+describe('the clipping colours', () => {
+  it('differ in lightness, not by hue alone (at least 3:1)', () => {
+    const [dark = 0, light = 0] = [CLIP_COLOURS.white, CLIP_COLOURS.black]
+      .map(luminance)
+      .sort((a, b) => a - b);
+    expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(3);
   });
 });

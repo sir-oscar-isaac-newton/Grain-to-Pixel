@@ -358,6 +358,10 @@
         "colour": "Colour"
       },
       "colourNote": "A press moves a colour slider by 10 steps, Shift and the key by 1. Shift never changes which action a key means.",
+      "single": {
+        "name": "Single-key shortcuts",
+        "purpose": "A letter, digit or punctuation mark pressed alone runs its action in Develop. Turn this off if keys run actions you did not mean, for example with speech input. Escape, the arrow keys and the buttons still work."
+      },
       "change": "Change",
       "changeFor": "Change the key for {{action}}",
       "changed": "(not the default)",

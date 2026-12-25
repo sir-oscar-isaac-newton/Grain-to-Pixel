@@ -13,21 +13,23 @@
 //! measured on a fixed grid of patches of the picture being rendered. `share_j` is
 //! `NR_WAVELET_SHARES[j]`: the finest scale has a small share, so fine grain stays.
 //!
-//! **Colour.** `a' = guided(p = a, I = L', r_c, e_c)` and likewise `b'`, so the colour is only
-//! smoothed over areas where the (cleaned) lightness is flat, and a colour edge that comes with a
-//! lightness edge is kept. The guide is the unfiltered `L` when the luminance amount is 0. For a
-//! plane `p`, a guide `I`, a radius `r` and a regulariser `eps`, with `mean` the average over the
-//! `(2r+1)^2` window clipped at the image border (divided by the real number of pixels in the
-//! window): `a_k = (mean(I p) - mean(I) mean(p)) / (var(I) + eps)`, `b_k = mean(p) - a_k mean(I)`
-//! and `q = mean(a_k) I + mean(b_k)`. Where the guide has a variance well above `eps` (an edge) `q`
+//! **Colour.** `a' = a + color / 100 * (guided(p = a, I = L', r_c, e_c) - a)` and likewise `b'`:
+//! the filter always runs with the same regulariser and the amount sets how much of its result is
+//! blended in, so the slider is gradual (ADR 0030). The colour is only smoothed over areas where
+//! the (cleaned) lightness is flat, and a colour edge that comes with a lightness edge is kept. The
+//! guide is the unfiltered `L` when the luminance amount is 0. For a plane `p`, a guide `I`, a
+//! radius `r` and a regulariser `eps`, with `mean` the average over the `(2r+1)^2` window clipped
+//! at the image border (divided by the real number of pixels in the window):
+//! `a_k = (mean(I p) - mean(I) mean(p)) / (var(I) + eps)`, `b_k = mean(p) - a_k mean(I)` and
+//! `q = mean(a_k) I + mean(b_k)`. Where the guide has a variance well above `eps` (an edge) `q`
 //! follows `p`; where it is flat, `q` tends to a local mean.
 //!
 //! **Scale.** `scale` is the size of the image being processed relative to the full scan (1 at
 //! export, below 1 for a preview made from a smaller proxy). The colour radius and noise level are
-//! given for the full scan and scale with the image: `r = round(R * scale)`, at least 1 pixel, and
-//! `e = (amount / 100 * MAX_SIGMA * scale)^2`. The wavelet maps its scales by physical size: at
-//! scale `s` the scale `j` covers `2^j / s` pixels of the full scan, so a preview uses the shares
-//! of the full-size scales of those sizes and fewer scales (at least one), and the coarsest
+//! given for the full scan and scale with the image: `r = round(NR_CHROMA_RADIUS_PX * scale)`, at
+//! least 1 pixel, and `e = (NR_CHROMA_SIGMA * scale)^2`. The wavelet maps its scales by physical
+//! size: at scale `s` the scale `j` covers `2^j / s` pixels of the full scan, so a preview uses the
+//! shares of the full-size scales of those sizes and fewer scales (at least one), and the coarsest
 //! physical scale stays the same. A preview can only approximate the full-size result: fine grain
 //! is averaged away by the downscaling, and the smaller radii are whole pixels.
 //!
@@ -57,11 +59,11 @@ use rayon::prelude::*;
 use crate::oklab::{oklab_to_rgb, rgb_to_oklab};
 use crate::require_rgb;
 
-/// Radius, in pixels of the full scan, of the colour filter (to be tuned on real scans).
-pub const NR_CHROMA_RADIUS_PX: f32 = 8.0;
-/// Standard deviation, in Oklab `a` and `b` units, that the colour filter treats as noise at an
-/// amount of 100 (to be tuned on real scans).
-pub const NR_CHROMA_MAX_SIGMA: f32 = 0.06;
+/// Radius, in pixels of the full scan, of the colour filter (set on real scans, ADR 0030).
+pub const NR_CHROMA_RADIUS_PX: f32 = 6.0;
+/// Standard deviation, in Oklab `a` and `b` units, that the colour filter treats as noise, at every
+/// amount (set on real scans, ADR 0030).
+pub const NR_CHROMA_SIGMA: f32 = 0.03;
 
 /// Samples per task when a reduction over a plane is split, a fixed size so the order of the
 /// partial sums never depends on the number of threads.
@@ -80,12 +82,6 @@ fn limited(value: f32) -> f32 {
 /// A radius in whole pixels for the given scale, at least 1.
 fn scaled_radius(radius_px: f32, scale: f32) -> usize {
     (radius_px * scale).round().max(1.0) as usize
-}
-
-/// The regulariser of an amount (0 to 100) for the given scale.
-fn regulariser(amount: f32, max_sigma: f32, scale: f32) -> f32 {
-    let sigma = amount / NOISE_AMOUNT_MAX * max_sigma * scale;
-    sigma * sigma
 }
 
 /// One row of window sums along a row: for each sample, the sum of the samples within `r` of it,
@@ -372,14 +368,14 @@ pub(crate) fn guided_filter(
 /// detail between a smoothing with a kernel dilated by `2^j` and the next one, so it covers
 /// features of about `2^j` to `2^(j+1)` pixels of the full scan.
 pub const NR_WAVELET_LEVELS: usize = 5;
-/// Share of the noise level that each full-size scale removes at the full luminance amount (to be
-/// tuned in Q-11). The finest scale has a smaller share so that fine grain stays; the coarser
+/// Share of the noise level that each full-size scale removes at the full luminance amount (kept
+/// at Q-11). The finest scale has a smaller share so that fine grain stays; the coarser
 /// scales, where grain looks like blotches, have the full share.
 pub const NR_WAVELET_SHARES: [f32; NR_WAVELET_LEVELS] = [0.3, 0.8, 1.0, 1.0, 1.0];
 /// Soft threshold, in units of the noise level of a scale, at the full luminance amount and a
 /// share of 1. The owner chose 0.9 after measuring 0.3, 0.6, 0.9 and 1.2: it is the lowest of the
 /// candidates that clearly reduces coarse noise at 100 on the coarse stocks while it keeps most of
-/// the fine grain (to be tuned in Q-11; see decision 0020).
+/// the fine grain (kept at Q-11; see decision 0020).
 pub const NR_WAVELET_STRENGTH: f32 = 0.9;
 /// The noise level of each scale is measured on patches of this many pixels on a side (less on a
 /// smaller picture), laid out on a fixed grid so the result never depends on the number of threads.
@@ -692,6 +688,15 @@ fn wavelet_luminance_in(
     ws.give(out);
 }
 
+/// Moves each sample of `filtered` back towards `original`, keeping `share` (0 to 1) of the change
+/// the filter made.
+fn blend_from(filtered: &mut [f32], original: &[f32], share: f32) {
+    filtered
+        .par_iter_mut()
+        .zip(original.par_iter())
+        .for_each(|(f, o)| *f = o + share * (*f - o));
+}
+
 /// Reduces the noise of `image` (linear Rec.2020, 3 channels) in place; see the module docs.
 /// `scale` is the size of `image` relative to the full scan: 1 at export, below 1 for a preview.
 /// The amounts are limited to 0 to 100 here as well, so no input can produce NaN.
@@ -743,8 +748,15 @@ pub fn apply_noise_reduction(
     }
     if color > 0.0 {
         let r = scaled_radius(NR_CHROMA_RADIUS_PX, scale);
-        let eps = regulariser(color, NR_CHROMA_MAX_SIGMA, scale);
+        let sigma = NR_CHROMA_SIGMA * scale;
+        let eps = sigma * sigma;
         let mut out = guided_filter_in(&mut workspace, &l, &[&a, &b], width, height, r, eps);
+        // At the full amount the colour is the filter's result, bit for bit.
+        if color < NOISE_AMOUNT_MAX {
+            for (filtered, original) in out.iter_mut().zip([&a, &b]) {
+                blend_from(filtered, original, color / NOISE_AMOUNT_MAX);
+            }
+        }
         workspace.give(std::mem::replace(&mut b, out.swap_remove(1)));
         workspace.give(std::mem::replace(&mut a, out.swap_remove(0)));
     }
@@ -1244,6 +1256,79 @@ mod tests {
     }
 
     #[test]
+    fn the_colour_amount_is_gradual() {
+        let patch = colour_noise_patch(0.02);
+        let before = planes(&patch);
+        let reduced = |amount: f32| {
+            let mut image = patch.clone();
+            apply_noise_reduction(&mut image, &noise(0.0, amount), 1.0).unwrap();
+            planes(&image)
+        };
+        let spread = |p: &[Vec<f32>; 3]| {
+            let (_, a) = mean_and_deviation(&p[1]);
+            let (_, b) = mean_and_deviation(&p[2]);
+            a.hypot(b)
+        };
+        let change = |p: &[Vec<f32>; 3]| {
+            let sum: f32 = (1..3)
+                .flat_map(|k| p[k].iter().zip(&before[k]))
+                .map(|(x, y)| (x - y).abs())
+                .sum();
+            sum / (2 * before[1].len()) as f32
+        };
+        let full = reduced(100.0);
+        let (noisy, clean) = (spread(&before), spread(&full));
+        for amount in [25.0, 50.0, 75.0] {
+            let out = reduced(amount);
+            let share = amount / 100.0;
+            // The pixels move by the share of what the full amount moves them.
+            let moved = change(&out) / change(&full);
+            // The noise that is gone, as a share of what the full amount removes. The deviation of
+            // a mix is not quite linear in the mix, so this has a wider tolerance.
+            let removed = (noisy - spread(&out)) / (noisy - clean);
+            eprintln!("colour amount {amount}: moved {moved:.3}, noise removed {removed:.3}");
+            assert!((moved - share).abs() < 0.01, "{amount}: moved {moved}");
+            assert!(
+                (removed - share).abs() < 0.10,
+                "{amount}: removed {removed}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_colour_amount_blends_in_the_result_of_one_filter_at_every_scale() {
+        assert_eq!((NR_CHROMA_RADIUS_PX, NR_CHROMA_SIGMA), (6.0, 0.03));
+        let patch = colour_noise_patch(0.02);
+        let (width, height) = (patch.width as usize, patch.height as usize);
+        let [l, a, b] = planes(&patch);
+        for scale in [1.0, 0.5] {
+            let r = scaled_radius(NR_CHROMA_RADIUS_PX, scale);
+            let sigma = NR_CHROMA_SIGMA * scale;
+            let out = guided_filter(&l, &[&a, &b], width, height, r, sigma * sigma);
+            for amount in [30.0, 100.0] {
+                let mut image = patch.clone();
+                apply_noise_reduction(&mut image, &noise(0.0, amount), scale).unwrap();
+                // The full amount is the filter's result itself, bit for bit.
+                let blend = |plane: &[f32], filtered: &[f32], i: usize| {
+                    if amount == 100.0 {
+                        filtered[i]
+                    } else {
+                        plane[i] + amount / 100.0 * (filtered[i] - plane[i])
+                    }
+                };
+                for (i, pixel) in image.data.as_chunks::<3>().0.iter().enumerate() {
+                    let want = oklab_to_rgb([l[i], blend(&a, &out[0], i), blend(&b, &out[1], i)]);
+                    assert_eq!(
+                        pixel.map(f32::to_bits),
+                        want.map(f32::to_bits),
+                        "amount {amount}, scale {scale}, pixel {i}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn each_amount_alone_leaves_the_other_channels_alone() {
         let patch = colour_noise_patch(0.02);
         let before = planes(&patch);
@@ -1507,8 +1592,8 @@ mod tests {
 
     #[test]
     fn radii_are_whole_pixels_and_at_least_one() {
-        assert_eq!(scaled_radius(NR_CHROMA_RADIUS_PX, 1.0), 8);
-        assert_eq!(scaled_radius(NR_CHROMA_RADIUS_PX, 0.5), 4);
+        assert_eq!(scaled_radius(NR_CHROMA_RADIUS_PX, 1.0), 6);
+        assert_eq!(scaled_radius(NR_CHROMA_RADIUS_PX, 0.5), 3);
         assert_eq!(scaled_radius(NR_CHROMA_RADIUS_PX, 0.01), 1);
     }
 
@@ -1539,6 +1624,13 @@ mod tests {
     /// use (the live code has the wavelet for luminance since P-29).
     const NR_LUMA_RADIUS_PX: f32 = 3.0;
     const NR_LUMA_MAX_SIGMA: f32 = 0.04;
+
+    /// The regulariser of an amount (0 to 100) for the given scale, as before P-31. The live colour
+    /// filter runs at the full amount since Q-11.
+    fn regulariser(amount: f32, max_sigma: f32, scale: f32) -> f32 {
+        let sigma = amount / NOISE_AMOUNT_MAX * max_sigma * scale;
+        sigma * sigma
+    }
 
     // ---- Frozen copies of the code before P-31 phase 2 (a full-size buffer per step). The new code
     // ---- must give the same bits as these.
@@ -1737,7 +1829,7 @@ mod tests {
         }
         if color > 0.0 {
             let r = scaled_radius(NR_CHROMA_RADIUS_PX, scale);
-            let eps = regulariser(color, NR_CHROMA_MAX_SIGMA, scale);
+            let eps = regulariser(color, NR_CHROMA_SIGMA, scale);
             let mut out = guided_filter_before_p31(&l, &[&a, &b], width, height, r, eps);
             b = out.swap_remove(1);
             a = out.swap_remove(0);
@@ -1903,8 +1995,9 @@ mod tests {
     #[test]
     fn colour_noise_reduction_has_the_same_bits_as_before_p31() {
         // Only amounts with the luminance at 0: the luminance has the wavelet since P-29, the
-        // colour is still the guided filter of before.
-        let amounts = [(0.0, 50.0), (0.0, 100.0), (0.0, 0.0)];
+        // colour is still the guided filter of before. Only the colour amounts 0 and 100: between
+        // them the result is blended since Q-11.
+        let amounts = [(0.0, 100.0), (0.0, 0.0)];
         for threads in [1, 6] {
             pool(threads).install(|| {
                 for (n, &(width, height)) in [(1, 1), (7, 5), (40, 70), (97, 67)].iter().enumerate()

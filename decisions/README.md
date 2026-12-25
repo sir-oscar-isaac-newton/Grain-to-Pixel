@@ -15,8 +15,8 @@ Architecture Decision Records (ADRs), numbered, immutable once accepted (superse
 | [0009](0009-frontier-look.md) | The Frontier-style look, fitted to Trichroma Lab | Accepted |
 | [0010](0010-flat-field.md) | A flat field per roll, applied when a camera frame is read | Accepted |
 | [0011](0011-colour-balance.md) | One colour balance per roll of scanner frames, the median of their mid-tone estimates | Accepted |
-| [0012](0012-colour-mixer.md) | The colour mixer works in Oklch, with eight smoothly weighted hue bands | Accepted; cube root superseded by 0022 |
-| [0013](0013-noise-reduction.md) | Noise reduction is a guided filter in Oklab, between the inversion and the colour stage | Accepted; luminance method superseded by 0020 |
+| [0012](0012-colour-mixer.md) | The colour mixer works in Oklch, with eight smoothly weighted hue bands | Accepted; cube root superseded by 0022, red and orange bands amended by 0030 |
+| [0013](0013-noise-reduction.md) | Noise reduction is a guided filter in Oklab, between the inversion and the colour stage | Accepted; luminance method superseded by 0020, colour amount amended by 0030 |
 | [0014](0014-detail-view.md) | The detail view renders the whole picture at full size and cuts regions from one cached copy | Accepted |
 | [0015](0015-one-colour-conversion.md) | The screen converts as the sRGB export does: each Rec.2020 channel is clipped before the matrix | Accepted |
 | [0016](0016-kept-noise-picture.md) | The detail view keeps the picture after noise reduction, so an edit to a later stage skips the decode and the first five stages | Accepted |
@@ -33,5 +33,6 @@ Architecture Decision Records (ADRs), numbered, immutable once accepted (superse
 | [0027](0027-compared-frames-guard.md) | The quality guard for LS-50 scans with the Frontier look asks for 8 of 12 compared frames instead of 9 | Accepted |
 | [0028](0028-clear-light-on-scans.md) | Scans leave clear scanner light along the sides of the crop out of the automatic levels and balance when the film base can be relied on; holder strips still count | Accepted |
 | [0029](0029-camera-crop-without-carrier.md) | A confident rebate crop of a camera capture with the unlit carrier in it gives way to the window of the frame's size; scans are detected as before | Accepted |
+| [0030](0030-tuned-editing-constants.md) | Editing tools tuned on real scans: strong split toning hues are limited, red and orange of the mixer move lower, and the colour noise amount blends in one fixed filter | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, add a row above.

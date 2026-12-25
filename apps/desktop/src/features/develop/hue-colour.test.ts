@@ -103,7 +103,7 @@ describe('bandHueGradientCss', () => {
 
   it('wraps below 0 and from 360 on', () => {
     expect(bandHueGradientCss(0)).toBe(
-      `linear-gradient(to right, ${stop(359)}, ${stop(29)}, ${stop(59)})`,
+      `linear-gradient(to right, ${stop(350)}, ${stop(20)}, ${stop(50)})`,
     );
     expect(bandHueGradientCss(7)).toBe(
       `linear-gradient(to right, ${stop(298)}, ${stop(328)}, ${stop(358)})`,

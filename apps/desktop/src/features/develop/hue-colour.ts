@@ -29,9 +29,10 @@ const REC2020_TO_SRGB = [
 
 /**
  * The centres of the eight bands of the colour mixer, in degrees of Oklch hue. They must match
- * `MIXER_BAND_HUES` in `crates/gtp-edit/src/mixer.rs` (ADR 0012); a test compares the two.
+ * `MIXER_BAND_HUES` in `crates/gtp-edit/src/mixer.rs` (ADR 0012 and 0030); a test compares the
+ * two.
  */
-export const MIXER_BAND_HUES: readonly number[] = [29, 70, 110, 143, 195, 264, 296, 328];
+export const MIXER_BAND_HUES: readonly number[] = [20, 58, 110, 143, 195, 264, 296, 328];
 
 /** Lightness and chroma of a band swatch, the same for all bands. */
 const BAND_LIGHTNESS = 0.72;

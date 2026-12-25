@@ -8,9 +8,14 @@
 //! shadow weight `ws = 1 - wh`, so a balance of +100 gives the highlight tint to every tone, -100
 //! gives the shadow tint to every tone, and 0 crosses over at `t = 0.5`.
 //!
-//! A tint is the fully saturated colour of a hue (HSV with value and saturation 1, read as linear
-//! Rec.2020), divided by its own luma so that its luma is 1. The blend amounts are
-//! `ah = highlight_strength / 100 * SPLIT_TONE_MAX_BLEND * wh` and likewise `as` for the shadows,
+//! A tint starts as the fully saturated colour of a hue (HSV with value and saturation 1, read as
+//! linear Rec.2020), divided by its own luma so that its luma is 1. Its strength is then limited
+//! (ADR 0030): `tint' = 1 + k * (tint - 1)`, which keeps the direction from white in linear RGB
+//! and the luma of 1, with `k` the largest value up to 1 for which a mid grey ([`MID_GREY`])
+//! blended with `tint'` at [`SPLIT_TONE_MAX_BLEND`] is at most [`SPLIT_TONE_MAX_GREY_SHIFT`] from
+//! grey in Oklab `a` and `b`. A hue below that limit keeps `k = 1`. `k` is solved once per tint.
+//! The blend amounts are `ah = highlight_strength / 100 * SPLIT_TONE_MAX_BLEND * wh` and likewise
+//! `as` for the shadows,
 //! and `out = pixel * (1 - ah - as) + y * th * ah + y * ts * as`. As both tints have luma 1, the
 //! luma of the result is `y`. The result is not clamped. Both strengths at 0 return the image
 //! untouched.
@@ -19,13 +24,20 @@ use gtp_core::recipe::SplitTone;
 use gtp_core::{AppError, ImageF32};
 use rayon::prelude::*;
 
-use crate::{luma, require_rgb};
+use crate::oklab::rgb_to_oklab;
+use crate::{luma, require_rgb, MID_GREY};
 
 /// Gamma that turns a linear luma into the tonal position (`t = y^(1/gamma)`) that the balance
 /// and the crossover work on, so the crossover sits at a perceptual middle grey.
 pub const SPLIT_TONE_GAMMA: f32 = 2.2;
 /// Share of the tint blended in at a strength of 100 and a weight of 1.
 pub const SPLIT_TONE_MAX_BLEND: f32 = 0.5;
+/// The most a tint may move a mid grey from grey, as the length of its Oklab `a` and `b`, at
+/// [`SPLIT_TONE_MAX_BLEND`]. The hues of the wheel differ several times over in that length, so the
+/// strong ones are scaled down to it (set on real scans, ADR 0030).
+pub const SPLIT_TONE_MAX_GREY_SHIFT: f32 = 0.10;
+/// Halvings of the search for the scale of a tint; enough to reach the precision of an `f32`.
+const TINT_SCALE_STEPS: u32 = 32;
 
 /// Degrees of hue in one of the six sectors of the colour wheel.
 const HUE_SECTOR_DEG: f32 = 60.0;
@@ -52,11 +64,39 @@ fn hue_rgb(hue_deg: f32) -> [f32; 3] {
     })
 }
 
-/// The tint of a hue: its colour scaled to a luma of 1.
+/// The unlimited tint of a hue: its colour scaled to a luma of 1.
 fn tint(hue_deg: f32) -> [f32; 3] {
     let rgb = hue_rgb(hue_deg);
     let y = luma(rgb);
     rgb.map(|c| c / y)
+}
+
+/// The length of the Oklab `a` and `b` of a mid grey after `tint` is blended into it at
+/// [`SPLIT_TONE_MAX_BLEND`].
+fn grey_shift(tint: [f32; 3]) -> f32 {
+    let toned = tint.map(|t| MID_GREY * (1.0 - SPLIT_TONE_MAX_BLEND + SPLIT_TONE_MAX_BLEND * t));
+    let [_, a, b] = rgb_to_oklab(toned);
+    a.hypot(b)
+}
+
+/// `tint` with its distance from white scaled down until [`grey_shift`] is at most
+/// [`SPLIT_TONE_MAX_GREY_SHIFT`]; a tint already within it is returned as it is. The shift grows
+/// with the scale, so the scale is found by halving.
+fn limited(tint: [f32; 3]) -> [f32; 3] {
+    if grey_shift(tint) <= SPLIT_TONE_MAX_GREY_SHIFT {
+        return tint;
+    }
+    let scaled = |k: f32| tint.map(|t| 1.0 + k * (t - 1.0));
+    let (mut within, mut beyond) = (0.0_f32, 1.0_f32);
+    for _ in 0..TINT_SCALE_STEPS {
+        let k = 0.5 * (within + beyond);
+        if grey_shift(scaled(k)) > SPLIT_TONE_MAX_GREY_SHIFT {
+            beyond = k;
+        } else {
+            within = k;
+        }
+    }
+    scaled(within)
 }
 
 fn smoothstep(x: f32) -> f32 {
@@ -99,7 +139,7 @@ pub fn apply_split_tone(image: &mut ImageF32, split: &SplitTone) -> Result<(), A
     );
     let shadow_hue = finite_or(split.shadow_hue, 0.0, HUE_MAX_DEG, defaults.shadow_hue);
     let balance = finite_or(split.balance, -PERCENT, PERCENT, defaults.balance) / PERCENT;
-    let (th, ts) = (tint(highlight_hue), tint(shadow_hue));
+    let (th, ts) = (limited(tint(highlight_hue)), limited(tint(shadow_hue)));
     let highlight_max = highlight_strength / PERCENT * SPLIT_TONE_MAX_BLEND;
     let shadow_max = shadow_strength / PERCENT * SPLIT_TONE_MAX_BLEND;
     let inverse_gamma = 1.0 / SPLIT_TONE_GAMMA;
@@ -185,6 +225,78 @@ mod tests {
         }
     }
 
+    /// How far from grey, in Oklab `a` and `b`, a mid grey ends up when both tints have `hue` at
+    /// the full strength (the blend is then [`SPLIT_TONE_MAX_BLEND`] at any balance).
+    fn toned_grey_shift(hue: f32) -> f32 {
+        let out = toned([MID_GREY; 3], &st(hue, 100.0, hue, 100.0, 0.0));
+        let [_, a, b] = rgb_to_oklab(out);
+        a.hypot(b)
+    }
+
+    #[test]
+    fn the_strength_limit_holds_at_every_hue_and_weak_hues_are_left_alone() {
+        let (mut limited_hues, mut untouched_hues) = (0, 0);
+        for step in 0..=720 {
+            let hue = step as f32 * 0.5;
+            let (plain, limit) = (tint(hue), limited(tint(hue)));
+            assert!(limit.iter().all(|c| c.is_finite() && *c >= 0.0), "{hue}");
+            assert!((luma(limit) - 1.0).abs() < 1e-5, "{hue}: {}", luma(limit));
+            let shift = toned_grey_shift(hue);
+            assert!(shift.is_finite(), "{hue}");
+            assert!(shift <= SPLIT_TONE_MAX_GREY_SHIFT + 1e-4, "{hue}: {shift}");
+            if grey_shift(plain) <= SPLIT_TONE_MAX_GREY_SHIFT {
+                assert_eq!(limit, plain, "{hue}: a weak hue keeps its tint");
+                untouched_hues += 1;
+                continue;
+            }
+            limited_hues += 1;
+            // Scaled to the limit, by one factor in every channel, so the hue keeps its direction.
+            assert!(
+                (shift - SPLIT_TONE_MAX_GREY_SHIFT).abs() < 1e-4,
+                "{hue}: {shift}"
+            );
+            let k: Vec<f32> = (0..3)
+                .filter(|i| (plain[*i] - 1.0).abs() > 0.1)
+                .map(|i| (limit[i] - 1.0) / (plain[i] - 1.0))
+                .collect();
+            assert!(!k.is_empty(), "{hue}");
+            assert!(k.iter().all(|v| *v > 0.0 && *v < 1.0), "{hue}: {k:?}");
+            assert!(k.iter().all(|v| (v - k[0]).abs() < 1e-4), "{hue}: {k:?}");
+        }
+        assert!(limited_hues > 0 && untouched_hues > 0);
+    }
+
+    #[test]
+    fn a_mid_grey_is_shifted_by_the_measured_amounts() {
+        // Hue, the shift of the unlimited tint, the shift of the tint the stage uses.
+        for (hue, unlimited, used) in [
+            (0.0, 0.186, 0.100),
+            (40.0, 0.057, 0.057),
+            (60.0, 0.058, 0.058),
+            (120.0, 0.127, 0.100),
+            (180.0, 0.090, 0.090),
+            (220.0, 0.117, 0.100),
+            (240.0, 0.350, 0.100),
+            (300.0, 0.199, 0.100),
+        ] {
+            let (before, after) = (grey_shift(tint(hue)), toned_grey_shift(hue));
+            eprintln!("hue {hue}: shift {before:.4} -> {after:.4}");
+            assert!((before - unlimited).abs() < 1e-3, "{hue}: {before}");
+            assert!((after - used).abs() < 1e-3, "{hue}: {after}");
+        }
+    }
+
+    #[test]
+    fn no_hue_gives_a_value_that_is_not_finite() {
+        let mut next = stream(11);
+        for hue in 0..=360 {
+            let split = st(hue as f32, 100.0, (360 - hue) as f32, 100.0, 0.0);
+            let rgb = [next() * 4.0 - 0.5, next() * 4.0 - 0.5, next() * 4.0 - 0.5];
+            let out = toned(rgb, &split);
+            assert!(out.iter().all(|v| v.is_finite()), "{hue}: {rgb:?} {out:?}");
+        }
+    }
+
     #[test]
     fn the_luma_is_kept_for_random_colours_at_any_setting() {
         let mut next = stream(7);
@@ -237,10 +349,11 @@ mod tests {
 
     #[test]
     fn the_balance_ends_give_one_tint_at_every_tone_and_zero_crosses_in_the_middle() {
-        // Red highlights, blue shadows, both at full strength: the blend is at most 0.5.
+        // Red highlights, blue shadows, both at full strength: the blend is at most 0.5. Both hues
+        // are stronger than the limit, so their tints are scaled down.
         let split = |balance| st(0.0, 100.0, 240.0, 100.0, balance);
-        let red = [1.0 / 0.2627, 0.0, 0.0];
-        let blue = [0.0, 0.0, 1.0 / 0.0593];
+        let red = limited([1.0 / 0.2627, 0.0, 0.0]);
+        let blue = limited([0.0, 0.0, 1.0 / 0.0593]);
         let blend = |g: f32, tint: [f32; 3]| tint.map(|c| g * 0.5 + g * c * 0.5);
         for g in [0.0005, 0.01, 0.18, 0.5, 0.9] {
             let up = toned([g; 3], &split(100.0));

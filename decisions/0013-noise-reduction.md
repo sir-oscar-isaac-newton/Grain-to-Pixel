@@ -1,6 +1,6 @@
 # 0013. Noise reduction is a guided filter in Oklab, between the inversion and the colour stage
 
-- Status: Accepted; luminance method superseded by 0020 (the owner approved the design, issue P-27 / GitHub #304)
+- Status: Accepted; luminance method superseded by 0020, colour amount amended by 0030 (the owner approved the design, issue P-27 / GitHub #304)
 - Date: 2026-11-11
 
 ## Context
@@ -77,3 +77,11 @@ from a smaller proxy, can show something close to the full-size result.
   and a little plastic; that is what the guided filter does, and the wavelet approach is the answer
   if that proves a problem.
 - **The constants are a first guess**, to be tuned on real scans.
+
+## Note, 2026-12-24 (Q-11)
+
+The colour filter now always runs with `r_c = 6 px * s` and `e_c = (0.03 * s)^2`, and the amount
+blends its result in: `a' = a + color / 100 * (guided(a) - a)`. `NR_CHROMA_MAX_SIGMA` is renamed
+`NR_CHROMA_SIGMA`, as it is no longer a largest value. See
+[ADR 0030](0030-tuned-editing-constants.md). The luminance is that of
+[ADR 0020](0020-wavelet-noise-reduction.md).

@@ -33,12 +33,14 @@ use crate::oklab::{hue_deg, oklab_to_rgb, rgb_to_oklab, FULL_TURN_DEG};
 use crate::require_rgb;
 
 /// The Oklch hue, in degrees, at the centre of each band: red, orange, yellow, green, aqua, blue,
-/// purple, magenta. Red, yellow, green, aqua, blue and magenta are the hues of the sRGB primaries
-/// and secondaries (converted to linear Rec.2020 first), rounded to whole degrees; orange is
-/// midway between red and yellow, purple midway between blue and magenta. A test derives them
-/// again.
+/// purple, magenta. Yellow, green, aqua, blue and magenta are the hues of the sRGB primaries and
+/// secondaries (converted to linear Rec.2020 first), rounded to whole degrees, and purple is midway
+/// between blue and magenta. Red and orange are set lower than the sRGB red (29) and the midpoint
+/// of red and yellow (70): skin tones in real scans sit at about 45 to 78 degrees, and with that
+/// pair the low end of them followed Red more than Orange; at 20 and 58 Orange leads over the whole
+/// range (ADR 0030). A test derives the other six again.
 pub const MIXER_BAND_HUES: [f32; MIXER_BANDS] =
-    [29.0, 70.0, 110.0, 143.0, 195.0, 264.0, 296.0, 328.0];
+    [20.0, 58.0, 110.0, 143.0, 195.0, 264.0, 296.0, 328.0];
 /// Chroma at which the gate is fully open; below it every change fades out.
 pub const MIXER_CHROMA_KNEE: f32 = 0.04;
 /// Degrees of hue shift at a hue value of +-100 (and a gate of 1).
@@ -216,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn the_band_hues_are_increasing_and_derived_from_the_primaries() {
+    fn the_band_hues_are_increasing_and_six_are_derived_from_the_primaries() {
         assert!(MIXER_BAND_HUES.windows(2).all(|w| w[0] < w[1]));
         const { assert!(MIXER_BAND_HUES[0] > 0.0 && MIXER_BAND_HUES[7] < FULL_TURN_DEG) };
         let hue_of = |srgb: [f32; 3]| {
@@ -230,18 +232,30 @@ mod tests {
         let aqua = hue_of([0.0, 1.0, 1.0]);
         let blue = hue_of([0.0, 0.0, 1.0]);
         let magenta = hue_of([1.0, 0.0, 1.0]);
-        let derived = [
-            red,
-            (red + yellow) / 2.0,
-            yellow,
-            green,
-            aqua,
-            blue,
-            (blue + magenta) / 2.0,
-            magenta,
-        ];
-        for (constant, derived) in MIXER_BAND_HUES.iter().zip(derived) {
+        let derived = [yellow, green, aqua, blue, (blue + magenta) / 2.0, magenta];
+        for (constant, derived) in MIXER_BAND_HUES[2..].iter().zip(derived) {
             assert!((constant - derived).abs() <= 1.0, "{constant} vs {derived}");
+        }
+        // Red and orange are not derived (ADR 0030). The sRGB red (29) and the midpoint of red and
+        // yellow (70) put the skin tones of real scans, about 45 to 78 degrees, under the Red
+        // slider at their low end, so both centres were lowered until Orange is the band that
+        // moves skin.
+        assert!((red - 29.0).abs() <= 1.0 && ((red + yellow) / 2.0 - 70.0).abs() <= 1.0);
+        assert_eq!(MIXER_BAND_HUES[..2], [20.0, 58.0]);
+    }
+
+    #[test]
+    fn a_skin_tone_is_moved_more_by_orange_than_by_red() {
+        for hue in [45.0, 60.0] {
+            let rgb = lch(0.65, 0.08, hue);
+            // The share of the chroma that -100 on one band's saturation takes away.
+            let moved = |index| {
+                let out = rgb_to_oklch(mixed(rgb, &band(index, 0.0, -100.0, 0.0)));
+                1.0 - out[1] / 0.08
+            };
+            let (red, orange) = (moved(0), moved(1));
+            eprintln!("skin at {hue}: red {red:.3}, orange {orange:.3}");
+            assert!(orange > red, "{hue}: orange {orange} against red {red}");
         }
     }
 
@@ -413,7 +427,7 @@ mod tests {
         assert!(out[0].is_nan() && out[1] == 0.5 && out[2] == 0.2);
         let out = mixed([f32::INFINITY, 0.5, 0.2], &loud);
         assert!(out[0].is_infinite() && out[1] == 0.5);
-        let hot = mixed(lch(0.9, 0.2, 29.0), &band(0, 0.0, 0.0, 100.0));
+        let hot = mixed(lch(0.9, 0.2, MIXER_BAND_HUES[0]), &band(0, 0.0, 0.0, 100.0));
         assert!(hot.iter().any(|v| *v > 1.0), "values above 1 are kept");
     }
 

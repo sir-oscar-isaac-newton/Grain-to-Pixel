@@ -12,6 +12,6 @@
 - [release.md](release.md): making a release (version, tag, draft, publish), the updater signing key, and the dry run.
 - `product/`: idea one-pager ([idea.md](product/idea.md)), requirements, user flows.
 - `architecture/`: system overview, data model, pipeline diagrams.
-- `research/`: notes on LS-50 protocol, film-base/orange-mask maths, comparable tools.
+- `research/`: notes on LS-50 protocol, film-base/orange-mask maths, comparable tools, and the [accessibility check](research/a11y.md) with its manual checklist.
 
 Decisions live in [`../decisions`](../decisions), not here.

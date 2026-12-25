@@ -172,6 +172,7 @@ describe('SettingsView', () => {
       await waitFor(() => expect(flag(/Infrared dust removal/)).not.toBeChecked());
       expect(state.settingsPatches[1]).toEqual({ flags: { dust_removal: false } });
       expect(screen.getAllByText('(not the default)')).toHaveLength(2);
+      await expectNoA11yViolations(document.body);
     });
 
     it('switches a flag back and says why, when it could not be saved', async () => {

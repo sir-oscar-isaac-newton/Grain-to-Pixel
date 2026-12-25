@@ -28,6 +28,7 @@ describe('AboutSection', () => {
     await user.click(screen.getByText('The licence text of every component'));
     await user.click(screen.getByText('The licence text of every component'));
     expect(load).toHaveBeenCalledTimes(1);
+    await expectNoA11yViolations(document.body);
   });
 
   it('says why the component licences could not be shown, and tries again when reopened', async () => {

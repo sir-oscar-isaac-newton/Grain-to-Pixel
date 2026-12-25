@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { expectNoA11yViolations } from '../../test-support';
 
 const logClientEvent = vi.fn();
 vi.mock('../ipc', () => ({
@@ -51,6 +52,7 @@ describe('ErrorBoundary', () => {
 
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Something went wrong');
+    await expectNoA11yViolations(document.body);
     expect(alert).not.toHaveTextContent('secret internal detail');
     expect(logClientEvent).toHaveBeenCalledWith(
       'Error',

@@ -142,6 +142,7 @@ describe('DevelopView', () => {
         expect(screen.queryByRole('slider', { name: 'Colour' })).not.toBeInTheDocument();
         const histogram = screen.getByRole('img', { name: 'Histogram of the picture shown' });
         expect(histogram.querySelectorAll('path')).toHaveLength(1);
+        await expectNoA11yViolations(document.body);
       });
 
       it('keeps the Colour panel, colour noise and four histogram paths for a colour frame', async () => {
@@ -191,6 +192,7 @@ describe('DevelopView', () => {
       );
       expect(screen.queryByRole('img', { name: /^Frame/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Library' })).toBeEnabled();
+      await expectNoA11yViolations(document.body);
     });
 
     it('reports a picture that could not be updated and keeps the last one', async () => {
@@ -207,6 +209,7 @@ describe('DevelopView', () => {
         'The picture could not be updated: The recipe could not be rendered.',
       );
       expect(screen.getByRole('img', { name: 'Frame 1' })).toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
     });
   });
 
@@ -1427,6 +1430,7 @@ describe('DevelopView', () => {
       it('shows the frame as edited, sets the white point from a click, and saves it', async () => {
         await startLevelPicking('Pick white point', /brightest part/);
         expect(frameRequests()).toHaveLength(2);
+        await expectNoA11yViolations(document.body);
         expect(
           screen.getByRole('img', {
             name: 'Frame 1: the picture, for picking on it',
@@ -2088,6 +2092,7 @@ describe('DevelopView', () => {
         expect(
           await screen.findByRole('alert', undefined, { timeout: SAVE_DELAY_MS * 4 }),
         ).toHaveTextContent('The edit could not be saved: The disk is full.');
+        await expectNoA11yViolations(document.body);
       });
 
       it('saves an edit that is waiting when another frame is opened', async () => {
@@ -2128,6 +2133,7 @@ describe('DevelopView', () => {
       expect(screen.getByRole('button', { name: 'Edit crop' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Rotate right' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Reset curve' })).toBeDisabled();
+      await expectNoA11yViolations(document.body);
     });
   });
   describe('accessibility', () => {

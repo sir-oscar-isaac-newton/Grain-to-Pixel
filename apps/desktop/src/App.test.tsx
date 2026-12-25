@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { expectNoA11yViolations } from './test-support';
 import { App } from './App';
 import { useUiStore } from './app/store';
 
@@ -49,6 +50,7 @@ describe('App shell', () => {
     const user = userEvent.setup();
     render(<App />);
     expect(await screen.findByRole('status')).toHaveTextContent('closed unexpectedly');
+    await expectNoA11yViolations(document.body);
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });

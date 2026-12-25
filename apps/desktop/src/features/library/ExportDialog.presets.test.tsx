@@ -479,6 +479,7 @@ describe('ExportDialog presets', () => {
     expect(within(presetSelect()).queryByRole('option', { name: 'Print' })).toBeNull();
     // The name stays to try again.
     expect(within(dialog()).getByRole('textbox', { name: 'Preset name' })).toHaveValue('Print');
+    await expectNoA11yViolations(document.body);
   });
 
   it('shows why presets could not be loaded, and still exports', async () => {
@@ -496,6 +497,7 @@ describe('ExportDialog presets', () => {
       'The presets could not be loaded: The settings file is damaged.',
     );
     expect(button('Choose folder…')).toBeEnabled();
+    await expectNoA11yViolations(document.body);
   });
 
   it('has no accessibility violations: the preset controls, naming and deleting', async () => {

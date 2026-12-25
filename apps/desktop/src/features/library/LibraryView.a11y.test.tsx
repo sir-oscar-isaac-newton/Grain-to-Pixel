@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAnnouncements } from '../../shared/announce/announce';
-import { mockLayout } from '../../test-support';
+import { expectNoA11yViolations, mockLayout } from '../../test-support';
 import { libraryDetails, makeFrames, makeRoll, resetFake, state } from './fake-ipc';
 import { resetLibraryStore, useLibraryStore } from './library-store';
 import { LibraryView } from './LibraryView';
@@ -191,6 +191,46 @@ describe('Library accessibility (Q-04)', () => {
           .setNotice({ key: 'library.notice.framesDeleted', values: { count: 2 } }),
       );
       expect(said()).toContain('2 frames deleted.');
+    });
+  });
+
+  describe('states without violations (axe)', () => {
+    it('while the library is being opened', async () => {
+      useLibraryStore.setState({ phase: 'loading' });
+      render(<LibraryView />);
+      expect(screen.getByRole('status')).toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
+    });
+
+    it('with a job list of imports and captures: running, finished with warnings, failed', async () => {
+      await show();
+      act(() => {
+        const { addJob } = useLibraryStore.getState();
+        addJob({ id: 'one', kind: 'capture', rollName: 'Summer', fraction: 0.4, state: 'running' });
+        addJob({
+          id: 'two',
+          kind: 'capture',
+          rollName: 'Winter',
+          fraction: 1,
+          state: 'error',
+          message: 'The camera timed out.',
+        });
+        addJob({
+          id: 'three',
+          kind: 'import',
+          rollName: 'Winter',
+          fraction: 1,
+          state: 'done',
+          imported: 1,
+          skipped: [{ path: '/scans/notes.txt', reason: 'NotTiff', details: null }],
+          warnings: [{ frame_id: 'x', kind: { kind: 'high_temperature', temp_c: 71 } }],
+          importedFrames: ['x'],
+          baseIsGuess: true,
+        });
+      });
+      await screen.findByRole('list', { name: 'Background jobs' });
+      for (const summary of document.querySelectorAll('summary')) fireEvent.click(summary);
+      await expectNoA11yViolations(document.body);
     });
   });
 

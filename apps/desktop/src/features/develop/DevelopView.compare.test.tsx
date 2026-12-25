@@ -175,6 +175,7 @@ describe('Develop: compare', () => {
       expect(screen.queryByRole('img', { name: /^Reference/ })).not.toBeInTheDocument();
       expect(screen.getByRole('img', { name: 'Frame 1' })).toBeInTheDocument();
       expect(screen.getByRole('slider', { name: 'Contrast' })).toBeEnabled();
+      await expectNoA11yViolations(document.body);
     });
 
     it('says when the reference frame could not be opened', async () => {
@@ -483,6 +484,7 @@ describe('Develop: compare', () => {
       render(<DevelopView />);
       await picture('Frame 1');
       await user.click(button('Compare with'));
+      await expectNoA11yViolations(document.body);
       await user.keyboard('{Escape}');
       expect(button('Compare with')).toHaveAttribute('aria-pressed', 'false');
       expect(useUiStore.getState().view).toBe('develop');

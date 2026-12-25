@@ -84,6 +84,7 @@ describe('search, filters and tags in the Library view', () => {
       expect(await screen.findByText(/No frames match/)).toBeInTheDocument();
       expect(screen.queryAllByRole('gridcell')).toHaveLength(0);
 
+      await expectNoA11yViolations(document.body);
       await user.click(screen.getByRole('button', { name: 'Clear search' }));
       await waitFor(() => expect(cells()).toHaveLength(5));
       expect(screen.getByRole('searchbox')).toHaveValue('');

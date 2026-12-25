@@ -152,6 +152,7 @@ describe('camera steps', () => {
       await user.click(await screen.findByRole('button', { name: 'Connect light' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('The light did not answer.');
       expect(screen.getByText('Light not connected')).toBeInTheDocument();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('shows the temperature from the light readings, and warns when it is warm', async () => {
@@ -711,6 +712,7 @@ describe('camera steps', () => {
       );
       expect(await screen.findByText('The capture was cancelled.')).toBeInTheDocument();
       expect(next()).toBeEnabled();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('shows the message when the capture fails', async () => {
@@ -722,6 +724,7 @@ describe('camera steps', () => {
         ),
       );
       expect(await screen.findByRole('alert')).toHaveTextContent('The camera timed out.');
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('shows the message when the capture cannot start', async () => {
@@ -1147,6 +1150,7 @@ describe('camera steps', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(ipc.cameraPreviewFrame.mock.calls.length).toBe(asked);
       expect(ipc.cameraPreviewStop).toHaveBeenCalledTimes(1);
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     describe('light control', () => {
@@ -1621,6 +1625,7 @@ describe('camera steps', () => {
       await ready();
       expect(screen.getByText('Live view is available on macOS only for now.')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Start live view' })).not.toBeInTheDocument();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('has no accessibility violations while running', async () => {
@@ -1726,6 +1731,7 @@ describe('camera steps', () => {
       await run(user);
       expect(screen.getByText(/Fair only on even texture/)).toHaveTextContent('f/4 to f/5.6');
       expect(screen.getByText(/Aperture used: f\/5\.6\./)).toBeInTheDocument();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('saves the map without the reference as the flat reference, and clears it', async () => {
@@ -1767,6 +1773,7 @@ describe('camera steps', () => {
       await user.click(checkButton());
       expect(await screen.findByRole('alert')).toHaveTextContent('The camera did not answer.');
       expect(checkButton()).toBeEnabled();
+      await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
     });
 
     it('shows the message when the reference cannot be saved', async () => {

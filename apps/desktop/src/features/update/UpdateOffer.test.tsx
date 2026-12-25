@@ -68,6 +68,7 @@ describe('UpdateOffer', () => {
     expect(screen.getByRole('button', { name: 'Later' })).toBeDisabled();
     finish();
     await screen.findByText(/The update is installed/);
+    await expectNoA11yViolations(document.body);
   });
 
   it('says why an update was not installed and lets the user try again', async () => {
@@ -82,6 +83,7 @@ describe('UpdateOffer', () => {
     await user.click(screen.getByRole('button', { name: 'Install' }));
     await waitFor(() => expect(screen.getByText(/The update is installed/)).toBeInTheDocument());
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
   });
 
   it('puts the offer away on Later without installing', async () => {

@@ -91,6 +91,7 @@ describe('LibraryView', () => {
       expect(within(dialog).getByRole('textbox', { name: 'Library name' })).toHaveValue('Library');
 
       await user.clear(within(dialog).getByRole('textbox', { name: 'Library name' }));
+      await expectNoA11yViolations(document.body);
       await user.type(within(dialog).getByRole('textbox', { name: 'Library name' }), 'Negatives');
       await user.click(create);
 
@@ -109,6 +110,7 @@ describe('LibraryView', () => {
       const dialog = await screen.findByRole('dialog');
       await user.click(within(dialog).getByRole('button', { name: 'Choose folder…' }));
       expect(await within(dialog).findByRole('alert')).toHaveTextContent('not empty');
+      await expectNoA11yViolations(document.body);
       expect(within(dialog).getByRole('button', { name: 'Create library' })).toBeDisabled();
 
       state.folder = { exists: true, is_empty: false, has_library: true };
@@ -139,6 +141,7 @@ describe('LibraryView', () => {
         'Disk is write-protected.',
       );
       expect(within(dialog).getByRole('button', { name: 'Create library' })).toBeEnabled();
+      await expectNoA11yViolations(document.body);
     });
 
     it('cannot be dismissed with Escape', async () => {
@@ -247,6 +250,7 @@ describe('LibraryView', () => {
         'ISO must be a whole number above 0.',
       );
       expect(ipc.rollCreate).not.toHaveBeenCalled();
+      await expectNoA11yViolations(document.body);
 
       await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'X');
       await user.clear(within(dialog).getByRole('textbox', { name: 'Box ISO' }));
@@ -257,6 +261,7 @@ describe('LibraryView', () => {
       await user.click(within(dialog).getByRole('button', { name: 'Save' }));
       expect(await within(dialog).findByRole('alert')).toHaveTextContent('Dates are written as');
       expect(screen.getByRole('dialog')).toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
     });
 
     it('suggests the film and camera of earlier rolls', async () => {
@@ -359,6 +364,7 @@ describe('LibraryView', () => {
       expect(
         await screen.findByText(/1 file could not be removed: a\/scan\.tif/),
       ).toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
     });
   });
 
@@ -646,6 +652,7 @@ describe('LibraryView', () => {
       expect(within(jobs).getByText('Done')).toBeInTheDocument();
       expect(within(jobs).getByText('2 frames imported, 1 file skipped')).toBeInTheDocument();
       await user.click(within(jobs).getByText('Skipped files'));
+      await expectNoA11yViolations(document.body);
       expect(within(jobs).getByText('/scans/notes.txt: not a TIFF file')).toBeInTheDocument();
       // The roll's base is a guess, and the result says where to pick it.
       expect(within(jobs).getByText(/film base of this roll is a guess/)).toBeInTheDocument();
@@ -747,6 +754,7 @@ describe('LibraryView', () => {
       expect(
         await screen.findByText('The import could not start: The roll does not exist.'),
       ).toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
       await user.click(screen.getByRole('button', { name: 'Dismiss' }));
       expect(screen.queryByText(/could not start/)).not.toBeInTheDocument();
 
@@ -766,6 +774,7 @@ describe('LibraryView', () => {
       );
       expect(await screen.findByText('Failed')).toBeInTheDocument();
       expect(screen.getByText('The disk is full.')).toBeInTheDocument();
+      await expectNoA11yViolations(document.body);
     });
   });
 
@@ -889,6 +898,7 @@ describe('LibraryView', () => {
       for (const name of ['Edit roll', 'Delete roll', 'Import TIFF files…']) {
         expect(screen.getByRole('button', { name })).toBeDisabled();
       }
+      await expectNoA11yViolations(document.body);
     });
   });
 

@@ -227,6 +227,7 @@ describe('FrameGrid', () => {
     renderGrid('No frames here yet.');
     expect(await screen.findByText('No frames here yet.')).toBeInTheDocument();
     expect(screen.queryByRole('grid')).not.toBeInTheDocument();
+    await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
   });
 
   it('lays out in columns when frames arrive in a grid that started empty', async () => {
@@ -250,6 +251,7 @@ describe('FrameGrid', () => {
     ipc.frameList.mockRejectedValueOnce(new Error('database is busy'));
     renderGrid();
     expect(await screen.findByRole('alert')).toHaveTextContent('database is busy');
+    await expectNoA11yViolations(document.body.firstElementChild as HTMLElement);
   });
 
   it('shows the focus on a frame that is still loading', async () => {

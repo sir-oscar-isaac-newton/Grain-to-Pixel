@@ -114,6 +114,7 @@ describe('verifying the library from Settings', () => {
         await screen.findByText(/The check was cancelled; nothing was recorded/),
       ).toBeVisible();
       expect(verifyButton()).toBeEnabled();
+      await expectNoA11yViolations(document.body);
     });
 
     it('keeps showing the check when Settings is left and opened again', async () => {

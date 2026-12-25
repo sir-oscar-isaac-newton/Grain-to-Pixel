@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
 import { useAnnouncements } from '../../shared/announce/announce';
-import { mockLayout } from '../../test-support';
+import { expectNoA11yViolations, mockLayout } from '../../test-support';
 import { ipc, libraryDetails, makeFrames, makeRoll, resetFake, state } from '../library/fake-ipc';
 import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { resetThumbnails } from '../library/thumbnails';
@@ -265,6 +265,14 @@ describe('Develop view accessibility (Q-04)', () => {
     await waitFor(() =>
       expect(document.querySelector('[class*="guide"]')).toHaveAttribute('data-keep-colours'),
     );
+  });
+
+  it('has no violations while the frame is being opened', async () => {
+    ipc.developOpen.mockImplementationOnce(() => new Promise(() => {}));
+    openLibrary();
+    render(<DevelopView />);
+    expect(await screen.findByText(/Opening/)).toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
   });
 
   it('groups its top buttons without the toolbar pattern', async () => {

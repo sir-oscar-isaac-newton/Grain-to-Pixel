@@ -79,7 +79,7 @@ jobs:
 
       # Builds, signs the updater packages, uploads the installers and merges this platform into
       # latest.json. The release stays a draft; a tag with a hyphen (v0.1.0-rc.1) is a prerelease.
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # action-v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

@@ -201,7 +201,7 @@ The reading above is of 0.17.0, the version the app runs. What changed up to 0.2
 
 ### The probe
 
-`tools/spikes/nkscan-probe` (outside the workspace, see its README) prints the framing mechanism, the frame table and the column addresses, scans frames as found and moved, and measures how far the picture moved. One run of `all` does everything below, reuses the first scan's exposure, and goes on when a moved scan is refused. It has not been run on the scanner.
+`tools/spikes/nkscan-probe` (outside the workspace, see its README) prints the framing mechanism, the frame table and the column addresses, scans frames as found and moved, and measures how far the picture moved. One run of `all` does everything below, reuses the first scan's exposure, and goes on when a moved scan is refused. `precision` makes small moves and prints next to each the move that the perforation readings predict.
 
 Hardware checklist for R-06 (Windows with WinUSB; a roll loaded that can be spared):
 
@@ -211,8 +211,37 @@ Hardware checklist for R-06 (Windows with WinUSB; a roll loaded that can be spar
 
 | Scan | Expected | Result |
 |---|---|---|
-| Middle frame, +400 addresses (towards the end of the film) | the picture moves by 400 | |
-| Middle frame, -400 | the picture moves by -400 | |
-| Middle frame, half a frame (about +2980) | the picture moves by the same; no black lines at the end | |
-| Middle frame, as found again | 0: the measured table was put back | |
-| Frame 1, -400 | may be refused: "no perforation reading of the last pass is at or before" | |
+| Middle frame, +400 addresses (towards the end of the film) | the picture moves by 400 | moved by 340 |
+| Middle frame, -400 | the picture moves by -400 | moved by -444 |
+| Middle frame, half a frame (+2979) | the picture moves by the same; no black lines at the end | moved by 2908; no black lines |
+| Middle frame, as found again | 0: the measured table was put back | 0 |
+| Frame 1, -400 | may be refused: "no perforation reading of the last pass is at or before" | not tried: the probe stopped it, because frame 1 starts at 322 and -400 is before address 0 |
+| Frame 1, -300 (`precision`, top 336 to 36) | the same | refused by nkscan with that message; the first reading is at 42 |
+
+### Result (2026-12-26, Windows 10, WinUSB, nkscan 0.22.0, a strip of 6 frames in the SA-21 jumpered as SA-30)
+
+**A frame can be scanned at a position of our choosing.** The mechanism is `Perforation`, as expected. Every moved scan that reached the scanner came back complete, without black lines and with the focus as before (213 to 219), and a scan of the frame as found afterwards was in its old place.
+
+**The picture lands a little early, never late.** All nine moves, in addresses (4000 per inch, 157 per mm):
+
+| Asked | Measured | Off | Predicted from the readings |
+|---|---|---|---|
+| +2979 | +2908 | -71 | |
+| +400 | +340 | -60 | |
+| -400 | -444 | -44 | |
+| +200 | +132 | -68 | +112 |
+| +100 | +88 | -12 | +70 |
+| +50 | +48 | -2 | +28 |
+| -50 | -80 | -30 | -84 |
+| -100 | -116 | -16 | -126 |
+| -200 | -268 | -68 | -224 |
+
+- The error is 2 to 71 addresses, at most 0.45 mm. The scans are at 1000 dpi, so one measured line is 4 addresses.
+- **Part of the cause is nkscan's rounding:** `record_at` takes the last perforation reading at or before the top. The readings are mostly 42 addresses apart (up to 126, and some run backwards by up to 56), so the frame starts at or before the place asked for.
+- **It is not the whole cause.** The last column is the move if only that rounding counted. It is within 20 addresses for five of the six moves and 44 off for the sixth, so the exact error cannot be worked out beforehand.
+- **What H-13 can do:** ask for a top about 35 addresses later, which would put these nine moves within about 36 addresses (0.23 mm) on either side. The frame rectangle is 5959 addresses long and a 36 mm picture 5669, so about 145 (0.9 mm) are spare on each side. This correction has not been tried on the scanner.
+- **The start of the film is a limit.** Nothing can start before the first reading (address 42, 0.27 mm into the range). nkscan refuses it with a clear error and the scanner is not touched.
+- **Finding the frames again moves them a little:** two discoveries of the same strip put a frame up to 28 addresses (0.18 mm) apart. A stored grid should therefore be used with the discovery it was made on, or allow for that.
+- **Thumbnail to address:** 862 and 863 columns for 6 frames, 143 or 144 columns a frame, steps of 0 to 126 addresses. `column_addresses` is needed; an even pitch is not exact.
+
+Not tested: positions far into a long roll, a moved frame at 4000 dpi or with infrared, and macOS.

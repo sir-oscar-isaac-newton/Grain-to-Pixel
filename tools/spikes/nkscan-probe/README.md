@@ -14,6 +14,7 @@ cargo run --release -- all                       # everything the research note 
 cargo run --release -- all 12                    # the same, on frame 12 instead of the middle one
 cargo run --release -- table                     # only what nkscan finds, and the thumbnail column addresses
 cargo run --release -- shift 2 400               # frame 2 as found, and again moved by 400 addresses
+cargo run --release -- precision                 # small moves, next to what the perforation readings predict
 cargo test --release                             # the measuring code, without the scanner
 ```
 

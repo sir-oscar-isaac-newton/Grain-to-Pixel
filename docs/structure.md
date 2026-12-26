@@ -31,7 +31,7 @@ grain-to-pixel/
 ├─ crates/                   Rust libraries (UI-agnostic)
 │  ├─ gtp-core/              domain types: Frame, Roll, Recipe, errors
 │  ├─ gtp-io/                16-bit TIFF / RAW / ICC / sidecars
-│  ├─ gtp-ingest/            file import, Coolscan LS-50 (RGB+IR) via nkscan
+│  ├─ gtp-ingest/            file import, Coolscan LS-50 (RGB+IR) via the nkscan library
 │  ├─ gtp-capture/           Scanlight V4 control + camera tether, R/G/B capture sequence
 │  ├─ gtp-negative/          frame detect, film-base measure, inversion, unlit carrier, clear scanner light
 │  ├─ gtp-edit/              colour, tone, geometry, IR dust removal

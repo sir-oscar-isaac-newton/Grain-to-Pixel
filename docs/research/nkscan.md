@@ -50,6 +50,8 @@ Hardware: LS-50 with coolscan-mods firmware and an SA-21 jumpered as SA-30 (whol
 
 ## The adapter (H-02)
 
+> Replaced by the library adapter of H-27 (last section). This section and the timing notes stay as the record of the command line; the code is in the history at [`4f02b1f`](https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/blob/4f02b1ff2bc631dee1bc93e353d4cbd608647f27/crates/gtp-ingest/src/nkscan.rs).
+
 `gtp-ingest::NkscanSource` runs the pinned CLI (`nkscan 0.17.0`; any other version is refused as
 `ScannerUnavailable`) and reads what it writes. The choices follow the spike:
 
@@ -245,3 +247,38 @@ Hardware checklist for R-06 (Windows with WinUSB; a roll loaded that can be spar
 - **Thumbnail to address:** 862 and 863 columns for 6 frames, 143 or 144 columns a frame, steps of 0 to 126 addresses. `column_addresses` is needed; an even pitch is not exact.
 
 Not tested: positions far into a long roll, a moved frame at 4000 dpi or with infrared, and macOS.
+
+## The library adapter (H-27)
+
+`gtp-ingest::CoolscanSource` drives the scanner with the `nkscan` crate 0.22.0 ([ADR 0032](../../decisions/0032-nkscan-as-a-library.md)). How it behaves is in the [specification](../specification.md) (section 6, "Scanner abstraction"); this is what was found while building it.
+
+- **Exposure is unchanged from 0.17.0.** Both versions assume a colour negative unless told otherwise and meter it by the same rules. The film base density comes off the thumbnail in both.
+- **The picture is written as the command line wrote it:** red, green and blue by channel name, not by position, the empty columns at the end of a pass cut off, nothing rotated.
+- **A change of film is reported once,** to the next command of any program. The measured frames are therefore kept only when a job has checked that they still fit.
+- **The library's own time limits are long** (a scan pass 30 minutes, a stage move 3 minutes), so the adapter has its own: 60 seconds of silence during a picture, 240 seconds otherwise. On Windows the library says that a time limit cannot always be enforced.
+- **Multisampling works on the LS-50 without new firmware,** according to the library (its notes name firmware 1.02 and 2.04). The unit does not announce it, and reads infrared again on every reading. Firmware 2.05 of coolscan-mods only makes the scanner announce it, for other programs. Its users report a stall in Nikon Scan with multisampling and ICE together ([issue 20](https://github.com/kosma/coolscan-mods/issues/20)).
+
+### Hardware checklist for H-27
+
+Windows, with the WinUSB driver, the film loaded, and the app and other scanning programs closed. `$scan` stands for `cargo run --release -p gtp-ingest --example coolscan_roll --`.
+
+- [ ] `$scan list` shows the LS-50
+- [ ] `$scan preview` gives the right number of frames
+- [ ] `$scan compare 2 2000`, with `GTP_NKSCAN` naming the 0.17.0 program: same way round, the sizes and the means of the two scans agree
+- [ ] `$scan scan 1 3 2000`: three frames with infrared, all with the exposure of the first
+- [ ] `$scan scan 2 2 --cancel-after 60`: the scan stops, and the short new scan after it works without switching the scanner off
+- [ ] `$scan scan 3 3 --top 3=<address>`, about 300 more than the top the preview prints for frame 3: the frame scans at 4000 dpi with infrared, and the picture is where it was asked for (compare with frame 3 as found; `--out <folder>` writes both)
+- [ ] `$scan samples 2`: 2x has less noise than 1x in every channel, and the infrared is as good
+- [ ] In the app: a roll preview and a scan of two frames; the pictures look as before
+- [ ] In the app: a scan with the film taken out, and one with the cable unplugged half-way, each give a clear message, and the app stays usable
+- [ ] The film sat normally afterwards, and nothing sounded wrong
+
+On the Mac (no driver needed):
+
+- [ ] In the app: a roll preview and a scan of two frames with infrared
+
+| What | Result |
+|---|---|
+| Time for a frame at 4000 dpi with infrared, 1x and 2x | |
+| Noise, 1x and 2x | |
+| Where the moved frame landed | |

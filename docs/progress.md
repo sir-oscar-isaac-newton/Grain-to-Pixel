@@ -668,9 +668,9 @@
       "number": 199,
       "title": "Spike - scan at a custom frame position with nkscan",
       "branch": "feat/issue-199-frame-position-run",
-      "status": "in_progress",
-      "pr": null,
-      "commit": null
+      "status": "completed",
+      "pr": 452,
+      "commit": "56a8544"
     },
     {
       "id": "H-07",
@@ -1364,6 +1364,15 @@
       "status": "completed",
       "pr": 448,
       "commit": "4c9b18d"
+    },
+    {
+      "id": "H-27",
+      "number": 453,
+      "title": "Drive the scanner with the nkscan library",
+      "branch": "feat/issue-453-nkscan-library",
+      "status": "in_progress",
+      "pr": null,
+      "commit": null
     }
   ]
 }

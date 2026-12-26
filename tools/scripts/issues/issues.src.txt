@@ -2033,7 +2033,7 @@ milestone: M4
 type: feature
 size: M
 estimate: 1d
-deps: H-12, H-03, R-06
+deps: H-12, H-03, R-06, H-27
 adr: no
 spec: specification section 6
 desc: Before a roll is scanned, show the preview of the whole roll as a contact sheet, let the user move the frame grid when the detected frames are off, and choose which frames to scan. The grid is kept with the roll so that a resumed scan uses the same one.
@@ -3627,6 +3627,35 @@ ROUTES: one command to copy a roll's flat field to another. To be approved by th
 MIGRATIONS: none expected.
 TESTS: as in ac.
 NOTES: asked for by the owner on 2026-11-23 with the guided import. Out of scope: a library of flat fields per set-up.
+
+## H-27
+title: Drive the scanner with the nkscan library
+milestone: M4
+type: feature
+size: M
+estimate: 1d
+deps: R-06
+needs: hw
+adr: no
+spec: specification sections 6 (scanner) and 9; ADR 0032; docs/research/nkscan.md
+desc: The app scans through a separate nkscan 0.17.0 program that the user has to install. Replace it with the nkscan library inside the app, so that nothing has to be installed, a cancel stops cleanly, and a frame can be scanned at a chosen position.
+ac:
+- Listing scanners, the roll preview and the roll scan work through the nkscan crate, pinned to 0.22.0 without its cli feature; nobody installs nkscan
+- Stored scans keep today's format: linear 16-bit RGB with separate infrared, the same way round and the same size
+- Exposure works as today (locked or per frame), and each finished frame is stored before the next one starts
+- A cancel ends a scan or a preview at a safe point, and the next scan works without switching the scanner off and on
+- A lost connection, missing film, the wrong driver or a scanner that stops answering gives a clear message, and the app does not hang
+- The scanner code takes an optional position per frame, with the correction for the early landing that R-06 measured; a position before the first perforation reading is refused with a clear error. No new screen: that is H-13
+- The workspace moves to Rust 1.101, and all checks pass on Windows and macOS
+- Tests use a simulated scanner, for listing, previews, scans, cancels, errors, time limits and positions; the third-party notices, the specification and the user guide are updated
+- The owner runs a checklist on the LS-50 (preview, several frames with infrared, a cancel followed by a new scan, a moved frame at 4000 dpi with infrared) and repeats the preview and a short scan on the Mac
+- When that checklist has passed, the code that runs the nkscan program is removed in the same pull request
+tech:
+FILES: crates/gtp-ingest (nkscan.rs, scanner.rs, the fake nkscan example and its tests), crates/gtp-app/src/hardware.rs, rust-toolchain.toml, Cargo.toml, docs/third-party-licenses.txt, docs/specification.md, docs/user-guide.md, docs/research/nkscan.md.
+ROUTES: none expected.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-26, with the removal of the old code; it stays in the history of the repository (crates/gtp-ingest/src/nkscan.rs at 4f02b1f). New crates: nkscan, nusb, fearless_simd and a way to wait for the async API. Out of scope: the movable grid (H-13), the dust cleaner of nkscan and new scan settings.
 
 ## U-35
 title: Guided import: the step guide and the Roll page

@@ -126,7 +126,7 @@ impl Unit for LibraryUnit {
     fn check_settings(&mut self, settings: &Settings) -> Result<(), Fault> {
         self.recipe(settings)
             .supported(self.session.capabilities())
-            .map_err(fault)
+            .map_err(refusal)
     }
 
     fn resume(&mut self, kept: &[u8]) -> Result<Option<Roll>, Fault> {
@@ -226,7 +226,7 @@ impl Unit for LibraryUnit {
         match block_on(self.session.eject()) {
             // An empty gate is what an eject is for
             Err(Error::Media(Intervention::NoMedium)) => Ok(true),
-            other => other.map_err(fault),
+            other => other.map_err(refusal),
         }
     }
 
@@ -356,9 +356,18 @@ fn fault(error: Error) -> Fault {
         Error::Media(Intervention::NoMedium | Intervention::NothingToLoad) => Fault::NoFilm(said),
         Error::Media(_) => Fault::Media(said),
         Error::NotFound => Fault::NotFound(said),
-        Error::Unsupported { .. } => Fault::Refused(said),
         Error::Cancelled => Fault::Cancelled,
-        Error::Device(_) => Fault::Device(said),
+        // The library also says unsupported of a unit that misbehaves; see [`refusal`]
+        Error::Unsupported { .. } | Error::Device(_) => Fault::Device(said),
+    }
+}
+
+/// As [`fault`], for checking the settings and ejecting, where unsupported means that the unit does
+/// not offer what was asked.
+fn refusal(error: Error) -> Fault {
+    match error {
+        Error::Unsupported { .. } => Fault::Refused(error.to_string()),
+        other => fault(other),
     }
 }
 
@@ -499,19 +508,27 @@ mod tests {
             Fault::Media(_)
         ));
         assert!(matches!(fault(Error::NotFound), Fault::NotFound(_)));
-        let unsupported = Error::Unsupported {
-            op: "multisampling",
-            reason: String::new(),
-        };
-        assert_eq!(
-            fault(unsupported),
-            Fault::Refused("multisampling is not supported".into())
-        );
         assert_eq!(fault(Error::Cancelled), Fault::Cancelled);
         let rejected = SenseFault::Rejected(Refusal::BadCdbField, None);
         assert!(matches!(
             fault(Error::Device(Box::new(rejected))),
             Fault::Device(_)
+        ));
+    }
+
+    #[test]
+    fn unsupported_is_a_refusal_only_where_something_was_asked_for() {
+        let unsupported = || Error::Unsupported {
+            op: "multisampling",
+            reason: String::new(),
+        };
+        let said = || "multisampling is not supported".to_owned();
+        assert_eq!(fault(unsupported()), Fault::Device(said()));
+        assert_eq!(refusal(unsupported()), Fault::Refused(said()));
+        // Anything else is the same fault at every call
+        assert!(matches!(
+            refusal(Error::Busy(Contention::Busy)),
+            Fault::Busy(_)
         ));
     }
 

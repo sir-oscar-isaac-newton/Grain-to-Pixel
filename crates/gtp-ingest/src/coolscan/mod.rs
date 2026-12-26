@@ -25,10 +25,10 @@ use crate::scanner::{
 };
 use unit::{Area, Arrived, Bus, Fault, PassKind, Roll, Settings, Unit};
 
-/// How long the unit may be silent while picture data is arriving.
+/// How long the unit may be silent while the data of a scan pass is still to come.
 const DATA_LIMIT: Duration = Duration::from_secs(60);
 /// How long it may take over a step that moves the mechanism or measures: opening, loading,
-/// staging, starting the thumbnail, focusing, between metering and scanning, closing.
+/// staging, starting the thumbnail, focusing, metering, between metering and scanning, closing.
 const STEP_LIMIT: Duration = Duration::from_secs(240);
 /// How far past the asked-for top a moved frame is scanned, in scanner addresses. R-06 measured
 /// landings 2 to 71 addresses early and never late; this is between the two and is not yet
@@ -110,7 +110,7 @@ impl Drop for Held {
 enum News<T> {
     /// A step that may take long has started, or is still going on.
     Step(&'static str),
-    /// Picture data arrived; `more` of the pass is still to come.
+    /// Picture data arrived; `more` says that more of a scan pass is still to come.
     Data {
         doing: &'static str,
         more: bool,
@@ -131,6 +131,9 @@ struct Worker<T> {
     answers: Receiver<bool>,
     /// The caller no longer listens, so the job stops at the next safe point.
     abandoned: bool,
+    /// The frames kept before this job. The unit reports a change of film only once, to whoever asks
+    /// next, so they go back only when this job has seen them fit; a job that ends sooner drops them.
+    earlier: Option<(String, Vec<u8>)>,
 }
 
 fn cancelled() -> AppError {
@@ -306,6 +309,7 @@ impl<T> Worker<T> {
         work: impl FnOnce(&mut Self, &mut dyn Unit) -> Result<R, AppError>,
     ) -> Result<R, AppError> {
         self.step("opening the scanner")?;
+        self.earlier = lock(&self.shared.kept).take();
         let opened = {
             let _probing = lock(&self.shared.probe);
             self.shared.bus.open(device)
@@ -349,25 +353,20 @@ impl<T> Worker<T> {
         self.lift(staged)
     }
 
-    /// The frames of the roll: the kept ones while the film is the same, else measured anew.
-    fn roll(&mut self, unit: &mut dyn Unit, device: &str) -> Result<Roll, AppError> {
+    /// The frames of the roll: the kept ones while the film is the same, else measured anew. The
+    /// flag says that frames were kept for this unit and no longer fit the film in it.
+    fn roll(&mut self, unit: &mut dyn Unit, device: &str) -> Result<(Roll, bool), AppError> {
         self.step("measuring the frames")?;
-        let kept = lock(&self.shared.kept)
-            .as_ref()
-            .filter(|(id, _)| id == device)
-            .map(|(_, bytes)| bytes.clone());
-        if let Some(bytes) = kept {
-            match unit.resume(&bytes) {
-                Ok(Some(roll)) => return Ok(self.found(roll)),
-                Ok(None) => {}
-                Err(fault) => {
-                    self.shared.forget();
-                    return self.lift(Err(fault));
-                }
+        let kept = self.earlier.take().filter(|(id, _)| id == device);
+        let had_kept = kept.is_some();
+        if let Some(kept) = kept {
+            let resumed = unit.resume(&kept.1);
+            if let Some(roll) = self.lift(resumed)? {
+                *lock(&self.shared.kept) = Some(kept);
+                return Ok((self.found(roll), false));
             }
             self.step("measuring the frames")?;
         }
-        self.shared.forget();
         let measured = unit.discover(&mut || {
             self.tell(News::Step("measuring the frames"));
             self.flow()
@@ -376,7 +375,7 @@ impl<T> Worker<T> {
         if let Some(bytes) = roll.kept.as_ref().filter(|_| !roll.frames.is_empty()) {
             *lock(&self.shared.kept) = Some((device.to_owned(), bytes.clone()));
         }
-        Ok(self.found(roll))
+        Ok((self.found(roll), had_kept))
     }
 
     fn found(&self, roll: Roll) -> Roll {
@@ -390,7 +389,15 @@ impl<T> Worker<T> {
         unit: &mut dyn Unit,
         p: &ScanParams,
         found: &[Area],
+        film_changed: bool,
     ) -> Result<Vec<(u32, Area)>, AppError> {
+        // The frames were moved on a picture of the other film
+        if film_changed && !p.positions.is_empty() {
+            return Err(invalid(
+                "The film has changed since the frames were moved. Preview the roll again, then move them.",
+                "the kept frames did not resume",
+            ));
+        }
         let mut plan = Vec::new();
         for number in p.frames.clone() {
             let Some(area) = found.get(number as usize - 1) else {
@@ -456,8 +463,8 @@ fn scan_frames(
         let supported = unit.check_settings(&settings);
         worker.lift(supported)?;
         worker.ready_film(unit)?;
-        let roll = worker.roll(unit, &p.device_id)?;
-        let plan = worker.plan(unit, p, &roll.frames)?;
+        let (roll, film_changed) = worker.roll(unit, &p.device_id)?;
+        let plan = worker.plan(unit, p, &roll.frames, film_changed)?;
         let count = plan.len() as f32;
         let mut locked = None;
         for (done, (number, area)) in plan.into_iter().enumerate() {
@@ -472,7 +479,9 @@ fn scan_frames(
                         PassKind::Metering(_) => "metering",
                         PassKind::Scan => "scanning",
                     },
-                    more: arrived.done < arrived.total,
+                    // A metering pass may end short of its total, so only a scan pass is
+                    // held to its data
+                    more: arrived.pass == PassKind::Scan && arrived.done < arrived.total,
                     share: (done as f32 + frame_share(arrived)) / count,
                 });
                 worker.flow()
@@ -517,7 +526,7 @@ fn scan_frames(
 fn preview_roll(worker: &mut Worker<RollPreview>, device: &str) -> Result<RollPreview, AppError> {
     worker.with_unit(device, |worker, unit| {
         worker.ready_film(unit)?;
-        let roll = worker.roll(unit, device)?;
+        let (roll, _) = worker.roll(unit, device)?;
         let frame_count = u32::try_from(roll.frames.len()).unwrap_or(u32::MAX);
         if frame_count == 0 {
             return Err(scan_failed(
@@ -595,16 +604,18 @@ impl CoolscanSource {
             &CancelToken::default(),
             move |worker| {
                 worker.with_unit(&device, |worker, unit| {
-                    worker.shared.forget();
                     worker.step("ejecting")?;
-                    let ejected = unit.eject();
-                    if worker.lift(ejected)? {
-                        Ok(())
-                    } else {
+                    let no_eject = |said: String| {
                         Err(invalid(
                             "This film adapter cannot eject. Take the film out by hand.",
-                            "the unit has no eject",
+                            said,
                         ))
+                    };
+                    match unit.eject() {
+                        Ok(true) => Ok(()),
+                        Ok(false) => no_eject("the unit has no eject".into()),
+                        Err(Fault::Refused(said)) => no_eject(said),
+                        Err(fault) => worker.lift(Err(fault)),
                     }
                 })
             },
@@ -641,6 +652,7 @@ impl CoolscanSource {
             news: news_tx,
             answers,
             abandoned: false,
+            earlier: None,
         };
         std::thread::Builder::new()
             .name("scanner".into())

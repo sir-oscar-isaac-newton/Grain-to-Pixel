@@ -1,5 +1,5 @@
-//! A simulated scanner behind the traits of [`super::unit`]. It writes down every call, and a test
-//! can make any of them fail, hang, panic or set a cancel.
+//! A simulated scanner behind the traits of [`super::unit`]. It writes down every call and every
+//! pass that ran to its end, and a test can make any of them fail, hang, panic or set a cancel.
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;
@@ -124,6 +124,11 @@ impl Sim {
         self.state().rules.push((point, nth, act));
     }
 
+    /// How often a job has passed `point`.
+    pub fn passed(&self, point: Point) -> usize {
+        self.state().seen.get(&point).copied().unwrap_or(0)
+    }
+
     /// How many calls in the log start with `prefix`.
     pub fn count(&self, prefix: &str) -> usize {
         self.state()
@@ -216,6 +221,11 @@ impl SimUnit {
         arrive(50)?;
         self.0.at(during)?;
         arrive(100)?;
+        // Written only where the progress callback let the last of the data through
+        self.0.note(match pass {
+            PassKind::Metering(_) => "ran metering",
+            PassKind::Scan => "ran scanning",
+        });
         self.0.at(after)
     }
 }
@@ -267,6 +277,7 @@ impl Unit for SimUnit {
         arrive()?;
         self.0.at(Point::Discover)?;
         arrive()?;
+        self.0.note("ran discovery");
         let film = self.0.state().film;
         Ok(self.0.roll(Some(vec![film])))
     }

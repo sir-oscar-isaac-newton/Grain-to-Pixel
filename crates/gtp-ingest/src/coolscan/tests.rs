@@ -240,6 +240,23 @@ fn an_eject_or_film_trouble_forgets_the_measured_frames() {
 }
 
 #[test]
+fn frames_are_not_reused_after_a_job_that_did_not_check_them() {
+    // The job that is cancelled here may be the only one the unit told about a new film
+    for point in [Point::Open, Point::Film, Point::Stage, Point::Resume] {
+        let sim = Sim::new();
+        let source = source(&sim);
+        preview(&source).unwrap();
+        let lost = Act::Fail(Fault::Lost("unplugged".into()));
+        sim.on(point, sim.passed(point) + 1, lost);
+        assert!(scan(&source, &params(1..=1)).result.is_err(), "{point:?}");
+        let before = sim.count("resume");
+        scan(&source, &params(1..=1)).result.unwrap();
+        assert_eq!(sim.count("resume"), before, "{point:?}");
+        assert_eq!(sim.count("discover"), 2, "{point:?}");
+    }
+}
+
+#[test]
 fn an_adapter_that_cannot_eject_says_so() {
     let sim = Sim::new();
     sim.state().ejects = false;
@@ -347,14 +364,16 @@ fn an_error_of_on_frame_stops_the_scan_and_is_returned() {
 
 #[test]
 fn a_cancel_stops_at_a_safe_point_and_the_next_scan_works() {
-    for (point, stored) in [
-        (Point::Open, 0),
-        (Point::Stage, 0),
-        (Point::Discover, 0),
-        (Point::Focus, 0),
-        (Point::Metering, 0),
-        (Point::Scanning, 0),
-        (Point::Scanned, 0),
+    // Where the cancel arrives while a pass runs, the progress callback has to end that pass: the
+    // checks after it would give the same error, only much later on the unit
+    for (point, cut_short) in [
+        (Point::Open, None),
+        (Point::Stage, None),
+        (Point::Discover, Some("ran discovery")),
+        (Point::Focus, None),
+        (Point::Metering, Some("ran metering")),
+        (Point::Scanning, Some("ran scanning")),
+        (Point::Scanned, None),
     ] {
         let sim = Sim::new();
         let source = source(&sim);
@@ -362,7 +381,10 @@ fn a_cancel_stops_at_a_safe_point_and_the_next_scan_works() {
         sim.on(point, 1, Act::Cancel(token.clone()));
         let run = scan_with(&source, &params(1..=3), &token);
         assert_eq!(run.code(), ErrorCode::Cancelled, "{point:?}");
-        assert_eq!(run.frames.len(), stored, "{point:?}");
+        assert!(run.frames.is_empty(), "{point:?}");
+        if let Some(pass) = cut_short {
+            assert_eq!(sim.count(pass), 0, "{point:?}");
+        }
         assert_eq!(
             sim.count("close"),
             1,
@@ -372,6 +394,9 @@ fn a_cancel_stops_at_a_safe_point_and_the_next_scan_works() {
         let again = scan(&source, &params(1..=2));
         again.result.as_ref().unwrap();
         assert_eq!(again.numbers(), [1, 2], "{point:?}");
+        if point == Point::Discover {
+            assert_eq!((sim.count("discover"), sim.count("resume")), (2, 0));
+        }
     }
 }
 
@@ -405,11 +430,14 @@ fn a_cancelled_preview_says_so() {
     let err = source.preview(DEVICE, &token).unwrap_err();
     assert_eq!(err.code, ErrorCode::Cancelled);
     assert_eq!(err.message, "The preview was cancelled.");
+    assert_eq!(sim.count("ran discovery"), 0);
     assert_eq!(
         source.preview(DEVICE, &token).unwrap_err().message,
         "The preview was cancelled."
     );
     assert_eq!(preview(&source).unwrap().frame_count, 6);
+    // Nothing was kept of the cancelled one
+    assert_eq!((sim.count("discover"), sim.count("resume")), (2, 0));
 }
 
 #[test]
@@ -550,6 +578,11 @@ fn stall(sim: &Sim, point: Point) -> Sender<()> {
 
 /// The error names the step and the limit that passed, and the unit is free again once it answers.
 fn gives_up(data: Duration, step: Duration, point: Point, doing: &str) {
+    // The shorter of the two limits is the one a case expects to pass
+    gives_up_after(data, step, data.min(step), point, doing);
+}
+
+fn gives_up_after(data: Duration, step: Duration, passed: Duration, point: Point, doing: &str) {
     let sim = Sim::new();
     if point == Point::Load {
         sim.state().loaded = false;
@@ -576,7 +609,10 @@ fn gives_up(data: Duration, step: Duration, point: Point, doing: &str) {
     );
     assert_eq!(
         err.details,
-        Some(format!("no news for 0.3 s while {doing}")),
+        Some(format!(
+            "no news for {:.1} s while {doing}",
+            passed.as_secs_f32()
+        )),
         "{point:?}"
     );
     assert!(started.elapsed() < LONG / 2, "{point:?}");
@@ -595,6 +631,7 @@ fn a_step_that_never_ends_passes_the_step_limit() {
         (Point::Resume, "measuring the frames"),
         (Point::Perforations, "reading the perforations"),
         (Point::Focus, "focusing"),
+        (Point::Metering, "metering"),
         (Point::Metered, "metering"),
         (Point::Scanned, "scanning"),
         (Point::Close, "closing the scanner"),
@@ -605,9 +642,14 @@ fn a_step_that_never_ends_passes_the_step_limit() {
 }
 
 #[test]
-fn silence_while_data_arrives_passes_the_data_limit() {
-    gives_up(SHORT, LONG, Point::Metering, "metering");
+fn silence_while_scan_data_arrives_passes_the_data_limit() {
     gives_up(SHORT, LONG, Point::Scanning, "scanning");
+}
+
+#[test]
+fn a_metering_pass_has_the_step_limit_even_while_its_data_arrives() {
+    let step = SHORT * 2;
+    gives_up_after(SHORT, step, step, Point::Metering, "metering");
 }
 
 #[test]
@@ -724,6 +766,53 @@ fn a_position_out_of_reach_is_refused_before_any_frame_is_scanned() {
     let run = scan(&source(&sim), &moved_to(1..=1, &[(1, 2_000)]));
     assert_eq!(run.code(), ErrorCode::ScanFailed);
     assert_eq!(sim.count("focus"), 0);
+}
+
+#[test]
+fn moved_frames_are_refused_when_the_film_has_changed() {
+    // A position where the frame was found is refused too: it was found on the other film
+    for asked in [8_000, found(1).top] {
+        let sim = Sim::new();
+        let source = source(&sim);
+        preview(&source).unwrap();
+        sim.state().film = 2;
+        let p = moved_to(1..=3, &[(2, asked)]);
+        let run = scan(&source, &p);
+        assert_eq!(run.code(), ErrorCode::InvalidInput, "{asked}");
+        assert!(
+            run.error().message.contains("Preview the roll again"),
+            "{}",
+            run.error().message
+        );
+        assert_eq!(
+            (sim.count("focus"), sim.count("perforations")),
+            (0, 0),
+            "{asked}"
+        );
+
+        // The new film's frames were kept, so the preview asked for does not measure again
+        preview(&source).unwrap();
+        assert_eq!((sim.count("discover"), sim.count("resume")), (2, 2));
+        scan(&source, &p).result.unwrap();
+
+        // A scan that moves nothing takes another film as it comes
+        sim.state().film = 3;
+        scan(&source, &params(1..=1)).result.unwrap();
+    }
+}
+
+#[test]
+fn moved_frames_are_used_when_no_frames_were_kept() {
+    let sim = Sim::new();
+    let source = source(&sim);
+    preview(&source).unwrap();
+    source.eject(DEVICE).unwrap();
+    sim.state().film = 2;
+    scan(&source, &moved_to(1..=1, &[(1, 2_000)]))
+        .result
+        .unwrap();
+    assert_eq!(areas(&sim)[0].top, 2_000 + LANDING_CORRECTION);
+    assert_eq!((sim.count("discover"), sim.count("resume")), (2, 0));
 }
 
 #[test]

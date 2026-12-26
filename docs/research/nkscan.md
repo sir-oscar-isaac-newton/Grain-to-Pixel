@@ -164,7 +164,7 @@ Tested end to end with the fixture scanner. **Not yet run on the LS-50 through t
 
 ## Frame positions (R-06)
 
-Can the grid of the contact sheet (H-13) reach the scanner, so that a frame the detection got wrong is scanned where the user put it? Part 1 below is from reading the nkscan 0.17.0 source (the crate archive, 2026-11-03); nothing in it has been run on the scanner. Part 2 is the probe that measures what part 1 predicts.
+Can the grid of the contact sheet (H-13) reach the scanner, so that a frame the detection got wrong is scanned where the user put it? Yes, through the library: a moved frame scans, at most 0.45 mm early. Part 1 below is from reading the nkscan 0.17.0 source (the crate archive, 2026-11-03). Part 2 is the probe that measured what part 1 predicts, and its result.
 
 ### What the source says
 
@@ -187,7 +187,7 @@ Can the grid of the contact sheet (H-13) reach the scanner, so that a frame the 
 | **B. A flag in the command line** (upstream or a fork) | A `--rect` or offset flag; a fork to keep, or a wait for upstream. | Any rectangle, with the adapter as it is; but still a process per scan, a kill to cancel, and no column addresses. |
 | **C. Keep the command line as it is** | Nothing. | The grid only selects frames. A frame cut at the wrong place stays cut at the wrong place. |
 
-**Preliminary recommendation, before the measurement: A**, if the probe shows that a moved frame scans. It is the larger change, but it also replaces two workarounds (killing the process to cancel and to stop a preview) and gives the exact mapping that H-13 needs. B only if A turns out too big. C does not answer the question.
+**Decision (2026-12-26): A**, recorded in [ADR 0032](../../decisions/0032-nkscan-as-a-library.md), after the probe showed that a moved frame scans (result below). It is the larger change, but it also replaces two workarounds (killing the process to cancel and to stop a preview) and gives the exact mapping that H-13 needs.
 
 ### Newer nkscan releases (read 2026-12-25)
 

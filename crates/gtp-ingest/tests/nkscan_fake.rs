@@ -10,21 +10,19 @@ use gtp_core::{AppError, ErrorCode};
 use gtp_ingest::{CancelToken, NkscanSource, ScanParams, ScannerSource};
 
 fn fake_program() -> PathBuf {
-    // target/debug/deps/<test> -> target/debug
+    // The test runs from somewhere below target/debug, and how deep differs between Rust versions.
     let exe = std::env::current_exe().unwrap_or_default();
-    let debug = exe.ancestors().nth(2).unwrap_or(Path::new("."));
     let name = if cfg!(windows) {
         "fake_nkscan.exe"
     } else {
         "fake_nkscan"
     };
-    let path = debug.join("examples").join(name);
-    assert!(
-        path.is_file(),
-        "build the example first: {}",
-        path.display()
-    );
-    path
+    let path = exe
+        .ancestors()
+        .map(|dir| dir.join("examples").join(name))
+        .find(|path| path.is_file());
+    assert!(path.is_some(), "build the example {name} first");
+    path.unwrap_or_default()
 }
 
 fn source() -> NkscanSource {

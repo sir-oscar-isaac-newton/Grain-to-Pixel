@@ -1,6 +1,6 @@
 # 0003. Drive the LS-50 with nkscan
 
-- Status: Accepted (hardware spike R-01: Windows 2026-10-30, macOS 2026-10-31)
+- Status: Accepted (hardware spike R-01: Windows 2026-10-30, macOS 2026-10-31); the use of the command line is superseded by [0032](0032-nkscan-as-a-library.md)
 - Date: 2026-10-29
 
 ## Context

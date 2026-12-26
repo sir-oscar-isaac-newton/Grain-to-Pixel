@@ -164,7 +164,7 @@ Tested end to end with the fixture scanner. **Not yet run on the LS-50 through t
 
 ## Frame positions (R-06)
 
-Can the grid of the contact sheet (H-13) reach the scanner, so that a frame the detection got wrong is scanned where the user put it? Part 1 below is from reading the nkscan 0.17.0 source (the crate archive, 2026-11-03); nothing in it has been run on the scanner. Part 2 is the probe that measures what part 1 predicts.
+Can the grid of the contact sheet (H-13) reach the scanner, so that a frame the detection got wrong is scanned where the user put it? Yes, through the library: a moved frame scans, at most 0.45 mm early. Part 1 below is from reading the nkscan 0.17.0 source (the crate archive, 2026-11-03). Part 2 is the probe that measured what part 1 predicts, and its result.
 
 ### What the source says
 
@@ -187,22 +187,61 @@ Can the grid of the contact sheet (H-13) reach the scanner, so that a frame the 
 | **B. A flag in the command line** (upstream or a fork) | A `--rect` or offset flag; a fork to keep, or a wait for upstream. | Any rectangle, with the adapter as it is; but still a process per scan, a kill to cancel, and no column addresses. |
 | **C. Keep the command line as it is** | Nothing. | The grid only selects frames. A frame cut at the wrong place stays cut at the wrong place. |
 
-**Preliminary recommendation, before the measurement: A**, if the probe shows that a moved frame scans. It is the larger change, but it also replaces two workarounds (killing the process to cancel and to stop a preview) and gives the exact mapping that H-13 needs. B only if A turns out too big. C does not answer the question.
+**Decision (2026-12-26): A**, recorded in [ADR 0032](../../decisions/0032-nkscan-as-a-library.md), after the probe showed that a moved frame scans (result below). It is the larger change, but it also replaces two workarounds (killing the process to cancel and to stop a preview) and gives the exact mapping that H-13 needs.
+
+### Newer nkscan releases (read 2026-12-25)
+
+The reading above is of 0.17.0, the version the app runs. What changed up to 0.22.0 that matters here, from its changelog and source; none of it has been run on the scanner:
+
+- **Moving a frame is unchanged for the LS-50 on the SA-30.** `framing::register` gained a path for units with the other kind of frame table; the perforation path, and the rule that a record must exist at or before the frame's top, are the same.
+- **Autofocus aimed at the left edge** of the frame on the LS-50 until 0.21.0, which aims at the middle. Scans made through the app (0.17.0) are affected. The same release keeps the left edge of a crop across the film.
+- **The frames of a film are kept until eject** (0.19.0), by the command line in a cache file and by the library through `Discovery::to_bytes` and `scan::cache::resume`. Two runs put a frame 0.01 px apart on an LS-50, where they used to be up to 4 px apart.
+- **The LS-50 can multi-sample** (0.18.0), and `--focus hold` or a lens position is possible (0.22.0).
+- **The library needs a newer Rust than the workspace's 1.99.0:** 0.21 was built with 1.100 and 0.22.0 with 1.101 (`Vec::from_fn`). 0.20.0 is the last that builds with 1.99. The probe uses 0.22.0 with a `rust-toolchain.toml` of its own (1.101.0), which leaves the workspace alone. The command line comes as a ready-made program for Windows and macOS, so this only weighs on option A.
 
 ### The probe
 
-`tools/spikes/nkscan-probe` (outside the workspace, see its README) prints the framing mechanism, the frame table, the line pitch and the column addresses (`table`), and scans one frame as found and moved by a number of addresses (`shift`), then measures how far the picture moved. It compiles; it has not been run on the scanner.
+`tools/spikes/nkscan-probe` (outside the workspace, see its README) prints the framing mechanism, the frame table and the column addresses, scans frames as found and moved, and measures how far the picture moved. One run of `all` does everything below, reuses the first scan's exposure, and goes on when a moved scan is refused. `precision` makes small moves and prints next to each the move that the perforation readings predict.
 
-Hardware checklist for R-06 (Windows with WinUSB; the film loaded):
+Hardware checklist for R-06 (Windows with WinUSB; a roll loaded that can be spared):
 
-1. `cargo run --release -- table`: paste the output.
-2. `cargo run --release -- shift 2 400` (a frame in the middle moved towards the end of the film): paste the output. Expected: the picture moves by about 100 lines at 1000 dpi (400 addresses).
-3. `cargo run --release -- shift 2 -400`: the same the other way.
-4. `cargo run --release -- shift 1 -400`: frame 1 towards the start of the roll, where there may be no perforation record before it. The error message, if there is one, is the result.
+- [ ] `cargo run --release -- all` ran to "done"; the output is in `probe-out/report.txt`
+- [ ] The film sat normally in the scanner afterwards, and nothing sounded wrong
+- [ ] The driver was rolled back and VueScan sees the scanner again
 
-| Run | Result |
-|---|---|
-| table | |
-| shift 2 400 | |
-| shift 2 -400 | |
-| shift 1 -400 | |
+| Scan | Expected | Result |
+|---|---|---|
+| Middle frame, +400 addresses (towards the end of the film) | the picture moves by 400 | moved by 340 |
+| Middle frame, -400 | the picture moves by -400 | moved by -444 |
+| Middle frame, half a frame (+2979) | the picture moves by the same; no black lines at the end | moved by 2908; no black lines |
+| Middle frame, as found again | 0: the measured table was put back | 0 |
+| Frame 1, -400 | may be refused: "no perforation reading of the last pass is at or before" | not tried: the probe stopped it, because frame 1 starts at 322 and -400 is before address 0 |
+| Frame 1, -300 (`precision`, top 336 to 36) | the same | refused by nkscan with that message; the first reading is at 42 |
+
+### Result (2026-12-26, Windows 10, WinUSB, nkscan 0.22.0, a strip of 6 frames in the SA-21 jumpered as SA-30)
+
+**A frame can be scanned at a position of our choosing.** The mechanism is `Perforation`, as expected. Every moved scan that reached the scanner came back complete, without black lines and with the focus as before (213 to 219), and a scan of the frame as found afterwards was in its old place.
+
+**The picture lands a little early, never late.** All nine moves, in addresses (4000 per inch, 157 per mm):
+
+| Asked | Measured | Off | Predicted from the readings |
+|---|---|---|---|
+| +2979 | +2908 | -71 | |
+| +400 | +340 | -60 | |
+| -400 | -444 | -44 | |
+| +200 | +132 | -68 | +112 |
+| +100 | +88 | -12 | +70 |
+| +50 | +48 | -2 | +28 |
+| -50 | -80 | -30 | -84 |
+| -100 | -116 | -16 | -126 |
+| -200 | -268 | -68 | -224 |
+
+- The error is 2 to 71 addresses, at most 0.45 mm. The scans are at 1000 dpi, so one measured line is 4 addresses.
+- **Part of the cause is nkscan's rounding:** `record_at` takes the last perforation reading at or before the top. The readings are mostly 42 addresses apart (up to 126, and some run backwards by up to 56), so the frame starts at or before the place asked for.
+- **It is not the whole cause.** The last column is the move if only that rounding counted. It is within 20 addresses for five of the six moves and 44 off for the sixth, so the exact error cannot be worked out beforehand.
+- **What H-13 can do:** ask for a top about 35 addresses later, which would put these nine moves within about 36 addresses (0.23 mm) on either side. The frame rectangle is 5959 addresses long and a 36 mm picture 5669, so about 145 (0.9 mm) are spare on each side. This correction has not been tried on the scanner.
+- **The start of the film is a limit.** Nothing can start before the first reading (address 42, 0.27 mm into the range). nkscan refuses it with a clear error and the scanner is not touched.
+- **Finding the frames again moves them a little:** two discoveries of the same strip put a frame up to 28 addresses (0.18 mm) apart. A stored grid should therefore be used with the discovery it was made on, or allow for that.
+- **Thumbnail to address:** 862 and 863 columns for 6 frames, 143 or 144 columns a frame, steps of 0 to 126 addresses. `column_addresses` is needed; an even pitch is not exact.
+
+Not tested: positions far into a long roll, a moved frame at 4000 dpi or with infrared, and macOS.

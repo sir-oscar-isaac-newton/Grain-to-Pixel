@@ -3648,7 +3648,7 @@ ac:
 - The scanner code takes an optional position per frame, with the correction for the early landing that R-06 measured; a position before the first perforation reading is refused with a clear error. No new screen: that is H-13
 - The workspace moves to Rust 1.101, and all checks pass on Windows and macOS
 - Tests use a simulated scanner, for listing, previews, scans, cancels, errors, time limits and positions; the third-party notices, the specification and the user guide are updated
-- The owner runs a checklist on the LS-50 (preview, several frames with infrared, a cancel followed by a new scan, a moved frame at 4000 dpi with infrared) and repeats the preview and a short scan on the Mac
+- The owner runs a checklist on the LS-50 (preview, several frames with infrared, a cancel followed by a new scan, a moved frame at 4000 dpi with infrared, and one frame at 2x multisampling with infrared next to the same frame at 1x) and repeats the preview and a short scan on the Mac
 - When that checklist has passed, the code that runs the nkscan program is removed in the same pull request
 tech:
 FILES: crates/gtp-ingest (nkscan.rs, scanner.rs, the fake nkscan example and its tests), crates/gtp-app/src/hardware.rs, rust-toolchain.toml, Cargo.toml, docs/third-party-licenses.txt, docs/specification.md, docs/user-guide.md, docs/research/nkscan.md.

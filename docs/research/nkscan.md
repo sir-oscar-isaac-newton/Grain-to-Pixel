@@ -197,7 +197,7 @@ The reading above is of 0.17.0, the version the app runs. What changed up to 0.2
 - **Autofocus aimed at the left edge** of the frame on the LS-50 until 0.21.0, which aims at the middle. Scans made through the app (0.17.0) are affected. The same release keeps the left edge of a crop across the film.
 - **The frames of a film are kept until eject** (0.19.0), by the command line in a cache file and by the library through `Discovery::to_bytes` and `scan::cache::resume`. Two runs put a frame 0.01 px apart on an LS-50, where they used to be up to 4 px apart.
 - **The LS-50 can multi-sample** (0.18.0), and `--focus hold` or a lens position is possible (0.22.0).
-- **The library needs a newer Rust than the workspace's 1.99.0:** 0.21 was built with 1.100 and 0.22.0 with 1.101 (`Vec::from_fn`). 0.20.0 is the last that builds here. The command line comes as a ready-made program for Windows and macOS, so this only weighs on option A.
+- **The library needs a newer Rust than the workspace's 1.99.0:** 0.21 was built with 1.100 and 0.22.0 with 1.101 (`Vec::from_fn`). 0.20.0 is the last that builds with 1.99. The probe uses 0.22.0 with a `rust-toolchain.toml` of its own (1.101.0), which leaves the workspace alone. The command line comes as a ready-made program for Windows and macOS, so this only weighs on option A.
 
 ### The probe
 

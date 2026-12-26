@@ -4,6 +4,8 @@ Finds out, on the author's LS-50, whether a frame can be scanned at a position o
 
 It is outside the workspace on purpose, like `nef-probe`: the app runs the nkscan command line and does not depend on the nkscan crate, so this must not become part of any build or CI run.
 
+It uses nkscan 0.22.0, which needs Rust 1.101; `rust-toolchain.toml` here picks that for this folder only.
+
 Needs the scanner on, connected through the WinUSB driver on Windows, with the roll loaded.
 
 ```bash

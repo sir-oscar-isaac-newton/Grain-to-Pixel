@@ -16,8 +16,8 @@ The options were the crate inside the app (A), a flag in the command line, upstr
 1. **`NkscanSource` uses the `nkscan` crate**, pinned to an exact version, starting at 0.22.0, without its `cli` feature. Only `gtp-ingest` depends on it, in one module, behind the `ScannerSource` trait, so another backend stays possible.
 2. **The workspace moves to Rust 1.101**, which nkscan 0.22 needs.
 3. **Moved frames are asked for by their top address.** The adapter owns the correction for the early landing (about 35 addresses later, to be confirmed on the scanner) and refuses a top before the first perforation reading.
-4. **The dust cleaner of nkscan is not used.** Dust removal stays our own (`gtp-edit`).
-5. **Its origin is settled before a release contains the crate.** nkscan is licensed MIT OR Apache-2.0, but the module `dust.rs` describes itself as an implementation following openICE, which is GPL-3.0, and quotes constants from Nikon's `ICEDLL.dll`. It is part of the library whatever the features. The ways out are an answer from the author of nkscan, a feature that leaves the module out (offered upstream), or a copy of the crate without it. Until then the change may land in `develop` but not in a release.
+4. **The dust cleaner of nkscan is not used.** Dust removal stays our own (`gtp-edit`); comparing the two would be an issue of its own.
+5. **Its origin does not hold back a release.** The module `dust.rs` is part of the library whatever the features. It follows openICE, which is GPL-3.0, while nkscan is MIT OR Apache-2.0. The author of openICE answered this in [nkscan issue 7](https://github.com/activexray/nkscan/issues/7) on 2026-08-10: they consider a translation to Rust an independent work that is not tied to the GPL.
 
 The change itself is a separate issue; R-06 changes no production code.
 
@@ -29,6 +29,7 @@ The change itself is a separate issue; R-06 changes no production code.
 - The autofocus aims at the middle of the frame; 0.17.0 aimed at the left edge on the LS-50.
 - Four crates are new to the app, all MIT or Apache-2.0: `nkscan`, `nusb`, `fearless_simd` and `pollster` (or another way to wait for the async API). A few others come in a second version. The third-party notices are made again.
 - A crash or a hang in the scanner code is now inside the app and not in a process of its own, so the adapter needs its own time limits.
+- A small doubt stays: openICE was made by reverse-engineering the original Digital ICE program, and its author can speak only for their own work. The author of this app accepts that; the app is not sold. If that changes, this point is looked at again.
 - The API still changes between releases: an update of the pinned version is a change of its own, tried on the scanner.
 - Windows still needs the WinUSB driver, and VueScan's driver still has to be put back to use VueScan.
 - Untested so far: positions far into a long roll, a moved frame at 4000 dpi or with infrared, and the 0.22 library on macOS.

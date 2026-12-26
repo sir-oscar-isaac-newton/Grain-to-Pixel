@@ -3510,6 +3510,57 @@ MIGRATIONS: none; a missing field means 0 and `v` stays 1.
 TESTS: as in ac.
 NOTES: approved by the owner on 2026-12-24. Decisions: a recipe field, not a button that rewrites the levels; Auto levels resets the slider, and a true "as shot" comes from copying Film base and Levels from a neutral frame; the shift fades out near the base; the range goes to 200, although only 85C frames were measured. Value at 100, in density relative to green: red +0.065, blue -0.038, fitted to both pairs of the owner's LS-50 scans (the owner's choice of 2026-12-25: the normal pair alone left 0.065 stop on the +2 pair); camera scans may need another value. Known limit: a strongly underexposed frame has almost no red density in the shadows, so only its lighter tones can be corrected. The scans stay local and are never committed. Out of scope: finding unfiltered frames automatically, other film stocks, and red the film did not record.
 
+## R-08
+title: Spike - how Nikon Scan sets the points of a colour negative
+milestone: M6
+type: spike
+size: M
+estimate: 1d
+deps: Q-09
+adr: yes
+labels: spike
+spec: specification section 4.2 (invert); docs/research/benchmark.md (Q-09); ADR 0024
+desc: The owner rates Nikon Scan 4's conversion of colour negatives as the best available, and edits the scans afterwards, so its conversion matters and its contrast does not. A first measurement on the owner's 12 LS-50 pairs shows that our inversion can follow it closely when the black and white points are right, and that our automatic points are the main difference. Find an automatic rule for the points, and a colour matrix for the scanner, that come close on film stocks they were not built from.
+ac:
+- The first measurement is repeated with a script kept in the repository: raw scan and Nikon Scan positive lined up, one shared tone curve, one colour matrix, and black and white points per frame; its numbers are recorded
+- It is recorded what Nikon Scan keeps fixed and what it changes from frame to frame: the proportions of the three channels' ranges, the distance of the black points from the film base, and the exposure
+- At least three rules for choosing the points automatically are compared with today's percentiles, each scored on film stocks it was not built from, by the median and by the worst frame
+- Nikon Scan's tone curve is used for scoring only, so that contrast does not hide or make a difference of conversion
+- The colour matrix is scored in the same way, and greys stay grey through it
+- An ADR recommends the rule, the matrix and the target for P-45, or says that no rule beats today's; the owner decides whether P-45 goes ahead
+- The owner sees renders of the best rule next to today's, privately
+tech:
+SCOPE: measurements and a script; no change to production code.
+FILES: tools/benchmark or tools/spikes, docs/research/benchmark.md, decisions.
+NOTES: approved by the owner on 2026-12-25, who chose a research issue before the build. First measurement of that day (median dE2000 over area averages, not comparable with the per-pixel numbers of the benchmark report): 0.8 with the best points per frame and a tone curve and matrix learned from other stocks, 7.7 with today's percentiles; Nikon Scan's green to red range is 1.14 to 1.19 on all six C-41 frames, where ours follows the scene; a first rule from the film base and fixed proportions gave 7.1 against 5.9 for today's on nine frames, so the rule is open. No Nikon files and no code from other projects. The scans stay local and are never committed. More pairs, best several scenes from one roll, would help and are not needed to start. Out of scope: dust removal, camera captures and a Nikon Scan look.
+
+## P-45
+title: Convert scans as cleanly as Nikon Scan
+milestone: M6
+type: feature
+size: M
+estimate: 1d
+deps: P-44, R-08
+adr: yes
+spec: specification sections 4.1 (recipe) and 4.2 (invert, colour management); rules/colour-pipeline.md
+desc: Improve the automatic conversion of colour negative scans so that they start neutral and ready to edit: set the black and white points of the three channels together, by the rule found in R-08, and correct the scanner's colour with a matrix. Nikon Scan's contrast is not copied.
+ac:
+- New colour negative scans, from the scanner or from files, get their points from the rule of R-08 and the scanner's colour matrix; it is the conversion, not a setting
+- On the owner's pairs the result meets the target set with R-08, is better than today's by the median and on the worst frame, and is scored with Nikon Scan's tone curve added to it for the measurement only
+- The colour matrix is stored in the recipe; a recipe without it gives the same picture bit for bit
+- No added contrast curve or saturation boost, and no more highlight or shadow clipping than today
+- The points stay editable, and greys stay grey through the matrix
+- Camera and black-and-white frames do not change; existing scans change only when Auto levels is run again
+- The owner edits a few frames from both conversions and judges them before the merge
+- Tests use artificial images: the rule, the matrix, old recipes unchanged, camera and black-and-white frames unchanged
+- An ADR for the recipe field and the rule; the specification, the colour rules and the user guide describe them
+tech:
+FILES: crates/gtp-core/src/recipe (the new field), crates/gtp-negative/src/invert.rs, crates/gtp-app/src/pipeline (analyze and the colour step), tools/benchmark, docs/specification.md, rules/colour-pipeline.md, docs/user-guide.md, decisions.
+ROUTES: none expected.
+MIGRATIONS: none; a missing field means no matrix and `v` stays 1.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-25: it applies to all new colour negative scans once the owner has approved it by eye. Starts only if R-08 finds a rule worth building. No Nikon files and no code from other projects. The scans stay local and are never committed. Out of scope: dust removal, camera captures and a Nikon Scan look.
+
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
 milestone: M6

@@ -667,7 +667,7 @@
       "id": "R-06",
       "number": 199,
       "title": "Spike - scan at a custom frame position with nkscan",
-      "branch": "feat/issue-199-spike-frame-position",
+      "branch": "feat/issue-199-frame-position-run",
       "status": "in_progress",
       "pr": null,
       "commit": null
@@ -1361,9 +1361,9 @@
       "number": 445,
       "title": "Correct tungsten film shot in daylight",
       "branch": "feat/issue-445-daylight-correction",
-      "status": "in_progress",
-      "pr": null,
-      "commit": null
+      "status": "completed",
+      "pr": 448,
+      "commit": "4c9b18d"
     }
   ]
 }

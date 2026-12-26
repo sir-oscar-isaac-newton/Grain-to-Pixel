@@ -3,14 +3,17 @@
 //!
 //! ```text
 //! cargo run --release -- table                      what nkscan finds, and how thumbnail columns map to addresses
+//! cargo run --release -- all [frame]                the table, then every shift the research note asks for
 //! cargo run --release -- shift <frame> <addresses>  scans <frame> as found and again moved by <addresses>
 //!                                                   (negative moves it towards the start of the roll)
 //! ```
 //!
-//! Everything it learns is printed; the two scans of `shift` are also written as 16-bit PGM files of the
-//! green plane (rows: along the sensor, columns: along the film) to the folder `probe-out`.
+//! Everything it learns is printed and written to `probe-out/report.txt`. The scans are also written
+//! there as 16-bit PGM files of the green plane (rows: along the sensor, columns: along the film). The
+//! folder is git-ignored: the pictures are private.
 
 use std::error::Error;
+use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
@@ -18,9 +21,10 @@ use nkscan::{
     device,
     protocol::{data::Rect, decode::Samples},
     scan::{
+        autoexpose::Exposures,
         focus::Focus,
         frame::{self, Options},
-        framing::{self, Framing},
+        framing::{self, Discovery, Framing},
         meter::Metering,
         pass::Pass,
         profile::Film,
@@ -29,212 +33,292 @@ use nkscan::{
     session::Session,
 };
 
-/// The resolution of the two scans of `shift`: coarse, because only where the picture sits matters.
-const SCAN_DPI: u16 = 1000;
-/// How far (in scanned lines) the two scans are compared for a shift.
-const MAX_LAG: i64 = 400;
+type Res<T> = Result<T, Box<dyn Error>>;
 
-fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    pollster::block_on(run(&args))
+/// The resolution of the scans: coarse, because only where the picture sits matters.
+const SCAN_DPI: u16 = 1000;
+/// The small move, in scanner addresses (4000 per inch): 2.5 mm.
+const SMALL: i64 = 400;
+/// Where the results go.
+const OUT: &str = "probe-out";
+/// The sensor rows are averaged into this many bands before two scans are compared.
+const BANDS: usize = 24;
+
+/// Prints a line and keeps it in the report, so that a run that stops halfway still leaves its results.
+struct Report(File);
+
+impl Report {
+    fn say(&mut self, line: impl AsRef<str>) -> Res<()> {
+        println!("{}", line.as_ref());
+        writeln!(self.0, "{}", line.as_ref())?;
+        self.0.flush()?;
+        Ok(())
+    }
 }
 
-async fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
-    let command = args.first().map(String::as_str).unwrap_or("");
-    let shift: Option<(usize, i64)> = match command {
-        "table" => None,
-        "shift" => {
-            let frame = args.get(1).and_then(|a| a.parse().ok());
-            let by = args.get(2).and_then(|a| a.parse().ok());
-            match (frame, by) {
-                (Some(f), Some(b)) if f >= 1 => Some((f, b)),
-                _ => return Err("usage: shift <frame, from 1> <addresses, may be negative>".into()),
-            }
-        }
-        _ => return Err("usage: table | shift <frame> <addresses>".into()),
-    };
+enum Command {
+    Table,
+    All(Option<usize>),
+    Shift(usize, i64),
+}
 
+fn parse(args: &[String]) -> Res<Command> {
+    const USAGE: &str = "usage: table | all [frame, from 1] | shift <frame, from 1> <addresses>";
+    let frame = |a: &String| a.parse::<usize>().ok().filter(|f| *f >= 1).ok_or(USAGE);
+    match args {
+        [c] if c == "table" => Ok(Command::Table),
+        [c] if c == "all" => Ok(Command::All(None)),
+        [c, f] if c == "all" => Ok(Command::All(Some(frame(f)?))),
+        [c, f, by] if c == "shift" => Ok(Command::Shift(frame(f)?, by.parse().map_err(|_| USAGE)?)),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn main() -> Res<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = parse(&args)?;
+    std::fs::create_dir_all(OUT)?;
+    let mut report = Report(File::create(Path::new(OUT).join("report.txt"))?);
+    let result = pollster::block_on(run(&command, &mut report));
+    if let Err(e) = &result {
+        report.say(format!("stopped: {e}"))?;
+    }
+    result
+}
+
+async fn run(command: &Command, report: &mut Report) -> Res<()> {
     let (_, transport) = device::Selector::Only.open().await?;
     let mut session = Session::open(transport).await?;
-    println!("connected");
+    report.say("connected")?;
 
     match session.refresh().await {
         Ok(()) | Err(nkscan::error::Error::Media(_)) => {}
         Err(e) => return Err(e.into()),
     }
     if !session.media_loaded().await? {
-        return Err("no film is loaded: load the strip and run again".into());
+        return Err("no film is loaded: load the film and run again".into());
     }
     session.stage().await?;
 
     let film = Film::Negative;
     let mut samples = Samples::default();
     let discovery = framing::discover(&mut session, None, film, &mut samples).await?;
+    describe_discovery(&session, &discovery, report)?;
+    if let Some(t) = &discovery.thumbnail {
+        write_pgm("thumbnail", &green(&samples, t), t.rows, t.cols)?;
+    }
 
+    let recipe = Recipe::new(session.capabilities(), Some(SCAN_DPI), 1, false, false);
+    let mut probe = Probe {
+        step: f64::from(session.capabilities().address.y_axis.optical_dpi) / f64::from(SCAN_DPI),
+        metering: Metering {
+            lock_white_balance: Metering::locks_white_balance(film),
+            base_density: discovery.base_density,
+            ..Metering::new(film)
+        },
+        session,
+        recipe,
+        samples,
+        exposures: None,
+        failed: 0,
+    };
+    let rect = |n: usize| -> Res<Rect> {
+        discovery.frames.get(n - 1).copied().ok_or_else(|| {
+            format!(
+                "frame {n} was not found (there are {})",
+                discovery.frames.len()
+            )
+            .into()
+        })
+    };
+
+    match *command {
+        Command::Table => return Ok(()),
+        Command::Shift(n, by) => {
+            let base = rect(n)?;
+            let found = probe
+                .scan(report, &format!("frame-{n}-as-found"), base)
+                .await?;
+            probe.moved(report, n, base, &found, by).await?;
+        }
+        Command::All(n) => {
+            let n = n.unwrap_or(discovery.frames.len().div_ceil(2)).max(1);
+            let base = rect(n)?;
+            let half = i64::from(base.bottom - base.top) / 2;
+            let found = probe
+                .scan(report, &format!("frame-{n}-as-found"), base)
+                .await?;
+            for by in [SMALL, -SMALL, half] {
+                probe.moved(report, n, base, &found, by).await?;
+            }
+            // Does the frame come back to its own place after the moves?
+            probe.moved(report, n, base, &found, 0).await?;
+            // Frame 1 towards the start of the roll, where no perforation may have been read.
+            if n != 1 {
+                let first = rect(1)?;
+                let found = probe.scan(report, "frame-1-as-found", first).await?;
+                probe.moved(report, 1, first, &found, -SMALL).await?;
+            }
+        }
+    }
+    report.say(format!(
+        "done, {} moved scan(s) refused. The film is still in the scanner.",
+        probe.failed
+    ))
+}
+
+/// The green plane of one scan: `rows` sensor pixels by `cols` lines along the film.
+struct Picture {
+    plane: Vec<u16>,
+    rows: usize,
+    cols: usize,
+}
+
+struct Probe {
+    session: Session,
+    recipe: Recipe,
+    metering: Metering,
+    samples: Samples,
+    /// The first scan's exposure, used again by all the others so that they can be compared.
+    exposures: Option<Exposures>,
+    /// Scanner addresses per scanned line.
+    step: f64,
+    failed: usize,
+}
+
+impl Probe {
+    async fn scan(&mut self, report: &mut Report, name: &str, frame: Rect) -> Res<Picture> {
+        report.say(format!(
+            "scanning {name}: top {} bottom {}",
+            frame.top, frame.bottom
+        ))?;
+        let scanned = frame::scan_frame(
+            &mut self.session,
+            &self.recipe,
+            frame,
+            Options {
+                exposures: self.exposures.as_ref(),
+                metering: self.metering,
+                clean: false,
+                focus: Focus::default(),
+            },
+            &mut self.samples,
+        )
+        .await?;
+        let pass = &scanned.pass;
+        let picture = Picture {
+            plane: green(&self.samples, pass),
+            rows: pass.rows,
+            cols: pass.cols,
+        };
+        report.say(format!(
+            "  {} sensor rows x {} lines, complete {}, focus {:?}, black lines at the end {}",
+            pass.rows,
+            pass.cols,
+            pass.complete,
+            scanned.focus_position,
+            black_tail(&picture)
+        ))?;
+        write_pgm(name, &picture.plane, picture.rows, picture.cols)?;
+        self.exposures.get_or_insert(scanned.exposures);
+        Ok(picture)
+    }
+
+    /// Scans frame `n` moved by `by` addresses and measures how far the picture moved. A refusal by
+    /// nkscan is a result, not a reason to stop.
+    async fn moved(
+        &mut self,
+        report: &mut Report,
+        n: usize,
+        base: Rect,
+        found: &Picture,
+        by: i64,
+    ) -> Res<()> {
+        let Some(frame) = shifted(base, by) else {
+            self.failed += 1;
+            return report.say(format!("frame {n} moved by {by}: that is before address 0"));
+        };
+        let picture = match self
+            .scan(report, &format!("frame-{n}-moved-{by}"), frame)
+            .await
+        {
+            Ok(picture) => picture,
+            Err(e) => {
+                self.failed += 1;
+                return report.say(format!("frame {n} moved by {by}: refused: {e}"));
+            }
+        };
+        if (found.rows, found.cols) != (picture.rows, picture.cols) {
+            return report.say(format!(
+                "frame {n} moved by {by}: the sizes differ, not compared"
+            ));
+        }
+        let (lag, score) = best_lag(found, &picture);
+        report.say(format!(
+            "frame {n} moved by {by}: the picture moved by {lag} lines = {:.0} addresses \
+             (correlation {score:.3}; one line is {:.2} addresses)",
+            lag as f64 * self.step,
+            self.step
+        ))
+    }
+}
+
+fn shifted(base: Rect, by: i64) -> Option<Rect> {
+    let to = |v: u32| u32::try_from(i64::from(v) + by).ok();
+    Some(Rect {
+        top: to(base.top)?,
+        bottom: to(base.bottom)?,
+        ..base
+    })
+}
+
+fn describe_discovery(session: &Session, discovery: &Discovery, report: &mut Report) -> Res<()> {
     let caps = session.capabilities();
     let y = &caps.address.y_axis;
-    let optical_dpi = y.optical_dpi;
-    println!("framing mechanism: {:?}", Framing::choose(caps));
-    println!(
+    report.say(format!("framing mechanism: {:?}", Framing::choose(caps)))?;
+    report.say(format!(
         "y axis: optical {} dpi, boundary {}, addresses {}..={}",
         y.optical_dpi, y.boundary, y.address_range.start, y.address_range.last
-    );
-    println!("frames found: {}", discovery.frames.len());
+    ))?;
+    report.say(format!("frames found: {}", discovery.frames.len()))?;
+    let columns = discovery.column_addresses.as_deref().unwrap_or_default();
     for (i, f) in discovery.frames.iter().enumerate() {
-        println!(
-            "  frame {:>2}: top {:>7} bottom {:>7} (length {}) left {} right {}",
+        let gap = discovery
+            .frames
+            .get(i + 1)
+            .map(|next| i64::from(next.top) - i64::from(f.bottom));
+        report.say(format!(
+            "  frame {:>2}: top {:>7} bottom {:>7} (length {}), gap after it {gap:?}, thumbnail column {:?}",
             i + 1,
             f.top,
             f.bottom,
             f.bottom - f.top,
-            f.left,
-            f.right
-        );
-    }
-    let tops: Vec<i64> = discovery.frames.iter().map(|f| i64::from(f.top)).collect();
-    if tops.len() > 1 {
-        let gaps: Vec<i64> = tops.windows(2).map(|w| w[1] - w[0]).collect();
-        println!(
-            "  distance between frame tops: min {} max {}",
-            gaps.iter().min().unwrap_or(&0),
-            gaps.iter().max().unwrap_or(&0)
-        );
+            columns.iter().position(|a| *a >= f.top)
+        ))?;
     }
     match &discovery.thumbnail {
-        Some(t) => println!(
-            "thumbnail: {} sensor rows x {} columns along the film",
+        Some(t) => report.say(format!(
+            "thumbnail: {} sensor rows x {} columns",
             t.rows, t.cols
-        ),
-        None => println!("thumbnail: none"),
+        ))?,
+        None => report.say("thumbnail: none")?,
     }
-    println!("line pitch: {:?}", discovery.line_pitch);
-    match &discovery.column_addresses {
-        Some(a) if !a.is_empty() => {
-            let steps: Vec<i64> = a
-                .windows(2)
-                .map(|w| i64::from(w[1]) - i64::from(w[0]))
-                .collect();
-            println!(
-                "column addresses: {} columns, first {}, last {}, step min {} max {}",
-                a.len(),
-                a[0],
-                a[a.len() - 1],
-                steps.iter().min().unwrap_or(&0),
-                steps.iter().max().unwrap_or(&0)
-            );
-            // Where does each frame top fall on the thumbnail?
-            for (i, top) in tops.iter().enumerate() {
-                let column = a.iter().position(|&addr| i64::from(addr) >= *top);
-                println!(
-                    "  frame {:>2} starts at thumbnail column {:?}",
-                    i + 1,
-                    column
-                );
-            }
-        }
-        _ => println!("column addresses: none"),
+    report.say(format!("line pitch: {:?}", discovery.line_pitch))?;
+    let steps = columns
+        .windows(2)
+        .map(|w| i64::from(w[1]) - i64::from(w[0]));
+    match (columns.first(), columns.last()) {
+        (Some(first), Some(last)) => report.say(format!(
+            "column addresses: {} columns, first {first}, last {last}, step min {:?} max {:?}",
+            columns.len(),
+            steps.clone().min(),
+            steps.max()
+        )),
+        _ => report.say("column addresses: none"),
     }
-
-    let Some((n, by)) = shift else {
-        return Ok(());
-    };
-    let base: Rect = *discovery.frames.get(n - 1).ok_or_else(|| {
-        format!(
-            "frame {n} was not found (there are {})",
-            discovery.frames.len()
-        )
-    })?;
-    let moved = |by: i64| -> Result<u32, Box<dyn Error>> {
-        u32::try_from(i64::from(base.top) + by)
-            .map_err(|_| "that moves the frame before address 0".into())
-    };
-    let moved_top = moved(by)?;
-    let moved_bottom = moved(by + i64::from(base.bottom - base.top))?;
-    let shifted = Rect {
-        top: moved_top,
-        bottom: moved_bottom,
-        ..base
-    };
-
-    let caps = session.capabilities();
-    let recipe = Recipe::new(caps, Some(SCAN_DPI), 1, false, false);
-    let metering = Metering {
-        lock_white_balance: Metering::locks_white_balance(film),
-        base_density: discovery.base_density,
-        ..Metering::new(film)
-    };
-
-    println!("scanning frame {n} as found: {base:?}");
-    let first = frame::scan_frame(
-        &mut session,
-        &recipe,
-        base,
-        Options {
-            exposures: None,
-            metering,
-            clean: false,
-            focus: Focus::default(),
-        },
-        &mut samples,
-    )
-    .await?;
-    let plane_a = green(&samples, &first.pass);
-    describe("as found", &first.pass);
-
-    println!("scanning frame {n} moved by {by} addresses: {shifted:?}");
-    let second = frame::scan_frame(
-        &mut session,
-        &recipe,
-        shifted,
-        Options {
-            exposures: Some(&first.exposures),
-            metering,
-            clean: false,
-            focus: Focus::default(),
-        },
-        &mut samples,
-    )
-    .await;
-    let second = match second {
-        Ok(second) => second,
-        Err(e) => {
-            println!("the shifted scan failed: {e}");
-            return Err(e.into());
-        }
-    };
-    let plane_b = green(&samples, &second.pass);
-    describe("moved", &second.pass);
-
-    std::fs::create_dir_all("probe-out")?;
-    write_pgm(Path::new("probe-out/as-found.pgm"), &plane_a, &first.pass)?;
-    write_pgm(Path::new("probe-out/moved.pgm"), &plane_b, &second.pass)?;
-    println!("wrote probe-out/as-found.pgm and probe-out/moved.pgm");
-
-    if (first.pass.rows, first.pass.cols) != (second.pass.rows, second.pass.cols) {
-        println!("the two scans differ in size, so they are not compared");
-        return Ok(());
-    }
-    let step = f64::from(optical_dpi) / f64::from(SCAN_DPI);
-    let (lag, score) = best_lag(
-        &profile(&plane_a, &first.pass),
-        &profile(&plane_b, &second.pass),
-    );
-    println!(
-        "the picture moved by {lag} lines along the film (correlation {score:.3}); that is {:.0} addresses, \
-         asked for {by} (one line is {step:.2} addresses)",
-        lag as f64 * step
-    );
-    Ok(())
 }
 
-fn describe(what: &str, pass: &Pass) {
-    println!(
-        "  {what}: {} sensor rows x {} lines, complete {}, {} blocks",
-        pass.rows, pass.cols, pass.complete, pass.blocks
-    );
-}
-
-/// The green plane of the last pass, rows of sensor pixels by columns along the film.
+/// The green plane of the last pass.
 fn green(samples: &Samples, pass: &Pass) -> Vec<u16> {
     let plane = samples.colors.get(1).or_else(|| samples.colors.first());
     plane
@@ -242,41 +326,51 @@ fn green(samples: &Samples, pass: &Pass) -> Vec<u16> {
         .unwrap_or_default()
 }
 
-/// The mean brightness of each line along the film.
-fn profile(plane: &[u16], pass: &Pass) -> Vec<f64> {
-    (0..pass.cols)
-        .map(|x| {
-            let sum: f64 = (0..pass.rows)
-                .map(|y| f64::from(plane[y * pass.cols + x]))
-                .sum();
-            sum / pass.rows.max(1) as f64
+/// How many whole lines at the end are zero: nkscan's source says a unit sends black data past the end
+/// of a frame that is not in its table.
+fn black_tail(p: &Picture) -> usize {
+    (0..p.cols)
+        .rev()
+        .take_while(|x| (0..p.rows).all(|y| p.plane.get(y * p.cols + x).is_none_or(|v| *v == 0)))
+        .count()
+}
+
+/// Mean brightness per band of sensor rows and line along the film.
+fn bands(p: &Picture) -> Vec<Vec<f64>> {
+    let height = (p.rows / BANDS).max(1);
+    (0..p.rows / height)
+        .map(|band| {
+            (0..p.cols)
+                .map(|x| {
+                    let rows = band * height..(band + 1) * height;
+                    let sum: f64 = rows.map(|y| f64::from(p.plane[y * p.cols + x])).sum();
+                    sum / height as f64
+                })
+                .collect()
         })
         .collect()
 }
 
-/// The lag (in lines) at which `b` best matches `a`, positive when `b` shows what `a` shows
-/// that many lines further along, and the Pearson correlation there.
-fn best_lag(a: &[f64], b: &[f64]) -> (i64, f64) {
+/// How many lines further along the film `b` starts than `a`, and the correlation there. Every lag that
+/// leaves at least a third of the picture in common is tried. Each band is compared about its own
+/// mean, so that the rebate along the edges does not make every lag look good.
+fn best_lag(a: &Picture, b: &Picture) -> (i64, f64) {
+    let (cols, a, b) = (a.cols as i64, bands(a), bands(b));
+    let most = cols - (cols / 3).max(1);
     let mut best = (0, f64::MIN);
-    for lag in -MAX_LAG..=MAX_LAG {
-        let pairs: Vec<(f64, f64)> = (0..a.len() as i64)
-            .filter_map(|i| {
-                let j = i - lag;
-                (j >= 0 && (j as usize) < b.len()).then(|| (a[i as usize], b[j as usize]))
-            })
-            .collect();
-        if pairs.len() < a.len() / 2 {
-            continue;
-        }
-        let n = pairs.len() as f64;
-        let (ma, mb) = pairs
-            .iter()
-            .fold((0.0, 0.0), |s, p| (s.0 + p.0 / n, s.1 + p.1 / n));
+    for lag in -most..=most {
+        let (from, to) = (lag.max(0), cols + lag.min(0));
         let (mut cov, mut va, mut vb) = (0.0, 0.0, 0.0);
-        for (x, y) in &pairs {
-            cov += (x - ma) * (y - mb);
-            va += (x - ma).powi(2);
-            vb += (y - mb).powi(2);
+        for (a, b) in a.iter().zip(&b) {
+            let a = &a[from as usize..to as usize];
+            let b = &b[(from - lag) as usize..(to - lag) as usize];
+            let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+            let (ma, mb) = (mean(a), mean(b));
+            for (x, y) in a.iter().zip(b) {
+                cov += (x - ma) * (y - mb);
+                va += (x - ma).powi(2);
+                vb += (y - mb).powi(2);
+            }
         }
         let score = if va > 0.0 && vb > 0.0 {
             cov / (va * vb).sqrt()
@@ -290,13 +384,71 @@ fn best_lag(a: &[f64], b: &[f64]) -> (i64, f64) {
     best
 }
 
-fn write_pgm(path: &Path, plane: &[u16], pass: &Pass) -> Result<(), Box<dyn Error>> {
-    let mut file = std::fs::File::create(path)?;
-    write!(file, "P5\n{} {}\n65535\n", pass.cols, pass.rows)?;
-    let mut bytes = Vec::with_capacity(plane.len() * 2);
-    for v in plane {
-        bytes.extend_from_slice(&v.to_be_bytes());
-    }
+fn write_pgm(name: &str, plane: &[u16], rows: usize, cols: usize) -> Res<()> {
+    let mut file = File::create(Path::new(OUT).join(format!("{name}.pgm")))?;
+    write!(file, "P5\n{cols} {rows}\n65535\n")?;
+    let bytes: Vec<u8> = plane.iter().flat_map(|v| v.to_be_bytes()).collect();
     file.write_all(&bytes)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROWS: usize = 96;
+    const COLS: usize = 300;
+
+    /// A window on an endless uneven strip, starting `top` lines along it.
+    fn window(top: usize) -> Picture {
+        let value = |y: usize, x: usize| {
+            let mut h = ((y / 8) * 7919 + (x / 5) * 104_729) as u32;
+            h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
+            ((h ^ (h >> 15)) & 0x7fff) as u16 + 1
+        };
+        Picture {
+            plane: (0..ROWS)
+                .flat_map(|y| (0..COLS).map(move |x| value(y, top + x)))
+                .collect(),
+            rows: ROWS,
+            cols: COLS,
+        }
+    }
+
+    #[test]
+    fn the_measured_move_has_the_size_and_sign_of_the_real_one() {
+        let base = window(500);
+        for by in [0_i64, 40, -40, 150] {
+            let (lag, score) = best_lag(&base, &window((500 + by) as usize));
+            assert_eq!(lag, by);
+            assert!(score > 0.99, "{score}");
+        }
+    }
+
+    #[test]
+    fn black_lines_are_counted_only_at_the_end() {
+        let mut p = window(0);
+        for y in 0..ROWS {
+            p.plane[y * COLS + 10] = 0;
+            for x in COLS - 7..COLS {
+                p.plane[y * COLS + x] = 0;
+            }
+        }
+        assert_eq!(black_tail(&p), 7);
+    }
+
+    #[test]
+    fn a_frame_cannot_move_before_the_start() {
+        let base = Rect {
+            top: 300,
+            left: 0,
+            bottom: 6259,
+            right: 3945,
+        };
+        assert!(shifted(base, -400).is_none());
+        assert_eq!(
+            shifted(base, 400).map(|r| (r.top, r.bottom)),
+            Some((700, 6659))
+        );
+    }
 }

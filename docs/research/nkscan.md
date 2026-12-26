@@ -189,20 +189,30 @@ Can the grid of the contact sheet (H-13) reach the scanner, so that a frame the 
 
 **Preliminary recommendation, before the measurement: A**, if the probe shows that a moved frame scans. It is the larger change, but it also replaces two workarounds (killing the process to cancel and to stop a preview) and gives the exact mapping that H-13 needs. B only if A turns out too big. C does not answer the question.
 
+### Newer nkscan releases (read 2026-12-25)
+
+The reading above is of 0.17.0, the version the app runs. What changed up to 0.22.0 that matters here, from its changelog and source; none of it has been run on the scanner:
+
+- **Moving a frame is unchanged for the LS-50 on the SA-30.** `framing::register` gained a path for units with the other kind of frame table; the perforation path, and the rule that a record must exist at or before the frame's top, are the same.
+- **Autofocus aimed at the left edge** of the frame on the LS-50 until 0.21.0, which aims at the middle. Scans made through the app (0.17.0) are affected. The same release keeps the left edge of a crop across the film.
+- **The frames of a film are kept until eject** (0.19.0), by the command line in a cache file and by the library through `Discovery::to_bytes` and `scan::cache::resume`. Two runs put a frame 0.01 px apart on an LS-50, where they used to be up to 4 px apart.
+- **The LS-50 can multi-sample** (0.18.0), and `--focus hold` or a lens position is possible (0.22.0).
+- **The library needs a newer Rust than the workspace's 1.99.0:** 0.21 was built with 1.100 and 0.22.0 with 1.101 (`Vec::from_fn`). 0.20.0 is the last that builds here. The command line comes as a ready-made program for Windows and macOS, so this only weighs on option A.
+
 ### The probe
 
-`tools/spikes/nkscan-probe` (outside the workspace, see its README) prints the framing mechanism, the frame table, the line pitch and the column addresses (`table`), and scans one frame as found and moved by a number of addresses (`shift`), then measures how far the picture moved. It compiles; it has not been run on the scanner.
+`tools/spikes/nkscan-probe` (outside the workspace, see its README) prints the framing mechanism, the frame table and the column addresses, scans frames as found and moved, and measures how far the picture moved. One run of `all` does everything below, reuses the first scan's exposure, and goes on when a moved scan is refused. It has not been run on the scanner.
 
-Hardware checklist for R-06 (Windows with WinUSB; the film loaded):
+Hardware checklist for R-06 (Windows with WinUSB; a roll loaded that can be spared):
 
-1. `cargo run --release -- table`: paste the output.
-2. `cargo run --release -- shift 2 400` (a frame in the middle moved towards the end of the film): paste the output. Expected: the picture moves by about 100 lines at 1000 dpi (400 addresses).
-3. `cargo run --release -- shift 2 -400`: the same the other way.
-4. `cargo run --release -- shift 1 -400`: frame 1 towards the start of the roll, where there may be no perforation record before it. The error message, if there is one, is the result.
+- [ ] `cargo run --release -- all` ran to "done"; the output is in `probe-out/report.txt`
+- [ ] The film sat normally in the scanner afterwards, and nothing sounded wrong
+- [ ] The driver was rolled back and VueScan sees the scanner again
 
-| Run | Result |
-|---|---|
-| table | |
-| shift 2 400 | |
-| shift 2 -400 | |
-| shift 1 -400 | |
+| Scan | Expected | Result |
+|---|---|---|
+| Middle frame, +400 addresses (towards the end of the film) | the picture moves by 400 | |
+| Middle frame, -400 | the picture moves by -400 | |
+| Middle frame, half a frame (about +2980) | the picture moves by the same; no black lines at the end | |
+| Middle frame, as found again | 0: the measured table was put back | |
+| Frame 1, -400 | may be refused: "no perforation reading of the last pass is at or before" | |

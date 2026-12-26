@@ -8,11 +8,13 @@ Needs the scanner on, connected through the WinUSB driver on Windows, with the r
 
 ```bash
 cd tools/spikes/nkscan-probe
-cargo run --release -- table                     # what nkscan finds, and the thumbnail column addresses
-cargo run --release -- shift 2 400               # scan frame 2 as found, and again moved by 400 addresses
-cargo run --release -- shift 2 -400              # ... and moved towards the start of the roll
+cargo run --release -- all                       # everything the research note asks for, in one run
+cargo run --release -- all 12                    # the same, on frame 12 instead of the middle one
+cargo run --release -- table                     # only what nkscan finds, and the thumbnail column addresses
+cargo run --release -- shift 2 400               # frame 2 as found, and again moved by 400 addresses
+cargo test --release                             # the measuring code, without the scanner
 ```
 
-`table` scans the thumbnail only. `shift` then scans the one frame twice at 1000 dpi without infrared (the second time with the first one's exposure, so the two pictures can be compared) and prints how far the picture moved along the film. The two scans are written to `probe-out/` as 16-bit PGM files. Paste the printed output into the table in the research note.
+The scans are at 1000 dpi without infrared, all with the first one's exposure so that they can be compared. The output is printed and kept in `probe-out/report.txt`; the pictures are written next to it as 16-bit PGM files. The folder is git-ignored because the pictures are private, and the next run overwrites it.
 
 The film stays in the scanner; `nkscan eject` takes it out.

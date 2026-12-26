@@ -5,6 +5,7 @@
 //! ([`scan_resume_point`]). The first scanned frame of a roll sets its film base, as any first frame
 //! does (L-10).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -54,6 +55,8 @@ impl ScanRequest {
             samples: self.samples,
             ir: self.ir,
             autofocus: self.autofocus,
+            // No screen moves frames yet (H-13)
+            positions: BTreeMap::new(),
         };
         params.validate()?;
         Ok(params)

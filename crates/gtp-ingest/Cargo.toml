@@ -18,6 +18,11 @@ gtp-io = { version = "0.0.0", path = "../gtp-io" }
 jpeg-decoder = { version = "0.3", default-features = false }
 # Capture time (DateTimeOriginal) of the camera files; pure Rust, BSD-2-Clause.
 kamadak-exif = "0.6"
+# The Nikon Coolscan driver (ADR 0032), used by src/coolscan/library.rs alone. Pinned exactly: its API
+# changes between releases. Its cli and python features stay off. MIT OR Apache-2.0.
+nkscan = { version = "=0.22.0", default-features = false }
+# Waits for the driver's async calls on the thread of a scan; nkscan has it already. MIT OR Apache-2.0.
+pollster = "1"
 serde = { version = "1", features = ["derive"] }
 specta = { version = "=2.0.0-rc.26", optional = true, features = ["derive"] }
 

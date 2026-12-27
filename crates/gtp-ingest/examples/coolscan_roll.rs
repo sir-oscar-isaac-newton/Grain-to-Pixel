@@ -7,7 +7,6 @@
 //! cargo run --release -p gtp-ingest --example coolscan_roll -- scan <first> <last> [dpi]
 //!     [--samples <1|2|4|8|16>] [--top <frame>=<address>] [--cancel-after <seconds>]
 //! cargo run --release -p gtp-ingest --example coolscan_roll -- samples <frame> [dpi]
-//! cargo run --release -p gtp-ingest --example coolscan_roll -- compare <frame> [dpi]
 //! cargo run --release -p gtp-ingest --example coolscan_roll -- eject
 //! ```
 //!
@@ -15,10 +14,8 @@
 //! unless `--samples` says otherwise. With `--top`, `scan` previews the roll first, as the app
 //! does, so that it scans from resumed frames. After a cancel it starts a short new scan by itself.
 //! `samples` scans one frame at 1x and then at 2x and prints the means and the noise of each; the
-//! noise (median difference between horizontal neighbours) should be lower at 2x. `compare` scans
-//! one frame with the old nkscan program too (named by `GTP_NKSCAN`, or `nkscan` on `PATH`) and
-//! says how the two pictures differ. No picture is written unless `--out <folder>` is given; the
-//! files are 16-bit TIFF.
+//! noise (median difference between horizontal neighbours) should be lower at 2x. No picture is
+//! written unless `--out <folder>` is given; the files are 16-bit TIFF.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -28,14 +25,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gtp_core::{AppError, ErrorCode};
-use gtp_ingest::{CancelToken, CoolscanSource, NkscanSource, RawScan, ScanParams, ScannerSource};
+use gtp_ingest::{CancelToken, CoolscanSource, RawScan, ScanParams, ScannerSource};
 use gtp_io::{write_tiff16, Compression, Tiff16};
 
 const USAGE: &str = "usage: list | preview | scan <first> <last> [dpi] [--samples <1|2|4|8|16>] \
     [--top <frame>=<address>] [--cancel-after <seconds>] | samples <frame> [dpi] | \
-    compare <frame> [dpi] | eject, each with [--out <folder>]";
-/// The blocks per side of the coarse averages that two pictures are compared by.
-const GRID: usize = 48;
+    eject, each with [--out <folder>]";
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -119,7 +114,6 @@ fn run() -> Res<()> {
         "preview" => preview(&source, &args),
         "scan" => scan(&source, &args),
         "samples" => samples(&source, &args),
-        "compare" => compare(&source, &args),
         "eject" => {
             let device = first_device(&source)?;
             source.eject(&device).map_err(explained)?;
@@ -400,92 +394,6 @@ fn samples(source: &CoolscanSource, args: &Args) -> Res<()> {
         if let Some(out) = &args.out {
             write_frame(out, &format!("samples_{frame}_{count}x"), scan)?;
         }
-    }
-    Ok(())
-}
-
-/// The picture as `GRID` by `GRID` block averages of all its colours.
-fn coarse(scan: &RawScan) -> Vec<f64> {
-    let (width, height) = (scan.width as usize, scan.height as usize);
-    let mut blocks = vec![(0.0, 0_u64); GRID * GRID];
-    for (i, pixel) in scan.rgb16.as_chunks::<3>().0.iter().enumerate() {
-        let (x, y) = (i % width.max(1), i / width.max(1));
-        let block = (y * GRID / height.max(1)) * GRID + x * GRID / width.max(1);
-        if let Some(block) = blocks.get_mut(block) {
-            block.0 += pixel.iter().map(|&v| f64::from(v)).sum::<f64>();
-            block.1 += 1;
-        }
-    }
-    blocks
-        .iter()
-        .map(|&(sum, count)| sum / count.max(1) as f64)
-        .collect()
-}
-
-/// The blocks turned over left to right, top to bottom, or both.
-fn turned(blocks: &[f64], mirror: bool, flip: bool) -> Vec<f64> {
-    let over = |i: usize, turn: bool| if turn { GRID - 1 - i } else { i };
-    (0..GRID * GRID)
-        .map(|i| blocks[over(i / GRID, flip) * GRID + over(i % GRID, mirror)])
-        .collect()
-}
-
-fn correlation(a: &[f64], b: &[f64]) -> f64 {
-    let average = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
-    let (ma, mb) = (average(a), average(b));
-    let (mut cov, mut va, mut vb) = (0.0, 0.0, 0.0);
-    for (x, y) in a.iter().zip(b) {
-        cov += (x - ma) * (y - mb);
-        va += (x - ma).powi(2);
-        vb += (y - mb).powi(2);
-    }
-    if va > 0.0 && vb > 0.0 {
-        cov / (va * vb).sqrt()
-    } else {
-        0.0
-    }
-}
-
-fn compare(source: &CoolscanSource, args: &Args) -> Res<()> {
-    let (frame, dpi) = (args.number(1)?, args.dpi(2)?);
-    say("scanning with the old nkscan program");
-    let old = one_frame(&NkscanSource::from_env(), frame, dpi, 1)?;
-    say("scanning with the app's own scanner code");
-    let new = one_frame(source, frame, dpi, 1)?;
-
-    say(format!(
-        "size: old {} x {}, new {} x {}",
-        old.width, old.height, new.width, new.height
-    ));
-    for (channel, name) in ["red", "green", "blue"].iter().enumerate() {
-        let of = |scan: &RawScan| mean(scan.rgb16.iter().skip(channel).step_by(3).copied());
-        say(format!(
-            "mean {name}: new / old = {:.3}",
-            of(&new) / of(&old)
-        ));
-    }
-    match (&old.ir16, &new.ir16) {
-        (Some(a), Some(b)) => say(format!(
-            "mean infrared: new / old = {:.3}",
-            mean(b.iter().copied()) / mean(a.iter().copied())
-        )),
-        _ => say("infrared is missing from one of the two"),
-    }
-    let (a, b) = (coarse(&old), coarse(&new));
-    for (name, mirror, flip) in [
-        ("as it is", false, false),
-        ("mirrored", true, false),
-        ("flipped", false, true),
-        ("turned by 180 degrees", true, true),
-    ] {
-        say(format!(
-            "correlation, new {name}: {:.3}",
-            correlation(&a, &turned(&b, mirror, flip))
-        ));
-    }
-    if let Some(out) = &args.out {
-        write_frame(out, &format!("old_{frame}"), old)?;
-        write_frame(out, &format!("new_{frame}"), new)?;
     }
     Ok(())
 }

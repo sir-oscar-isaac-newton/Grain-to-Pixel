@@ -1,15 +1,14 @@
 //! The devices the app talks to, chosen once at start. With `GTP_FAKE_HW=1` they are fixtures, so
 //! the app and its scan jobs run without hardware; otherwise each device is real: the scanner is
 //! driven by the app itself (`CoolscanSource`), and a device that has no adapter yet is simply
-//! absent. While the two are being compared on the scanner, `GTP_NKSCAN` still picks the old nkscan
-//! command line (`NkscanSource`).
+//! absent.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gtp_capture::{list_ports, FakeLight, ScanlightV4};
-use gtp_ingest::{CoolscanSource, FixtureSource, NkscanSource, ScannerSource, NKSCAN_ENV};
+use gtp_ingest::{CoolscanSource, FixtureSource, ScannerSource};
 use gtp_io::{RawDecoder, RawlerDecoder};
 
 use crate::fake_capture::{fake_camera, fake_camera_info, LevelledRawDecoder};
@@ -53,7 +52,7 @@ impl Hardware {
     pub fn from_vars(fake: Option<&str>, fixture_dir: Option<OsString>) -> Self {
         if fake.map(str::trim) != Some("1") {
             return Self {
-                scanner: Some(real_scanner(std::env::var_os(NKSCAN_ENV))),
+                scanner: Some(Arc::new(CoolscanSource::new())),
                 light: SharedLight::new(Box::new(ScanlightV4::new()), list_ports),
                 camera: real_camera(),
                 decoder: Arc::new(RawlerDecoder),
@@ -109,16 +108,6 @@ impl Hardware {
     /// The folder the fixture scanner replays; `None` unless the devices are fixtures.
     pub fn fixture_dir(&self) -> Option<&Path> {
         self.fixture_dir.as_deref()
-    }
-}
-
-/// The scanner of a real run. `program` is the value of `GTP_NKSCAN`: only when it is set does the
-/// old adapter run that program, so that the owner can compare the two. This choice goes with the
-/// old code.
-fn real_scanner(program: Option<OsString>) -> Arc<dyn ScannerSource> {
-    match program {
-        Some(program) => Arc::new(NkscanSource::new(program)),
-        None => Arc::new(CoolscanSource::new()),
     }
 }
 
@@ -198,15 +187,6 @@ mod tests {
             assert!(hw.is_fake(), "{on:?}");
             assert!(hw.scanner.is_some());
         }
-    }
-
-    // The scanner the app drives itself is not listed here: that would probe the real one.
-    #[test]
-    fn a_named_nkscan_program_is_run_instead_of_the_own_scanner_code() {
-        let old = real_scanner(Some("no-such-nkscan-program".into()));
-        let err = old.list_devices().unwrap_err();
-        assert_eq!(err.code, ErrorCode::ScannerUnavailable);
-        assert!(err.details.unwrap().contains("no-such-nkscan-program"));
     }
 
     #[test]

@@ -187,7 +187,7 @@ fn a_preview_gives_the_strip_and_the_count_and_leaves_the_film_in() {
     let roll = preview(&source).unwrap();
     assert_eq!(roll.frame_count, 6);
     assert_eq!((roll.strip.width, roll.strip.height), (6, 1));
-    assert_eq!(roll.strip.rgb16.len(), 18);
+    assert_eq!(roll.strip.rgb16, (0..18).collect::<Vec<u16>>());
     assert_eq!((sim.count("eject"), sim.count("focus")), (0, 0));
     assert_eq!(sim.count("close"), 1);
     assert_eq!(source.frame_tops()[..2], [FIRST_TOP, FIRST_TOP + PITCH]);
@@ -295,6 +295,42 @@ fn frames_come_in_order_with_their_numbers_and_infrared() {
     let run = scan(&source, &without);
     run.result.as_ref().unwrap();
     assert!(run.frames.iter().all(|(_, scan)| scan.ir16.is_none()));
+}
+
+#[test]
+fn the_chosen_settings_reach_the_unit_and_a_scan_leaves_the_film_in() {
+    let sim = Sim::new();
+    let chosen = ScanParams {
+        dpi: 2000,
+        samples: 4,
+        autofocus: true,
+        ..params(1..=1)
+    };
+    let run = scan(&source(&sim), &chosen);
+    run.result.as_ref().unwrap();
+    assert_eq!(
+        sim.state().settings,
+        [Settings {
+            dpi: 2000,
+            samples: 4,
+            ir: true
+        }]
+    );
+    let (_, frame) = &run.frames[0];
+    assert_eq!(
+        (frame.dpi, frame.meta.samples, frame.meta.autofocus),
+        (2000, 4, true)
+    );
+    assert_eq!(sim.count("eject"), 0);
+}
+
+#[test]
+fn a_preview_without_a_thumbnail_fails() {
+    let sim = Sim::new();
+    sim.state().thumbnail = false;
+    let err = preview(&source(&sim)).unwrap_err();
+    assert_eq!(err.code, ErrorCode::ScanFailed);
+    assert!(err.message.contains("thumbnail"), "{}", err.message);
 }
 
 #[test]

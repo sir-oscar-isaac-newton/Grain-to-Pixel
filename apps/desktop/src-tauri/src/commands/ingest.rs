@@ -111,7 +111,7 @@ pub fn triplet_group(paths: Vec<String>) -> CmdResult<Vec<TripletCandidate>> {
     triplets::triplet_group(&paths)
 }
 
-/// The scanner of the app (nkscan, or the fixture one with `GTP_FAKE_HW=1`).
+/// The scanner of the app (the Coolscan, or the fixture one with `GTP_FAKE_HW=1`).
 fn scanner(hardware: &Hardware) -> Result<Arc<dyn ScannerSource>, AppError> {
     hardware
         .scanner
@@ -120,7 +120,7 @@ fn scanner(hardware: &Hardware) -> Result<Arc<dyn ScannerSource>, AppError> {
 }
 
 /// The scanners that can be used right now; `ScannerUnavailable` (with the reason in its message:
-/// not connected, wrong driver, nkscan missing) when there is none.
+/// not connected, wrong driver, held by another program) when there is none.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn scanner_list(hardware: State<'_, Hardware>) -> CmdResult<Vec<DeviceInfo>> {

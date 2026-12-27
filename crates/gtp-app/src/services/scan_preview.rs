@@ -317,7 +317,7 @@ mod tests {
     /// Previews a real thumbnail: `GTP_PREVIEW_STRIP=<tiff> GTP_PREVIEW_FRAMES=36`; writes the
     /// result to `roll-preview.jpg` in the temporary folder and prints where.
     #[test]
-    #[ignore = "needs a thumbnail written by nkscan"]
+    #[ignore = "needs a real roll thumbnail (coolscan_roll preview --out writes strip.tif)"]
     fn a_real_thumbnail_becomes_a_positive_strip() {
         let (Some(path), Some(frames)) = (
             std::env::var_os("GTP_PREVIEW_STRIP"),

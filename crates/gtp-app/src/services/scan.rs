@@ -4,7 +4,12 @@
 //! scanner's own frame number is kept with each frame, so a scan can resume at the next one
 //! ([`scan_resume_point`]). The first scanned frame of a roll sets its film base, as any first frame
 //! does (L-10).
+//!
+//! The job's progress moves while a frame is being scanned: each frame has an equal slice of it,
+//! the scanner's own progress fills the first [`SCAN_SHARE`] of that slice and storing the frame
+//! the rest. The value never goes back.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +27,8 @@ use crate::services::roll_balance::JobBalance;
 
 /// The stage name reported while scanning.
 pub const STAGE: &str = "scanning";
+/// The part of a frame's slice of the progress that scanning it takes; storing it is the rest.
+const SCAN_SHARE: f32 = 0.95;
 
 /// The frame number a scan of `roll` should resume at: one after the highest scanner number among
 /// its scanned frames, or 1 for a roll with none. Above 40 (the most a roll holds) the roll is done.
@@ -90,7 +97,17 @@ pub fn scan_roll(
     params.validate()?;
     let before = library.read(|c| c.get_roll(roll))?;
     let total = params.frame_count().max(1) as f32;
-    let first = *params.frames.start();
+    // Rounding at a frame border, or a source that reports a frame as scanned only after it was
+    // stored, must not pull the bar back: only a value above the highest so far is passed on. NaN
+    // is above nothing.
+    let highest = Cell::new(-1.0_f32);
+    let report = |fraction: f32| {
+        if fraction > highest.get() {
+            highest.set(fraction);
+            ctx.progress(STAGE, fraction);
+        }
+    };
+    let stored = Cell::new(0_u32);
     let mut result = ImportResult::default();
     let mut balance = JobBalance::default();
 
@@ -112,12 +129,15 @@ pub fn scan_roll(
             &mut |number, scan| {
                 ctx.check_cancelled()?;
                 let started = Instant::now();
-                let done = number.saturating_sub(first) as f32;
-                let progress = |step: f32| ctx.progress(STAGE, (done + step / STEPS) / total);
+                let done = stored.get() as f32;
+                let progress = |step: f32| {
+                    report((done + SCAN_SHARE + (1.0 - SCAN_SHARE) * step / STEPS) / total);
+                };
                 progress(0.0);
                 let frame_id = FrameId::new();
                 match store_scan(library, roll, frame_id, number, &scan, ctx, look, &progress) {
                     Ok(estimate) => {
+                        stored.set(stored.get() + 1);
                         result.frames.push(frame_id);
                         balance.record(frame_id, estimate);
                         counters::count_import(library);
@@ -133,8 +153,13 @@ pub fn scan_roll(
                     }
                 }
             },
-            // Progress is reported per stored frame, with its steps, not by the scanner.
-            &|_| {},
+            // The scanner counts from 0 to 1 over all the frames. What is left of that after the
+            // stored frames is its way through the frame it is on.
+            &|share| {
+                let done = stored.get() as f32;
+                let frame = (share * total - done).clamp(0.0, 1.0);
+                report((done + SCAN_SHARE * frame) / total);
+            },
             &token,
         );
         finished.store(true, Ordering::SeqCst);
@@ -229,13 +254,15 @@ fn skip_text(reason: SkipReason) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use gtp_core::testing::synthetic::{self, Params, Pattern};
-    use gtp_ingest::{FixtureSource, FIXTURE_DEVICE_ID};
+    use gtp_core::{JobId, JobResult};
+    use gtp_ingest::{DeviceInfo, FixtureSource, RollPreview, FIXTURE_DEVICE_ID};
     use gtp_io::{from_f32_linear, merge_rgbi, write_tiff16, Compression};
 
     use super::*;
+    use crate::jobs::JobSink;
     use crate::services::roll_frame::{roll_create, RollInput};
     use crate::services::testkit::TempDir;
 
@@ -329,6 +356,173 @@ mod tests {
         fn frames(&self) -> Vec<gtp_core::Frame> {
             self.library.read(|c| c.list_frames(self.roll)).unwrap()
         }
+    }
+
+    /// One thing a scripted scanner does.
+    enum Act {
+        /// Reports this share of the whole scan.
+        Says(f32),
+        /// Hands over the next frame.
+        Frame,
+        /// Ends the scan with this error.
+        Fails(ErrorCode),
+    }
+
+    /// A scanner that follows a script, to report progress from inside a frame.
+    struct Scripted {
+        scan: RawScan,
+        script: Vec<Act>,
+    }
+
+    impl ScannerSource for Scripted {
+        fn list_devices(&self) -> Result<Vec<DeviceInfo>, AppError> {
+            Ok(Vec::new())
+        }
+
+        fn scan(
+            &self,
+            p: &ScanParams,
+            on_frame: &mut dyn FnMut(u32, RawScan) -> Result<(), AppError>,
+            progress: &dyn Fn(f32),
+            _: &CancelToken,
+        ) -> Result<(), AppError> {
+            let mut frames = p.frames.clone();
+            for act in &self.script {
+                match act {
+                    Act::Says(share) => progress(*share),
+                    Act::Frame => {
+                        on_frame(frames.next().unwrap(), self.scan.clone())?;
+                    }
+                    Act::Fails(code) => return Err(AppError::new(*code, "scripted")),
+                }
+            }
+            Ok(())
+        }
+
+        fn preview(&self, _: &str, _: &CancelToken) -> Result<RollPreview, AppError> {
+            Err(AppError::new(ErrorCode::ScannerUnavailable, "scripted"))
+        }
+    }
+
+    /// Keeps the fractions a job reports.
+    #[derive(Default)]
+    struct Fractions(Mutex<Vec<f32>>);
+
+    impl JobSink for Fractions {
+        fn progress(&self, _: JobId, stage: &str, fraction: f32) {
+            assert_eq!(stage, STAGE);
+            self.0.lock().unwrap().push(fraction);
+        }
+        fn done(&self, _: JobId, _: JobResult) {}
+        fn error(&self, _: JobId, _: AppError) {}
+    }
+
+    /// The progress of a scan of `frames` with a scanner that follows `script`.
+    fn progress_of(
+        label: &str,
+        frames: std::ops::RangeInclusive<u32>,
+        script: Vec<Act>,
+    ) -> Vec<f32> {
+        let s = Setup::new(label, 1);
+        let mut picture = None;
+        s.source
+            .scan(
+                &ScanParams::new(FIXTURE_DEVICE_ID, 1..=1),
+                &mut |_, scan| {
+                    picture = Some(scan);
+                    Ok(())
+                },
+                &|_| {},
+                &CancelToken::default(),
+            )
+            .unwrap();
+        let scanner = Scripted {
+            scan: picture.unwrap(),
+            script,
+        };
+        let seen = Arc::new(Fractions::default());
+        let (ctx, _) = JobCtx::standalone_with(seen.clone());
+        // A scripted failure is part of some tests: only the progress is looked at here.
+        let _ = scan_roll(
+            &s.library,
+            s.roll,
+            &scanner,
+            &ScanParams::new(FIXTURE_DEVICE_ID, frames),
+            &ctx,
+            &Events::default(),
+            Look::Neutral,
+        );
+        let fractions = seen.0.lock().unwrap().clone();
+        fractions
+    }
+
+    #[track_caller]
+    fn assert_close(got: &[f32], expected: &[f32]) {
+        assert!(
+            got.len() == expected.len()
+                && got.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-4),
+            "{got:?} is not {expected:?}"
+        );
+    }
+
+    #[test]
+    fn progress_moves_inside_a_frame_never_goes_back_and_ends_at_1() {
+        use Act::{Frame, Says};
+        let got = progress_of(
+            "progress",
+            1..=2,
+            vec![
+                Says(0.0),
+                Says(0.25),
+                // All of frame 1 is reported before it is handed over
+                Says(0.5),
+                Says(f32::NAN),
+                Says(0.1),
+                Frame,
+                // and again once it is stored
+                Says(0.5),
+                Says(0.75),
+                Frame,
+                Says(1.0),
+            ],
+        );
+        // Each frame: 0.475 for the scan, then 0.025 for storing it
+        assert_close(
+            &got,
+            &[0.0, 0.2375, 0.475, 0.4875, 0.5, 0.7375, 0.975, 0.9875, 1.0],
+        );
+    }
+
+    #[test]
+    fn progress_of_a_resumed_scan_starts_at_0() {
+        use Act::{Frame, Says};
+        let got = progress_of(
+            "progress-resumed",
+            3..=5,
+            vec![Says(0.0), Says(1.0 / 6.0), Frame, Frame, Frame],
+        );
+        assert_close(&got[..2], &[0.0, 0.95 / 6.0]);
+        assert_eq!(got.last(), Some(&1.0));
+        assert!(got.windows(2).all(|w| w[0] < w[1]), "{got:?}");
+    }
+
+    #[test]
+    fn progress_of_a_failed_or_cancelled_scan_does_not_jump_to_1() {
+        use Act::{Fails, Frame, Says};
+        // Everything was reported scanned, but the frame never came
+        let failed = progress_of(
+            "progress-failed",
+            1..=1,
+            vec![Says(0.25), Says(1.0), Fails(ErrorCode::ScanFailed)],
+        );
+        assert_close(&failed, &[0.2375, 0.95]);
+
+        let cancelled = progress_of(
+            "progress-cancelled",
+            1..=2,
+            vec![Frame, Says(0.75), Fails(ErrorCode::Cancelled)],
+        );
+        assert_eq!(cancelled.last(), Some(&0.7375), "{cancelled:?}");
     }
 
     #[test]

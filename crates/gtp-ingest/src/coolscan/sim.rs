@@ -67,10 +67,14 @@ pub(super) struct State {
     pub blocks: usize,
     pub supported: bool,
     pub ejects: bool,
+    /// Whether the roll comes with its thumbnail.
+    pub thumbnail: bool,
     /// Every call, in order.
     pub log: Vec<String>,
     /// The rectangle of each finished scan, and the exposure it was given.
     pub scans: Vec<(Area, Option<Exposure>)>,
+    /// The settings of each finished scan.
+    pub settings: Vec<Settings>,
     rules: Vec<(Point, usize, Act)>,
     seen: HashMap<Point, usize>,
     meterings: u32,
@@ -107,8 +111,10 @@ impl Sim {
             blocks: 8,
             supported: true,
             ejects: true,
+            thumbnail: true,
             log: Vec::new(),
             scans: Vec::new(),
+            settings: Vec::new(),
             rules: Vec::new(),
             seen: HashMap::new(),
             meterings: 0,
@@ -171,13 +177,17 @@ impl Sim {
     }
 
     fn roll(&self, kept: Option<Vec<u8>>) -> Roll {
-        let frames = self.state().frames;
+        let (frames, thumbnail) = {
+            let state = self.state();
+            (state.frames, state.thumbnail)
+        };
         Roll {
             frames: (0..frames).map(found).collect(),
-            strip: Some(Picture {
+            strip: thumbnail.then(|| Picture {
                 width: frames as u32,
                 height: 1,
-                rgb16: vec![7; frames * 3],
+                // Each value is its own, so a test sees the order
+                rgb16: (0..frames as u16 * 3).collect(),
                 ir16: None,
             }),
             kept,
@@ -317,6 +327,7 @@ impl Unit for SimUnit {
         self.pass(PassKind::Scan, Point::Scanning, Point::Scanned, on)?;
         let mut state = self.0.state();
         state.scans.push((area, exposure.cloned()));
+        state.settings.push(*settings);
         let tone = (area.top / 100) as u16;
         Ok(Scanned {
             picture: Picture {

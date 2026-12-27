@@ -177,7 +177,9 @@ pub trait ScannerSource: Send + Sync {
     fn list_devices(&self) -> Result<Vec<DeviceInfo>, AppError>;
 
     /// Scans `p.frames` in order, calling `on_frame(frame_number, scan)` as each one completes so
-    /// it can be stored at once. `progress` gets 0 to 1 over the whole scan. Stops with
+    /// it can be stored at once. `progress` gets 0 to 1 over the whole scan, each frame an equal
+    /// share of it, while the frame is being scanned; the caller adds its own part for storing
+    /// one, so the share of a frame may be reported full before or after `on_frame`. Stops with
     /// `Cancelled` once `cancel` is set, and with the error of `on_frame` if that fails; frames
     /// already handed over stay handed over.
     fn scan(

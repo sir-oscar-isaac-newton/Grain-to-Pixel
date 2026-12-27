@@ -2,7 +2,7 @@
 
 Finds out, on the author's LS-50, whether a frame can be scanned at a position of our own choosing, and how the roll preview's thumbnail columns map to scanner addresses. The findings and the reasoning are in [docs/research/nkscan.md](../../../docs/research/nkscan.md), section "Frame positions (R-06)".
 
-It is outside the workspace on purpose, like `nef-probe`: the app runs the nkscan command line and does not depend on the nkscan crate, so this must not become part of any build or CI run.
+It is outside the workspace on purpose, like `nef-probe`: it is a one-off measurement, written before the app used the nkscan crate, and must not become part of any build or CI run.
 
 It uses nkscan 0.22.0, which needs Rust 1.101; `rust-toolchain.toml` here picks that for this folder only.
 
@@ -20,4 +20,4 @@ cargo test --release                             # the measuring code, without t
 
 The scans are at 1000 dpi without infrared, all with the first one's exposure so that they can be compared. The output is printed and kept in `probe-out/report.txt`; the pictures are written next to it as 16-bit PGM files. The folder is git-ignored because the pictures are private, and the next run overwrites it.
 
-The film stays in the scanner; `nkscan eject` takes it out.
+The film stays in the scanner; `cargo run --release -p gtp-ingest --example coolscan_roll -- eject`, run from the repository root, takes it out.

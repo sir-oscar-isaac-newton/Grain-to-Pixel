@@ -96,7 +96,7 @@ If you prefer to keep VueScan's driver, you can scan with VueScan or Nikon Scan 
 
 ### macOS
 
-The author found the scanner with no driver set-up on a MacBook with an M1 Pro chip and scanned one frame on it (2000 dpi, with infrared). Scanning several frames in a row on macOS is not yet tried.
+The author found the scanner with no driver set-up on a MacBook with an M1 Pro chip and has previewed a roll and scanned with infrared in the app there, at 1 and at 2 samples per pixel.
 
 ### Scanning a roll
 
@@ -105,7 +105,7 @@ The author found the scanner with no driver set-up on a MacBook with an M1 Pro c
 3. On the **Scanner** page the app shows "Scanner: …". If not, press **Look again**.
 4. On the **Frames** page you can press **Preview the roll** to see the whole roll. Then set **First frame** and **Last frame**. The app continues after the last frame already scanned into the roll.
 5. On the **Settings** page choose the **Resolution**, the **Samples per pixel** and whether to tick **Also scan the infrared (for dust removal)**.
-6. On the **Scan** page press **Scan**. Each frame is stored as soon as it is scanned. If you cancel or an error happens, the frames before it stay in the roll, and you can continue from the next one. A cancel takes effect when the scanner has finished the movement it is making, so it can take a moment.
+6. On the **Scan** page press **Scan**. The progress bar moves while a frame is being scanned. Each frame is stored as soon as it is scanned. If you cancel or an error happens, the frames before it stay in the roll, and you can continue from the next one. A cancel takes effect when the scanner has finished the movement it is making, so it can take a moment.
 7. Press **Finish** when the roll is done.
 
 What to expect, from the author's tests: loading the film takes about 40 seconds. With the film loaded, a single frame at 4000 dpi with infrared took about 2.5 minutes from start to finish. At 2000 dpi each further frame took about 76 seconds. The scanner refocuses every frame.

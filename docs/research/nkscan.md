@@ -107,6 +107,8 @@ loaded (the frame count of the roll for free), and a frame is refocused every ti
 
 ## The roll preview (H-12)
 
+> `NkscanSource` and the `nkscan_roll` example named here were removed with H-27 (last section). This section stays as the record of the command line.
+
 `ScannerSource::preview(device, cancel)` returns the scanner's framing thumbnail of the whole roll
 and the number of frames it found, without scanning a frame. `NkscanSource` runs
 `scan --thumbnail --frames 1 --dpi 1000 --lock-ae --no-eject` in a folder of its own, reads the frame
@@ -162,7 +164,7 @@ of the roll: scanning frames 5 to 9 alone gives indexes 1 to 5. `scan_resume_poi
 highest scanner number plus one (1 for a roll with none); frames imported from files have no
 number. One scan at a time, and no roll preview while a scan runs and no scan while one runs.
 
-Tested end to end with the fixture scanner. **Not yet run on the LS-50 through the job.**
+Tested end to end with the fixture scanner. It ran on the LS-50 through the job with H-27 (last section).
 
 ## Frame positions (R-06)
 
@@ -193,10 +195,10 @@ Can the grid of the contact sheet (H-13) reach the scanner, so that a frame the 
 
 ### Newer nkscan releases (read 2026-12-25)
 
-The reading above is of 0.17.0, the version the app runs. What changed up to 0.22.0 that matters here, from its changelog and source; none of it has been run on the scanner:
+The reading above is of 0.17.0, the version the app ran until H-27. What changed up to 0.22.0 that matters here, from its changelog and source; none of it has been run on the scanner:
 
 - **Moving a frame is unchanged for the LS-50 on the SA-30.** `framing::register` gained a path for units with the other kind of frame table; the perforation path, and the rule that a record must exist at or before the frame's top, are the same.
-- **Autofocus aimed at the left edge** of the frame on the LS-50 until 0.21.0, which aims at the middle. Scans made through the app (0.17.0) are affected. The same release keeps the left edge of a crop across the film.
+- **Autofocus aimed at the left edge** of the frame on the LS-50 until 0.21.0, which aims at the middle. Scans made through the app before H-27 (0.17.0) are affected. The same release keeps the left edge of a crop across the film.
 - **The frames of a film are kept until eject** (0.19.0), by the command line in a cache file and by the library through `Discovery::to_bytes` and `scan::cache::resume`. Two runs put a frame 0.01 px apart on an LS-50, where they used to be up to 4 px apart.
 - **The LS-50 can multi-sample** (0.18.0), and `--focus hold` or a lens position is possible (0.22.0).
 - **The library needs a newer Rust than the workspace's 1.99.0:** 0.21 was built with 1.100 and 0.22.0 with 1.101 (`Vec::from_fn`). 0.20.0 is the last that builds with 1.99. The probe uses 0.22.0 with a `rust-toolchain.toml` of its own (1.101.0), which leaves the workspace alone. The command line comes as a ready-made program for Windows and macOS, so this only weighs on option A.
@@ -264,7 +266,7 @@ Windows, with the WinUSB driver, the film loaded, and the app and other scanning
 
 - [ ] `$scan list` shows the LS-50
 - [ ] `$scan preview` gives the right number of frames
-- [ ] `$scan compare 2 2000`, with `GTP_NKSCAN` naming the 0.17.0 program: same way round, the sizes and the means of the two scans agree
+- [ ] `$scan compare 2 2000`, with `GTP_NKSCAN` naming the 0.17.0 program: same way round, the sizes and the means of the two scans agree (run on 2026-12-26; the `compare` command was then removed with the old code)
 - [ ] `$scan scan 1 3 2000`: three frames with infrared, all with the exposure of the first
 - [ ] `$scan scan 2 2 --cancel-after 150`: the scan stops, and the short new scan after it works without switching the scanner off
 - [ ] `$scan scan 3 3 --top 3=<address>`, about 300 more than the top the preview prints for frame 3: the frame scans at 4000 dpi with infrared, and the picture is where it was asked for (compare with frame 3 as found; `--out <folder>` writes both)
@@ -277,7 +279,7 @@ On the Mac (no driver needed):
 
 - [ ] In the app: a roll preview and a scan of two frames with infrared
 
-Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The owner found that the scanner sounded normal and that the film sat properly. The owner then checked the app on Windows (a preview and a scan of two frames, a scan without film, the cable unplugged in the middle of a scan) and found it fine. The Mac is still to do.
+Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The owner found that the scanner sounded normal and that the film sat properly. The owner then checked the app on Windows (a preview and a scan of two frames, a scan without film, the cable unplugged in the middle of a scan) and found it fine. On the Mac, the same day, the owner previewed the roll and scanned with infrared in the app and found it fine. A 2x scan in the app then looked stuck to the owner: there was noise and no visible movement. The checklist tool then scanned frame 2 on the same Mac at 4000 dpi with infrared at 2x: 5959 x 3946, 247 s, all 6 frames found (the PC took 228 s). So 2x works over the Mac's USB. The app showed no progress during a frame, which is the likely reason it looked stuck, and it now does. The owner then repeated the 2x scan in the app on the Mac, and it passed. The moving progress bar itself has not been seen on the scanner yet.
 
 | What | Result |
 |---|---|

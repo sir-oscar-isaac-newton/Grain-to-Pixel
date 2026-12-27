@@ -15,24 +15,45 @@ export function findPreset(
 }
 
 /**
- * Whether two sets of options are the same. The JPEG quality only counts when the format is JPEG
- * (it is not shown for TIFF), a missing size is the same as none (full size), a missing colour choice is `auto`, and `ignoreFolder`
- * leaves the folder out.
+ * The options with what a settings file saved before an option existed leaves out: full size,
+ * the `auto` colour choice, the converted picture, no infrared file.
+ */
+export function withDefaults(options: ExportOptions): ExportOptions {
+  return {
+    ...options,
+    long_edge: options.long_edge ?? null,
+    colour: options.colour ?? 'auto',
+    content: options.content ?? 'converted',
+    negative_ir: options.negative_ir ?? false,
+  };
+}
+
+/**
+ * Whether two sets of options would export the same. Only what reaches the file counts: for a
+ * negative that is the infrared choice, the name, the metadata and the folder; for a converted
+ * picture everything but the infrared choice, and the JPEG quality only when the format is JPEG.
+ * `ignoreFolder` leaves the folder out.
  */
 export function sameOptions(
   a: ExportOptions,
   b: ExportOptions,
   { ignoreFolder = false }: { ignoreFolder?: boolean } = {},
 ): boolean {
+  const x = withDefaults(a);
+  const y = withDefaults(b);
+  const both =
+    x.content === y.content &&
+    x.template === y.template &&
+    x.write_metadata === y.write_metadata &&
+    (ignoreFolder || x.dest_dir === y.dest_dir);
+  if (!both) return false;
+  if (x.content === 'negative') return x.negative_ir === y.negative_ir;
   return (
-    a.format === b.format &&
-    a.space === b.space &&
-    (a.format !== 'jpeg' || a.jpeg_quality === b.jpeg_quality) &&
-    a.template === b.template &&
-    a.write_metadata === b.write_metadata &&
-    (a.long_edge ?? null) === (b.long_edge ?? null) &&
-    (a.colour ?? 'auto') === (b.colour ?? 'auto') &&
-    (ignoreFolder || a.dest_dir === b.dest_dir)
+    x.format === y.format &&
+    x.space === y.space &&
+    (x.format !== 'jpeg' || x.jpeg_quality === y.jpeg_quality) &&
+    x.long_edge === y.long_edge &&
+    x.colour === y.colour
   );
 }
 
@@ -50,9 +71,7 @@ export function isModified(options: ExportOptions, preset: ExportPreset): boolea
  */
 export function applyPreset(current: ExportOptions, preset: ExportPreset): ExportOptions {
   return {
-    ...preset.options,
-    long_edge: preset.options.long_edge ?? null,
-    colour: preset.options.colour ?? 'auto',
+    ...withDefaults(preset.options),
     dest_dir: preset.options.dest_dir === '' ? current.dest_dir : preset.options.dest_dir,
   };
 }

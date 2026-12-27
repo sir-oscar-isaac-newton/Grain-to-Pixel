@@ -288,6 +288,8 @@ export const DEFAULT_EXPORT_PRESETS: ExportPreset[] = [
       write_metadata: true,
       long_edge: null,
       colour: 'auto',
+      content: 'converted',
+      negative_ir: false,
     },
   },
   {
@@ -301,6 +303,8 @@ export const DEFAULT_EXPORT_PRESETS: ExportPreset[] = [
       write_metadata: true,
       long_edge: 2048,
       colour: 'auto',
+      content: 'converted',
+      negative_ir: false,
     },
   },
 ];
@@ -1064,10 +1068,13 @@ export const ipc = {
     if (state.exportRefused) {
       throw new IpcError({ code: 'InvalidInput', message: state.exportRefused });
     }
-    // The export is logged as it runs: the frames carry the time from now on.
-    state.frames = state.frames.map((fr) =>
-      frameIds.includes(fr.id) ? { ...fr, exported_at: state.exportedAt } : fr,
-    );
+    // A converted export is logged as it runs: the frames carry the time from now on. A negative
+    // is not an export of the picture, so the app does not log it.
+    if (options.content !== 'negative') {
+      state.frames = state.frames.map((fr) =>
+        frameIds.includes(fr.id) ? { ...fr, exported_at: state.exportedAt } : fr,
+      );
+    }
     return 'job-export-1';
   }),
   libraryVerify: vi.fn(async () => {

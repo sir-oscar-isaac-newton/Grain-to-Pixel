@@ -8,6 +8,10 @@
 //! and log the file in `export_log`. A frame that cannot be exported is reported in the result and
 //! the others carry on; a cancel stops before the next frame or before a write, and the files
 //! already written stay. An existing file is never overwritten: the name gets " (2)", " (3)", ...
+//!
+//! The job can write the negative instead (P-46, `export_negative`): the stored values as a 16-bit
+//! TIFF, with the infrared plane in a second file when asked. That is not an export of the picture,
+//! so it is neither logged nor counted.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use gtp_core::recipe::OutputSpace;
 use gtp_core::{
     AppError, ErrorCode, ExportResult, ExportedFile, FailedExport, FlatField, Frame, FrameId,
-    ImageF32, Look, Recipe, SourceFile,
+    ImageF32, Look, Recipe, Roll, SourceFile,
 };
 use gtp_edit::{apply_sharpen, BalanceMethod, Curve};
 use gtp_io::{encode_jpeg, encode_jpeg_grey, encode_tiff16, encode_tiff16_grey, JPEG_QUALITY};
@@ -34,6 +38,7 @@ use crate::services::develop::{
     applied_light, check_ir, read_ir_plane, read_scan, skip_unusable_ir, together,
 };
 use crate::services::export_metadata;
+use crate::services::export_negative::{read_negative, read_negative_ir, write_negative};
 use crate::services::film_recipe;
 use crate::services::library::Library;
 use crate::services::roll_balance::with_frame_balance;
@@ -49,7 +54,7 @@ const STEPS: f32 = 3.0;
 /// Longest file name stem kept, in characters.
 const MAX_STEM_CHARS: usize = 150;
 /// Most " (n)" suffixes tried before giving up on a name.
-const MAX_SUFFIX: u32 = 10_000;
+pub(crate) const MAX_SUFFIX: u32 = 10_000;
 
 /// The file format of an export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +97,20 @@ pub enum ExportColour {
     Rgb,
 }
 
+/// What an export writes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum ExportContent {
+    /// The picture, converted with the frame's recipe.
+    #[default]
+    Converted,
+    /// The negative, not converted: the values as stored (a camera capture divided by the roll's
+    /// flat field), always as a 16-bit TIFF without a colour profile. The recipe, the colour
+    /// space, the size and the JPEG quality do not apply.
+    Negative,
+}
+
 /// What to export and where.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -120,6 +139,14 @@ pub struct ExportOptions {
     /// file has one profile.
     #[serde(default)]
     pub colour: ExportColour,
+    /// The converted picture or the negative. Settings saved before this option existed load as
+    /// `converted`.
+    #[serde(default)]
+    pub content: ExportContent,
+    /// With a negative, also write the infrared plane of a frame that has one, as a second file
+    /// whose name ends in `_IR`. Settings saved before this option existed load as off.
+    #[serde(default)]
+    pub negative_ir: bool,
 }
 
 /// The shortest and longest long edge, in pixels, that the size option accepts.
@@ -257,7 +284,7 @@ fn file_name(template: &str, parts: &NameParts<'_>) -> Result<String, AppError> 
 }
 
 /// `dir/name`, or the first of `dir/stem (2).ext`, `dir/stem (3).ext`, ... that does not exist.
-fn free_path(dir: &Path, name: &str) -> Result<PathBuf, AppError> {
+pub(crate) fn free_path(dir: &Path, name: &str) -> Result<PathBuf, AppError> {
     let first = dir.join(name);
     if !first.exists() {
         return Ok(first);
@@ -274,6 +301,14 @@ fn free_path(dir: &Path, name: &str) -> Result<PathBuf, AppError> {
 }
 
 impl ExportOptions {
+    /// The extension of the files: a negative is a TIFF whatever `format` says.
+    fn extension(&self) -> &'static str {
+        match self.content {
+            ExportContent::Converted => self.format.extension(),
+            ExportContent::Negative => ExportFormat::Tiff16.extension(),
+        }
+    }
+
     /// Checks the options before any work starts, and creates the destination folder. Returns the\n    /// folder in its canonical form.
     pub fn validate(&self) -> Result<PathBuf, AppError> {
         if !JPEG_QUALITY.contains(&self.jpeg_quality) {
@@ -298,7 +333,7 @@ impl ExportOptions {
                 roll: "Roll",
                 index: 1,
                 frame: FrameId::new(),
-                ext: self.format.extension(),
+                ext: self.extension(),
             },
         )?;
         let dir = PathBuf::from(&self.dest_dir);
@@ -411,6 +446,59 @@ fn finish_full(
     Ok(image)
 }
 
+/// Writes the negative of one frame (see `export_negative`); returns the files.
+fn export_negative_one(
+    library: &Library,
+    frame_id: FrameId,
+    options: &ExportOptions,
+    dir: &Path,
+    ctx: &JobCtx,
+    progress: &dyn Fn(f32),
+) -> Result<Vec<PathBuf>, FrameError> {
+    let (frame, sources, roll) = load_frame(library, frame_id)?;
+    let name = name_of(options, &roll, &frame)?;
+    // Everything is read before anything is written, so a frame that fails leaves no half behind.
+    let picture = read_negative(library, &frame, &sources)?;
+    let infrared = (options.negative_ir && frame.has_ir)
+        .then(|| read_negative_ir(library, &sources))
+        .transpose()?;
+    progress(2.0);
+    // The only check: a pair is not left half written by a cancel.
+    ctx.check_cancelled()?;
+    let metadata = options
+        .write_metadata
+        .then(|| export_metadata::build(&roll, &frame, env!("CARGO_PKG_VERSION")));
+    let paths = write_negative(dir, &name, &picture, infrared.as_ref(), metadata.as_ref())?;
+    progress(3.0);
+    Ok(paths)
+}
+
+/// A frame with its originals and its roll.
+fn load_frame(
+    library: &Library,
+    frame_id: FrameId,
+) -> Result<(Frame, Vec<SourceFile>, Roll), AppError> {
+    library.read(|c| {
+        let frame = c.get_frame(frame_id)?;
+        let sources = c.sources_of(frame_id)?;
+        let roll = c.get_roll(frame.roll_id)?;
+        Ok((frame, sources, roll))
+    })
+}
+
+/// The file name of a frame, as the template asks.
+fn name_of(options: &ExportOptions, roll: &Roll, frame: &Frame) -> Result<String, AppError> {
+    file_name(
+        &options.template,
+        &NameParts {
+            roll: &roll.name,
+            index: frame.index_in_roll,
+            frame: frame.id,
+            ext: options.extension(),
+        },
+    )
+}
+
 /// Renders one frame at full size and writes it; returns the file.
 fn export_one(
     library: &Library,
@@ -421,23 +509,8 @@ fn export_one(
     ctx: &JobCtx,
     progress: &dyn Fn(f32),
 ) -> Result<PathBuf, FrameError> {
-    let (frame, sources, roll) = library
-        .read(|c| {
-            let frame = c.get_frame(frame_id)?;
-            let sources = c.sources_of(frame_id)?;
-            let roll = c.get_roll(frame.roll_id)?;
-            Ok((frame, sources, roll))
-        })
-        .map_err(FrameError::from)?;
-    let name = file_name(
-        &options.template,
-        &NameParts {
-            roll: &roll.name,
-            index: frame.index_in_roll,
-            frame: frame.id,
-            ext: options.format.extension(),
-        },
-    )?;
+    let (frame, sources, roll) = load_frame(library, frame_id)?;
+    let name = name_of(options, &roll, &frame)?;
 
     let flat = library.read(|c| c.get_flat_field(frame.roll_id))?;
     let (full, ir) = read_full_with(library, &frame, &sources, dust_removal, flat.as_ref())?;
@@ -517,6 +590,17 @@ fn export_one(
     Ok(path)
 }
 
+/// Records a converted picture that was written, in the export log and the counters.
+fn log_converted(library: &Library, frame_id: FrameId, format: ExportFormat, path: &Path) {
+    // The file is written; a library that cannot take the log row (read-only) does not undo it.
+    if let Err(err) =
+        library.write(|c| c.log_export(frame_id, format.logged(), &display_path(path)))
+    {
+        tracing::warn!(frame = %frame_id, error = %err.message, "export not logged");
+    }
+    counters::count_export(library);
+}
+
 /// Exports `frame_ids` as described in the module docs; `dust_removal` is the feature flag of that name. Ends with `Cancelled` when cancelled
 /// (files already written stay), or with the error of the options or the library.
 pub fn export_frames(
@@ -540,29 +624,30 @@ pub fn export_frames(
         let started = Instant::now();
         let progress = |step: f32| ctx.progress(STAGE, (i as f32 + step / STEPS) / total);
         progress(0.0);
-        match export_one(
-            library,
-            *frame_id,
-            options,
-            dust_removal,
-            &dir,
-            ctx,
-            &progress,
-        ) {
-            Ok(path) => {
-                let shown = display_path(&path);
-                // The file is written; a library that cannot take the log row (read-only) does not
-                // undo it.
-                if let Err(err) =
-                    library.write(|c| c.log_export(*frame_id, options.format.logged(), &shown))
-                {
-                    tracing::warn!(frame = %frame_id, error = %err.message, "export not logged");
-                }
-                counters::count_export(library);
-                result.files.push(ExportedFile {
+        let written = match options.content {
+            ExportContent::Converted => export_one(
+                library,
+                *frame_id,
+                options,
+                dust_removal,
+                &dir,
+                ctx,
+                &progress,
+            )
+            .map(|path| {
+                log_converted(library, *frame_id, options.format, &path);
+                vec![path]
+            }),
+            ExportContent::Negative => {
+                export_negative_one(library, *frame_id, options, &dir, ctx, &progress)
+            }
+        };
+        match written {
+            Ok(paths) => {
+                result.files.extend(paths.iter().map(|path| ExportedFile {
                     frame_id: *frame_id,
-                    path: shown,
-                });
+                    path: display_path(path),
+                }));
                 result
                     .frame_ms
                     .push(u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX));
@@ -618,6 +703,8 @@ mod tests {
             write_metadata: true,
             long_edge: None,
             colour: ExportColour::Auto,
+            content: ExportContent::Converted,
+            negative_ir: false,
         }
     }
 

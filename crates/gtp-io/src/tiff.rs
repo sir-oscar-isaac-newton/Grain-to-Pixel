@@ -278,16 +278,8 @@ fn encode(
     }
 }
 
-/// Writes a 16-bit TIFF through a temporary file and a rename, so a failure never leaves a
-/// half-written file at `path`.
-pub fn write_tiff16(path: &Path, image: &Tiff16, compression: Compression) -> Result<(), AppError> {
-    if !matches!(image.channels, 1 | 3 | 4) {
-        return Err(AppError::new(
-            ErrorCode::InvalidInput,
-            "Only 1, 3 or 4 channels can be written.",
-        )
-        .with_details(format!("{} channels", image.channels)));
-    }
+/// Refuses an image whose data length does not match its size and channel count.
+pub(crate) fn check_samples(image: &Tiff16) -> Result<(), AppError> {
     let expected = Limits {
         max_side: u32::MAX,
         max_decoded_bytes: u64::MAX,
@@ -303,6 +295,20 @@ pub fn write_tiff16(path: &Path, image: &Tiff16, compression: Compression) -> Re
             image.data.len()
         )));
     }
+    Ok(())
+}
+
+/// Writes a 16-bit TIFF through a temporary file and a rename, so a failure never leaves a
+/// half-written file at `path`.
+pub fn write_tiff16(path: &Path, image: &Tiff16, compression: Compression) -> Result<(), AppError> {
+    if !matches!(image.channels, 1 | 3 | 4) {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Only 1, 3 or 4 channels can be written.",
+        )
+        .with_details(format!("{} channels", image.channels)));
+    }
+    check_samples(image)?;
 
     write_through_temp(path, |writer| {
         encode(writer, image, compression).map_err(map_tiff)

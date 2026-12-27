@@ -48,10 +48,18 @@ export function FrameStrip(props: Props) {
   const left = box?.left ?? 0;
   const width = box?.width ?? 0;
 
-  // The active box is kept in view.
+  // The active box is kept in view. When it moves while out of sight the user is looking at other
+  // frames, so the strip stays there.
+  const before = useRef({ active: 0, left: 0, width: 0 });
   useEffect(() => {
     const element = scroll.current;
+    const was = before.current;
+    before.current = { active, left, width };
     if (!element || drag.current) return;
+    const inSight =
+      was.left + was.width > element.scrollLeft &&
+      was.left < element.scrollLeft + element.clientWidth;
+    if (was.active === active && !inSight && document.activeElement !== list.current) return;
     if (document.activeElement === list.current) {
       // jsdom has no scrollIntoView.
       document

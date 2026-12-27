@@ -1388,6 +1388,15 @@
       "number": 460,
       "title": "Eject the film from the app",
       "branch": "feat/issue-460-eject-button",
+      "status": "completed",
+      "pr": 463,
+      "commit": "af44034"
+    },
+    {
+      "id": "H-13",
+      "number": 200,
+      "title": "Adjust the framing and choose the frames before a scan",
+      "branch": "feat/issue-200-frame-positions",
       "status": "in_progress",
       "pr": null,
       "commit": null

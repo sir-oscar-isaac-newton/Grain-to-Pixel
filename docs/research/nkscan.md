@@ -327,9 +327,9 @@ How the adapter does it, on top of what R-06 measured. None of it has been run o
 - **Positions belong to one measurement.** Each measurement gets a number, which stays while the kept
   frames resume. A scan with positions from another number is refused before the first frame: after an
   eject, another film, a job that dropped the kept frames, and also on a second start.
-- **The start of the film.** The first column can lie up to 56 addresses before the first perforation
-  reading, so a frame asked for up to 64 addresses before it starts at the reading. Further before is
-  refused. The correction of 35 addresses and the limit at the end apply as before.
+- **The start of the film.** The screen lets no frame start before the readings of the preview. The
+  scan reads the perforations again and may get slightly other values, so a frame asked for up to 64
+  addresses before the first reading starts at that reading. Further before is refused. The correction of 35 addresses and the limit at the end apply as before.
 - **Not stored with the roll.** The scan keeps where each frame was found, asked for and scanned in
   `scan_info`.
 

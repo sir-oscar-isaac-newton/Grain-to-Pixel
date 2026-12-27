@@ -119,7 +119,7 @@ The preview shows the roll as a strip with a box at each frame the scanner found
 - **Spacing changed, per frame (mm)** puts each frame a little further from (or, with a minus, closer to) the one before it.
 - **Reset this frame** and **Reset all** go back to where the scanner found the frames.
 
-A frame cannot be moved off the film. The moves belong to that preview and are not kept with the roll: a new preview, an eject, another roll or a failed scan drops them. Some scanners do not say where the frames are; then you can choose frames but not move them.
+A frame cannot be moved off the film. The moves belong to that preview and are not kept with the roll: a new preview, an eject, another roll or a failed scan drops them. After a failed scan the frames you chose stay chosen. Some scanners do not say where the frames are; then you can choose frames but not move them.
 
 The film stays in the scanner after a scan, also after a cancel or an error, so that a roll can be scanned in parts. To get it back, press **Eject film** on the **Scanner** page or the **Scan** page. The button reads "Ejecting…" while the scanner works, and the app says "The film is out." when it is done. The app never ejects by itself. The roll preview disappears as soon as you press the button, because it belongs to the film you take out. If the app says that the film adapter cannot eject, take the film out by hand.
 

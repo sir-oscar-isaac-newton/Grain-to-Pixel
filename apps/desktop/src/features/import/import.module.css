@@ -189,8 +189,14 @@
   border: 2px solid var(--mark-frame-line);
 }
 
+/* A second line, and not only a colour, says which frame is active. */
 .frameBox[data-active] {
   border-color: var(--mark-focus);
+  outline: 1px solid var(--mark-focus);
+  outline-offset: -4px;
+  box-shadow:
+    0 0 0 1px var(--mark-guide-edge),
+    inset 0 0 0 4px var(--mark-guide-edge);
 }
 
 .stripBoxes {
@@ -279,8 +285,10 @@
   border: 1px solid var(--border);
 }
 
+/* Thicker, not only another colour; the padding gives way to it. */
 .picture[data-active] {
-  border-color: var(--text);
+  padding: calc(var(--space-1) - 1px);
+  border: 2px solid var(--text);
 }
 
 .captureStatus,

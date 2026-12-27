@@ -480,6 +480,18 @@ describe('Frames step', () => {
     await waitFor(() => expect(list()).toHaveValue('4'));
   });
 
+  it('keeps a list of frames to scan again when that scan is cancelled', async () => {
+    const user = userEvent.setup();
+    state.scanned = [1, 2];
+    await previewed(user);
+    await user.clear(list());
+    await user.type(list(), '1-3');
+    await scan(user);
+    state.scanned = [1, 2, 3];
+    await jobFailed('Cancelled');
+    await waitFor(() => expect(list()).toHaveValue('1-2'));
+  });
+
   it('wants a new preview after a failed scan, once', async () => {
     const user = userEvent.setup();
     const { container } = await previewed(user);
@@ -492,11 +504,12 @@ describe('Frames step', () => {
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
     // On Frames and on Scan.
     expect(screen.getAllByText(/Preview the roll again before you move/)).toHaveLength(2);
-    expect(list()).toHaveValue('1-40');
+    // Starting again scans no frame that was left out.
+    expect(list()).toHaveValue('1-2');
     await expectNoA11yViolations(container);
 
     await scan(user);
-    expect(request()).toMatchObject({ positions: [], preview_id: null });
+    expect(request()).toMatchObject({ frames: [1, 2], positions: [], preview_id: null });
     jobDone();
     await user.click(previewButton());
     await screen.findByRole('listbox');
@@ -513,8 +526,68 @@ describe('Frames step', () => {
     await user.type(list(), '2');
     await scan(user);
     await jobFailed('ScanFailed');
-    expect(list()).toHaveValue('1-40');
+    expect(list()).toHaveValue('2');
     expect(screen.queryByText(/Preview the roll again before you move/)).not.toBeInTheDocument();
+  });
+
+  it('chooses the frames found after a scan of all 40 was refused', async () => {
+    const user = userEvent.setup();
+    openLibrary();
+    render(<ScanSteps />);
+    await ready();
+    await waitFor(() => expect(start()).toBeEnabled());
+    await scan(user);
+    await jobFailed('ScanFailed');
+    await user.click(previewButton());
+    await screen.findByRole('listbox');
+    expect(list()).toHaveValue('1-4');
+    expect(list()).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('keeps a list typed before the first preview', async () => {
+    const user = userEvent.setup();
+    openLibrary();
+    render(<ScanSteps />);
+    await ready();
+    await user.clear(list());
+    await user.type(list(), '2-3');
+    await user.click(previewButton());
+    await screen.findByRole('listbox');
+    expect(list()).toHaveValue('2-3');
+    expect(ticked()).toEqual([2, 3]);
+  });
+
+  it('scans what the box says after a second preview failed', async () => {
+    const user = userEvent.setup();
+    await previewed(user);
+    await user.clear(list());
+    expect(ticked()).toEqual([]);
+    await user.type(list(), '1-6');
+    expect(start()).toBeDisabled();
+    ipc.scanPreview.mockRejectedValueOnce(new Error('jammed'));
+    await user.click(previewButton());
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+    await waitFor(() => expect(start()).toBeEnabled());
+    expect(list()).toHaveValue('1-6');
+    expect(start()).toHaveTextContent('Scan 6 frames');
+    await scan(user);
+    expect(request()).toMatchObject({ frames: [1, 2, 3, 4, 5, 6], positions: [] });
+  });
+
+  it('leaves the strip where the user scrolled it while all frames move', async () => {
+    const user = userEvent.setup();
+    await previewed(user);
+    const box = strip().parentElement?.parentElement as HTMLElement;
+    Object.defineProperty(box, 'clientWidth', { value: 150 });
+    await user.click(screen.getByRole('radio', { name: 'All frames' }));
+    box.scrollLeft = 200;
+    await user.clear(moved());
+    await user.type(moved(), '1');
+    expect(leftOf(1)).toBeGreaterThan(4);
+    expect(box.scrollLeft).toBe(200);
+    await user.click(tick(4));
+    act(() => tick(3).focus());
+    expect(box.scrollLeft).not.toBe(200);
   });
 
   it('forgets the preview, the moves and the choice on an eject', async () => {

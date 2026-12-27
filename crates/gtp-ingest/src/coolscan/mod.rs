@@ -37,8 +37,8 @@ const STEP_LIMIT: Duration = Duration::from_secs(240);
 /// confirmed on the scanner.
 const LANDING_CORRECTION: u32 = 35;
 /// How far before the first perforation reading a moved frame may be asked to start; it is then
-/// scanned from that reading. The first column of the preview can lie this far before it, because
-/// the readings run backwards by up to 56 addresses (R-06), and the screen lets a frame go there.
+/// scanned from that reading. The screen allows no start before the readings of the preview, but the
+/// scan reads them again, and measurements of the same film differ by up to about 40 addresses.
 const FIRST_READING_SLACK: u32 = 64;
 /// The part of a frame's progress that metering takes, and the passes it is spread over.
 const METERING_SHARE: f32 = 0.2;

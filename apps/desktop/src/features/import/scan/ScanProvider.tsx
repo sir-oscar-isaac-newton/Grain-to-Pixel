@@ -43,6 +43,17 @@ interface Choice {
   frames: number[];
 }
 
+/** A scan started here: the frames it was asked for, and those in the roll before it. */
+interface StartedScan {
+  id: string;
+  asked: number[];
+  before: readonly number[];
+  /** Nobody chose them or saw them on a preview: they are all that may be on the film. */
+  guessed: boolean;
+}
+
+const choiceOf = (frames: number[]): Choice => ({ text: formatFrameList(frames), frames });
+
 /**
  * What the scanner steps share: the scanner, the frames to scan and where they lie, the settings,
  * the roll preview and the eject, so that moving between steps keeps them.
@@ -161,8 +172,8 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
   const [moveMode, setMoveMode] = useState<MoveMode>('one');
   const [activeFrame, setActiveFrame] = useState(1);
   // The scan started here whose end is still to be dealt with.
-  const [scanJob, setScanJob] = useState<string | null>(null);
-  const scanJobState = useLibraryStore((s) => s.jobs.find((j) => j.id === scanJob)?.state);
+  const [scanJob, setScanJob] = useState<StartedScan | null>(null);
+  const scanJobState = useLibraryStore((s) => s.jobs.find((j) => j.id === scanJob?.id)?.state);
   const [dpi, setDpi] = useState<number>(4000);
   const [samples, setSamples] = useState<number>(1);
   // Null until the user chooses: the roll's film type decides until then.
@@ -187,8 +198,14 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
   const total = found ?? MAX_FRAMES;
   const automatic = framesUpTo(total).filter((n) => !scanned?.includes(n));
   const listText = choice?.text ?? formatFrameList(automatic);
-  const frames = choice?.frames ?? automatic;
-  const listProblem = choice ? parseFrameList(choice.text, found).problem : null;
+  // Read again each time: whether a list fits depends on the preview, which can come and go.
+  const read = choice ? parseFrameList(choice.text, found) : null;
+  const frames = !choice
+    ? automatic
+    : choice.text.trim() === ''
+      ? []
+      : (read?.frames ?? choice.frames.filter((n) => n <= total));
+  const listProblem = read?.problem ?? null;
   const nothingLeft = scanned !== null && automatic.length === 0;
   // The automatic choice is only sure once the frames already scanned are known.
   const valid = !listProblem && frames.length > 0 && (choice !== null || scanned !== null);
@@ -283,31 +300,32 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
   useEffect(() => {
     if (scanJob === null || scanJobState === undefined || scanJobState === 'running') return;
     setScanJob(null);
-    if (scanJobState === 'done') {
-      setChoice(null);
-    } else if (scanJobState === 'cancelled') {
-      // What was stored before the stop is left out of the choice.
-      const mine = rolls.current;
-      if (rollId === null) return;
-      scanNumbers(rollId).then(
-        (numbers) => {
-          if (rolls.current !== mine) return;
-          setScanned(numbers);
-          setChoice((was) => {
-            const left = was?.frames.filter((n) => !numbers.includes(n)) ?? [];
-            return left.length > 0 ? { text: formatFrameList(left), frames: left } : null;
-          });
-        },
-        () => {
-          // The roll was just removed.
-        },
-      );
-    } else {
+    const { asked, before, guessed } = scanJob;
+    const stopped = scanJobState !== 'done';
+    // The frames asked for stay the choice, so that starting again does not scan others.
+    const keeps = stopped && !guessed;
+    setChoice(keeps ? choiceOf(asked) : null);
+    if (stopped && scanJobState !== 'cancelled') {
       // After a failed scan the film may lie differently: what was made on the preview goes.
       if (preview) setPreviewNeeded(true);
       dropPreview();
-      setChoice(null);
     }
+    if (rollId === null) return;
+    const mine = rolls.current;
+    // Asked here too: a very short scan is never seen running by the effect above.
+    scanNumbers(rollId).then(
+      (numbers) => {
+        if (rolls.current !== mine) return;
+        setScanned(numbers);
+        if (!keeps) return;
+        // What this scan stored before it stopped is left out of the choice.
+        const left = asked.filter((n) => before.includes(n) || !numbers.includes(n));
+        setChoice(left.length > 0 ? choiceOf(left) : null);
+      },
+      () => {
+        // The roll was just removed.
+      },
+    );
   }, [scanJob, scanJobState, rollId, preview, dropPreview]);
 
   // A running roll preview is stopped when the guide leaves the scanner or the roll.
@@ -323,7 +341,7 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
 
   const setList = (text: string) =>
     setChoice({ text, frames: parseFrameList(text, found).frames ?? frames });
-  const choose = (list: number[]) => setChoice({ text: formatFrameList(list), frames: list });
+  const choose = (list: number[]) => setChoice(choiceOf(list));
   const toggleFrame = (n: number) =>
     choose(
       frames.includes(n) ? frames.filter((f) => f !== n) : [...frames, n].sort((a, b) => a - b),
@@ -351,7 +369,10 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
         preview_id: framing && positions.length > 0 ? framing.preview_id : null,
       });
       addJob({ id: job, kind: 'scan', rollName: roll.name, fraction: 0, state: 'running' });
-      if (rolls.current === mine) setScanJob(job);
+      if (rolls.current === mine) {
+        const guessed = choice === null && preview === null;
+        setScanJob({ id: job, asked: frames, before: scanned ?? [], guessed });
+      }
     } catch (e) {
       if (rolls.current === mine) {
         setStartError(t('import.scanner.startFailed', { message: messageOf(e) }));
@@ -366,6 +387,7 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
     if (!device || useEjectStore.getState().ejecting) return;
     dropEjectOutcome();
     const mine = rolls.current;
+    const replaces = preview !== null;
     setPreviewingNow(true);
     dropPreview();
     setPreviewError(null);
@@ -374,8 +396,8 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
       if (rolls.current === mine) {
         setPreview(image);
         setPreviewNeeded(false);
-        // A choice made before may name frames this film does not have.
-        setChoice(null);
+        // A choice made on another preview is not one for this film; a list typed without one is.
+        if (replaces) setChoice(null);
       }
     } catch (e) {
       // A cancel is the user's own doing, not a failure.

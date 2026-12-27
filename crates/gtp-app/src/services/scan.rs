@@ -2,8 +2,8 @@
 //! scanner finishes is stored at once, the way an imported TIFF is (originals, hash, starting
 //! recipe, thumbnail, catalog row), so a cancel or an error on frame k keeps frames 1 to k-1. The
 //! scanner's own frame number is kept with each frame, so a scan can resume at the next one
-//! ([`scan_resume_point`]) and the screen knows which frames are already there ([`scan_numbers`]). The first scanned frame of a roll sets its film base, as any first frame
-//! does (L-10).
+//! ([`scan_resume_point`]) and the screen knows which frames are already there ([`scan_numbers`]).
+//! The first scanned frame of a roll sets its film base, as any first frame does (L-10).
 //!
 //! The job's progress moves while a frame is being scanned: each frame has an equal slice of it,
 //! the scanner's own progress fills the first [`SCAN_SHARE`] of that slice and storing the frame

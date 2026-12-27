@@ -101,6 +101,7 @@ impl LibraryUnit {
         Ok(Roll {
             frames: discovery.frames.iter().copied().map(area).collect(),
             strip,
+            column_addresses: discovery.column_addresses.clone(),
             kept,
         })
     }

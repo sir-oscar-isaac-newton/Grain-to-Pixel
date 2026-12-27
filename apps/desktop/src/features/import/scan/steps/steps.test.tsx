@@ -8,6 +8,7 @@ import {
   listeners,
   makeRoll,
   resetFake,
+  rollPreview,
   state,
 } from '../../../library/fake-ipc';
 import { resetLibraryStore, useLibraryStore } from '../../../library/library-store';
@@ -29,8 +30,8 @@ function openLibrary(over = {}, roll: Parameters<typeof makeRoll>[0] = {}) {
   return made;
 }
 
-const field = (name: string) => screen.getByRole('spinbutton', { name });
-const start = () => screen.getByRole('button', { name: /^Scan( frames?|$)/ });
+const list = () => screen.getByRole('textbox', { name: 'Frames to scan' });
+const start = () => screen.getByRole('button', { name: /^Scan( \d+ frames?)?$/ });
 const ir = () => screen.getByRole('checkbox', { name: /infrared/ });
 
 describe('Scanner steps', () => {
@@ -43,13 +44,12 @@ describe('Scanner steps', () => {
     openLibrary();
     render(<ScanSteps />);
     expect(await screen.findByText('Scanner: Nikon LS-50 ED.')).toBeInTheDocument();
-    expect(field('First frame')).toHaveValue(1);
-    expect(field('Last frame')).toHaveValue(40);
+    expect(list()).toHaveValue('1-40');
     expect(screen.getByRole('combobox', { name: 'Resolution' })).toHaveValue('4000');
     expect(screen.getByRole('combobox', { name: 'Samples per pixel' })).toHaveValue('1');
     expect(ir()).toBeChecked();
-    expect(screen.getByText('No frame of this roll has been scanned yet.')).toBeInTheDocument();
-    expect(start()).toHaveTextContent('Scan frames 1 to 40');
+    expect(start()).toHaveTextContent('Scan 40 frames');
+    expect(screen.getByText('Frames to scan: 1-40.')).toBeInTheDocument();
   });
 
   it.each([
@@ -92,28 +92,30 @@ describe('Scanner steps', () => {
     expect(start()).toBeEnabled();
   });
 
-  it('refuses frames outside 1 to 40 or in the wrong order, in words', async () => {
+  it('refuses a list that does not read, in words', async () => {
     const user = userEvent.setup();
     openLibrary();
     render(<ScanSteps />);
     await screen.findByText('Scanner: Nikon LS-50 ED.');
-    await user.clear(field('First frame'));
-    await user.type(field('First frame'), '0');
-    expect(screen.getByText('A frame is a whole number from 1 to 40.')).toBeInTheDocument();
-    expect(field('First frame')).toHaveAttribute('aria-invalid', 'true');
+    await user.clear(list());
+    expect(screen.getByText('Tick or type at least one frame.')).toBeInTheDocument();
+    expect(list()).toHaveAttribute('aria-invalid', 'true');
+    expect(list()).toHaveAccessibleDescription(/Tick or type at least one frame/);
     expect(start()).toBeDisabled();
 
-    await user.clear(field('First frame'));
-    await user.type(field('First frame'), '12');
-    await user.clear(field('Last frame'));
-    await user.type(field('Last frame'), '9');
-    expect(screen.getByText('The last frame must not come before the first.')).toBeInTheDocument();
+    await user.type(list(), '12-9');
+    expect(screen.getByText(/A range goes from the lower frame/)).toBeInTheDocument();
     expect(start()).toBeDisabled();
 
-    await user.clear(field('Last frame'));
-    await user.type(field('Last frame'), '12');
+    await user.clear(list());
+    await user.type(list(), '0');
+    expect(screen.getByText('Frames are numbered from 1 to 40.')).toBeInTheDocument();
+
+    await user.clear(list());
+    await user.type(list(), '12');
+    expect(list()).not.toHaveAttribute('aria-invalid');
     expect(start()).toBeEnabled();
-    expect(start()).toHaveTextContent('Scan frame 12');
+    expect(start()).toHaveTextContent('Scan 1 frame');
     expect(ipc.scanStart).not.toHaveBeenCalled();
   });
 
@@ -122,8 +124,8 @@ describe('Scanner steps', () => {
     const roll = openLibrary();
     render(<ScanSteps />);
     await screen.findByText('Scanner: Nikon LS-50 ED.');
-    await user.clear(field('Last frame'));
-    await user.type(field('Last frame'), '3');
+    await user.clear(list());
+    await user.type(list(), '1-3');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Resolution' }), '2000');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Samples per pixel' }), '4');
     await user.click(ir());
@@ -132,18 +134,19 @@ describe('Scanner steps', () => {
     await waitFor(() =>
       expect(ipc.scanStart).toHaveBeenCalledWith(roll.id, {
         device_id: 'usb:1',
-        first_frame: 1,
-        last_frame: 3,
+        frames: [1, 2, 3],
         dpi: 2000,
         samples: 4,
         ir: false,
         autofocus: false,
+        positions: [],
+        preview_id: null,
       }),
     );
     const jobs = await screen.findByRole('list', { name: 'Background jobs' });
     expect(within(jobs).getByText('Scan into Harbour')).toBeInTheDocument();
     // While it runs the settings are locked.
-    expect(field('First frame')).toBeDisabled();
+    expect(list()).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Resolution' })).toBeDisabled();
     expect(ir()).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Preview the roll' })).toBeDisabled();
@@ -168,7 +171,7 @@ describe('Scanner steps', () => {
     await screen.findByText('Scanner: Nikon LS-50 ED.');
     await user.click(start());
     await screen.findByRole('list', { name: 'Background jobs' });
-    state.resume = 3;
+    state.scanned = [1, 2];
     act(() =>
       listeners.done.forEach((cb) =>
         cb({
@@ -187,39 +190,32 @@ describe('Scanner steps', () => {
       ),
     );
     expect(await screen.findByText('2 frames scanned')).toBeInTheDocument();
-    expect(field('First frame')).toBeEnabled();
-    // The roll now has frames 1 and 2: the form offers frame 3.
-    expect(await screen.findByText(/Continue at frame 3/)).toBeInTheDocument();
-    expect(field('First frame')).toHaveValue(3);
+    expect(list()).toBeEnabled();
+    // The roll now has frames 1 and 2: the choice is the rest.
+    await waitFor(() => expect(list()).toHaveValue('3-40'));
   });
 
-  it('continues at the next frame after a stop, and can start again from frame 1', async () => {
+  it('leaves out the frames scanned into the roll, and Tick all brings them back', async () => {
     const user = userEvent.setup();
     const roll = openLibrary();
-    state.resume = 6;
+    state.scanned = [1, 2, 5];
     render(<ScanSteps />);
-    expect(await screen.findByText(/Continue at frame 6/)).toBeInTheDocument();
-    expect(field('First frame')).toHaveValue(6);
-    expect(ipc.scanResumePoint).toHaveBeenCalledWith(roll.id);
-
-    await user.click(screen.getByRole('button', { name: 'Start from frame 1' }));
-    expect(field('First frame')).toHaveValue(1);
+    await waitFor(() => expect(list()).toHaveValue('3-4, 6-40'));
+    expect(ipc.scanNumbers).toHaveBeenCalledWith(roll.id);
+    await user.click(screen.getByRole('button', { name: 'Tick all' }));
+    expect(list()).toHaveValue('1-40');
     await user.click(start());
-    await waitFor(() =>
-      expect(ipc.scanStart).toHaveBeenCalledWith(
-        roll.id,
-        expect.objectContaining({ first_frame: 1 }),
-      ),
-    );
+    await waitFor(() => expect(ipc.scanStart).toHaveBeenCalled());
+    expect(ipc.scanStart.mock.calls[0]?.[1].frames).toHaveLength(40);
   });
 
   it('says when every frame of the roll has been scanned', async () => {
     openLibrary();
-    state.resume = 41;
+    state.scanned = Array.from({ length: 40 }, (_, i) => i + 1);
     render(<ScanSteps />);
-    expect(
-      (await screen.findAllByText('All 40 frames of this roll have been scanned.')).length,
-    ).toBe(2);
+    expect((await screen.findAllByText(/Every frame has been scanned into this roll/)).length).toBe(
+      2,
+    );
     expect(start()).toBeDisabled();
   });
 
@@ -239,23 +235,19 @@ describe('Scanner steps', () => {
   it('previews the roll as a strip with its frame count', async () => {
     const user = userEvent.setup();
     openLibrary();
-    state.previewImage = {
-      frame_count: 36,
-      pitch: 143,
-      strip_width: 5149,
-      strip_height: 96,
-      strip_jpeg: [0xff, 0xd8, 0xff, 0xd9],
-    };
+    state.previewImage = rollPreview(36, false);
     render(<ScanSteps />);
     await screen.findByText('Scanner: Nikon LS-50 ED.');
     await user.click(screen.getByRole('button', { name: 'Preview the roll' }));
     const image = await screen.findByRole('img', { name: /36 frames side by side/ });
     expect(image).toHaveAttribute('src', expect.stringMatching(/^data:image\/jpeg;base64,/));
-    expect(image).toHaveAttribute('width', '5149');
-    // The strip scrolls, so it can be reached to scroll it with the keyboard.
-    expect(screen.getByRole('region', { name: 'Scan preview' })).toHaveAttribute('tabindex', '0');
-    // Its pitch lines are a gradient, which a contrast theme would drop.
-    expect(document.querySelector('[class*="previewStrip"]')).toHaveAttribute('data-keep-colours');
+    expect(image).toHaveAttribute('width', '3600');
+    // The strip scrolls and is the one tab stop for the frames on it.
+    const strip = screen.getByRole('listbox', { name: 'Frames on the strip' });
+    expect(strip).toHaveAttribute('tabindex', '0');
+    expect(within(strip).getAllByRole('option')).toHaveLength(36);
+    // Its boxes are light lines with dark edges, which a contrast theme would drop.
+    expect(image.parentElement).toHaveAttribute('data-keep-colours');
     expect(screen.getByText(/36 frames found/)).toBeInTheDocument();
     expect(ipc.scanPreview).toHaveBeenCalledWith('usb:1');
   });
@@ -349,7 +341,7 @@ describe('Scanner steps', () => {
     const ready = render(<ScanSteps />);
     await screen.findByText('Scanner: Nikon LS-50 ED.');
     await expectNoA11yViolations(ready.container);
-    await user.clear(field('First frame'));
+    await user.clear(list());
     await expectNoA11yViolations(ready.container);
     await user.click(screen.getByRole('button', { name: 'Preview the roll' }));
     await screen.findByRole('img', { name: /frames side by side/ });

@@ -1,11 +1,12 @@
 //! The adapter above the traits, against the simulated scanner of `sim.rs`.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
-use super::sim::{found, Act, Point, Sim, DEVICE, FIRST_TOP, LENGTH, PITCH};
+use super::sim::{
+    found, Act, Point, Sim, COLUMNS, COLUMN_STEP, DEVICE, FIRST_COLUMN, FIRST_TOP, LENGTH, PITCH,
+};
 use super::unit::{Exposure, Listing};
 use super::*;
 
@@ -186,9 +187,10 @@ fn a_preview_gives_the_strip_and_the_count_and_leaves_the_film_in() {
     let source = source(&sim);
     let roll = preview(&source).unwrap();
     assert_eq!(roll.frame_count, 6);
-    assert_eq!((roll.strip.width, roll.strip.height), (6, 1));
-    assert_eq!(roll.strip.rgb16, (0..18).collect::<Vec<u16>>());
+    assert_eq!((roll.strip.width, roll.strip.height), (24, 1));
+    assert_eq!(roll.strip.rgb16, (0..72).collect::<Vec<u16>>());
     assert_eq!((sim.count("eject"), sim.count("focus")), (0, 0));
+    assert_eq!(sim.count("perforations"), 0, "a preview asks nothing more");
     assert_eq!(sim.count("close"), 1);
     assert_eq!(source.frame_tops()[..2], [FIRST_TOP, FIRST_TOP + PITCH]);
 }
@@ -210,7 +212,7 @@ fn the_frames_are_measured_once_while_the_film_stays() {
     let source = source(&sim);
     preview(&source).unwrap();
     scan(&source, &params(1..=2)).result.unwrap();
-    assert_eq!(preview(&source).unwrap().strip.width, 6);
+    assert_eq!(preview(&source).unwrap().strip.width, 24);
     assert_eq!((sim.count("discover"), sim.count("resume")), (1, 2));
 
     // Another roll: the kept frames do not resume
@@ -697,14 +699,15 @@ fn gives_up_after(data: Duration, step: Duration, passed: Duration, point: Point
         sim.state().loaded = false;
     }
     let source = with_limits(&sim, data, step);
-    if point == Point::Resume {
+    let mut p = params(1..=1);
+    if point == Point::Perforations {
+        p = moved_to(1..=1, &[(1, 2_000)]);
+    }
+    // Frames are moved on a preview, and only kept frames are resumed
+    if matches!(point, Point::Resume | Point::Perforations) {
         preview(&source).unwrap();
     }
     let release = stall(&sim, point);
-    let mut p = params(1..=1);
-    if point == Point::Perforations {
-        p.positions = BTreeMap::from([(1, 2_000)]);
-    }
     let started = Instant::now();
     let err = match point {
         Point::Eject => source.eject(DEVICE).unwrap_err(),
@@ -808,22 +811,47 @@ fn a_panic_in_the_scanner_code_is_an_error_and_frees_the_unit() {
     scan(&source, &params(1..=1)).result.unwrap();
 }
 
+/// Positions made on the first preview of a source.
 fn moved_to(frames: std::ops::RangeInclusive<u32>, positions: &[(u32, u32)]) -> ScanParams {
     ScanParams {
         positions: positions.iter().copied().collect(),
+        preview_id: Some(1),
         ..params(frames)
     }
+}
+
+/// A source that has previewed the roll, as frames are only moved on a preview.
+fn previewed(sim: &Sim) -> CoolscanSource {
+    let source = source(sim);
+    preview(&source).unwrap();
+    source
 }
 
 fn areas(sim: &Sim) -> Vec<Area> {
     sim.state().scans.iter().map(|s| s.0).collect()
 }
 
+fn preview_id(source: &CoolscanSource) -> u32 {
+    preview(source).unwrap().framing.unwrap().preview_id
+}
+
+/// The positions of the run are refused as made on another preview, and no frame was touched.
+#[track_caller]
+fn assert_stale(sim: &Sim, run: &Run) {
+    assert_eq!(run.code(), ErrorCode::InvalidInput);
+    assert!(
+        run.error().message.contains("Preview the roll again"),
+        "{}",
+        run.error().message
+    );
+    assert_eq!((sim.count("focus"), sim.count("perforations")), (0, 0));
+}
+
 #[test]
 fn a_position_where_the_frame_was_found_needs_no_correction() {
     let sim = Sim::new();
     let p = moved_to(2..=2, &[(2, found(1).top)]);
-    scan(&source(&sim), &p).result.unwrap();
+    scan(&previewed(&sim), &p).result.unwrap();
     assert_eq!(areas(&sim), [found(1)]);
     assert_eq!(sim.count("perforations"), 0);
 }
@@ -832,7 +860,8 @@ fn a_position_where_the_frame_was_found_needs_no_correction() {
 fn a_moved_frame_is_scanned_a_little_further_with_the_found_size() {
     let sim = Sim::new();
     let p = moved_to(1..=2, &[(2, 8_000)]);
-    scan(&source(&sim), &p).result.unwrap();
+    let run = scan(&previewed(&sim), &p);
+    run.result.as_ref().unwrap();
     assert_eq!(
         areas(&sim),
         [
@@ -844,6 +873,30 @@ fn a_moved_frame_is_scanned_a_little_further_with_the_found_size() {
             }
         ]
     );
+    let positions: Vec<_> = run.frames.iter().map(|(_, s)| s.meta.position).collect();
+    assert_eq!(
+        positions,
+        [
+            Some(ScanPosition {
+                found: found(0).top,
+                asked: None,
+                scanned: found(0).top,
+            }),
+            Some(ScanPosition {
+                found: found(1).top,
+                asked: Some(8_000),
+                scanned: 8_000 + LANDING_CORRECTION,
+            }),
+        ]
+    );
+}
+
+#[test]
+fn moved_frames_may_overlap() {
+    let sim = Sim::new();
+    let p = moved_to(1..=2, &[(1, 5_000), (2, 5_000)]);
+    scan(&previewed(&sim), &p).result.unwrap();
+    assert_eq!(areas(&sim)[0].top, areas(&sim)[1].top);
 }
 
 #[test]
@@ -851,7 +904,7 @@ fn the_correction_does_not_push_a_frame_past_the_end() {
     let sim = Sim::new();
     let end = sim.state().end;
     let p = moved_to(1..=1, &[(1, end - LENGTH - 3)]);
-    scan(&source(&sim), &p).result.unwrap();
+    scan(&previewed(&sim), &p).result.unwrap();
     assert_eq!(
         (areas(&sim)[0].top, areas(&sim)[0].bottom),
         (end - LENGTH, end)
@@ -860,52 +913,55 @@ fn the_correction_does_not_push_a_frame_past_the_end() {
 
 #[test]
 fn a_position_out_of_reach_is_refused_before_any_frame_is_scanned() {
-    for asked in [499, 60_000 - LENGTH + 1, u32::MAX] {
+    // The first reading is 500
+    for asked in [500 - FIRST_READING_SLACK - 1, 60_000 - LENGTH + 1, u32::MAX] {
         let sim = Sim::new();
-        let run = scan(&source(&sim), &moved_to(1..=3, &[(3, asked)]));
+        let run = scan(&previewed(&sim), &moved_to(1..=3, &[(3, asked)]));
         assert_eq!(run.code(), ErrorCode::InvalidInput, "{asked}");
         assert!(run.error().message.starts_with("Frame 3"), "{asked}");
         assert_eq!(sim.count("focus"), 0, "{asked}");
     }
-    // The smallest reading itself is reached
-    let sim = Sim::new();
-    scan(&source(&sim), &moved_to(1..=1, &[(1, 500)]))
-        .result
-        .unwrap();
 
     let sim = Sim::new();
     sim.state().readings.clear();
-    let run = scan(&source(&sim), &moved_to(1..=1, &[(1, 2_000)]));
+    let run = scan(&previewed(&sim), &moved_to(1..=1, &[(1, 2_000)]));
     assert_eq!(run.code(), ErrorCode::ScanFailed);
     assert_eq!(sim.count("focus"), 0);
 }
 
 #[test]
-fn moved_frames_are_refused_when_the_film_has_changed() {
+fn a_frame_asked_for_just_before_the_first_reading_starts_at_it() {
+    for asked in [500 - FIRST_READING_SLACK, 499, 500] {
+        let sim = Sim::new();
+        let run = scan(&previewed(&sim), &moved_to(1..=1, &[(1, asked)]));
+        run.result.as_ref().unwrap();
+        assert_eq!(areas(&sim)[0].top, 500 + LANDING_CORRECTION, "{asked}");
+        assert_eq!(run.frames[0].1.meta.position.unwrap().asked, Some(asked));
+    }
+}
+
+#[test]
+fn moved_frames_are_refused_when_the_film_has_changed_also_on_the_second_start() {
     // A position where the frame was found is refused too: it was found on the other film
     for asked in [8_000, found(1).top] {
         let sim = Sim::new();
-        let source = source(&sim);
-        preview(&source).unwrap();
+        let source = previewed(&sim);
         sim.state().film = 2;
         let p = moved_to(1..=3, &[(2, asked)]);
-        let run = scan(&source, &p);
-        assert_eq!(run.code(), ErrorCode::InvalidInput, "{asked}");
-        assert!(
-            run.error().message.contains("Preview the roll again"),
-            "{}",
-            run.error().message
-        );
-        assert_eq!(
-            (sim.count("focus"), sim.count("perforations")),
-            (0, 0),
-            "{asked}"
-        );
-
-        // The new film's frames were kept, so the preview asked for does not measure again
-        preview(&source).unwrap();
+        assert_stale(&sim, &scan(&source, &p));
+        // The new film's frames were kept, and resume: the positions are still of the old one
+        assert_stale(&sim, &scan(&source, &p));
         assert_eq!((sim.count("discover"), sim.count("resume")), (2, 2));
-        scan(&source, &p).result.unwrap();
+
+        // The preview asked for does not measure again, and its positions are used
+        let id = preview_id(&source);
+        assert_eq!(id, 2);
+        assert_eq!(sim.count("discover"), 2);
+        let again = ScanParams {
+            preview_id: Some(id),
+            ..p
+        };
+        scan(&source, &again).result.unwrap();
 
         // A scan that moves nothing takes another film as it comes
         sim.state().film = 3;
@@ -914,27 +970,167 @@ fn moved_frames_are_refused_when_the_film_has_changed() {
 }
 
 #[test]
-fn moved_frames_are_used_when_no_frames_were_kept() {
+fn a_preview_keeps_its_number_while_the_film_stays_and_gets_a_new_one_after() {
     let sim = Sim::new();
     let source = source(&sim);
-    preview(&source).unwrap();
-    source.eject(DEVICE).unwrap();
+    assert_eq!(preview_id(&source), 1);
+    scan(&source, &params(1..=1)).result.unwrap();
+    assert_eq!(preview_id(&source), 1);
     sim.state().film = 2;
-    scan(&source, &moved_to(1..=1, &[(1, 2_000)]))
-        .result
-        .unwrap();
-    assert_eq!(areas(&sim)[0].top, 2_000 + LANDING_CORRECTION);
-    assert_eq!((sim.count("discover"), sim.count("resume")), (2, 0));
+    assert_eq!(preview_id(&source), 2);
+    source.eject(DEVICE).unwrap();
+    assert_eq!(preview_id(&source), 3);
+}
+
+#[test]
+fn moved_frames_are_refused_after_an_eject() {
+    let sim = Sim::new();
+    let source = previewed(&sim);
+    source.eject(DEVICE).unwrap();
+    assert_stale(&sim, &scan(&source, &moved_to(1..=1, &[(1, 2_000)])));
+}
+
+#[test]
+fn moved_frames_are_refused_once_the_kept_frames_were_dropped() {
+    let lost = || Act::Fail(Fault::Lost("unplugged".into()));
+    let no_film = || Act::Fail(Fault::NoFilm("gone".into()));
+    let p = moved_to(1..=1, &[(1, 2_000)]);
+    for (point, fault) in [
+        (Point::Open, Some(lost())),
+        (Point::Film, Some(no_film())),
+        (Point::Stage, None),
+    ] {
+        let sim = Sim::new();
+        let source = previewed(&sim);
+        let token = CancelToken::default();
+        let cancels = fault.is_none();
+        let act = fault.unwrap_or_else(|| Act::Cancel(token.clone()));
+        sim.on(point, sim.passed(point) + 1, act);
+        let failed = scan_with(&source, &p, &token);
+        assert!(failed.result.is_err(), "{point:?}");
+        assert_eq!(failed.code() == ErrorCode::Cancelled, cancels, "{point:?}");
+        assert_stale(&sim, &scan(&source, &p));
+    }
+}
+
+#[test]
+fn moved_frames_need_the_number_of_the_preview_in_use_on_the_same_scanner() {
+    let sim = Sim::new();
+    let source = previewed(&sim);
+    let p = moved_to(1..=1, &[(1, 2_000)]);
+    let wrong = ScanParams {
+        preview_id: Some(2),
+        ..p.clone()
+    };
+    assert_stale(&sim, &scan(&source, &wrong));
+
+    let other = ScanParams {
+        device_id: "usb:9".into(),
+        ..p.clone()
+    };
+    assert_stale(&sim, &scan(&source, &other));
+
+    let opened = sim.count("open");
+    let without = ScanParams {
+        preview_id: None,
+        ..p
+    };
+    assert_eq!(scan(&source, &without).code(), ErrorCode::InvalidInput);
+    assert_eq!(sim.count("open"), opened);
+}
+
+#[test]
+fn a_preview_says_where_the_frames_and_the_columns_lie() {
+    for more in [0, 3] {
+        let sim = Sim::new();
+        sim.state().addresses = Some(more);
+        let framing = preview(&source(&sim)).unwrap().framing.unwrap();
+        assert_eq!(framing.preview_id, 1);
+        assert_eq!(framing.frames.len(), 6);
+        assert_eq!(
+            framing.frames[1],
+            FoundFrame {
+                top: FIRST_TOP + PITCH,
+                length: LENGTH
+            }
+        );
+        // One address for each of the strip's columns, the rest cut off
+        let columns: Vec<u32> = (0..6 * COLUMNS as u32)
+            .map(|x| FIRST_COLUMN + COLUMN_STEP * x)
+            .collect();
+        assert_eq!(framing.column_addresses, columns, "{more}");
+        // The last frame ends after the last column
+        assert_eq!(
+            (framing.first, framing.end),
+            (FIRST_COLUMN, found(5).bottom)
+        );
+    }
+}
+
+#[test]
+fn the_film_runs_from_the_earlier_to_the_later_of_columns_and_frames() {
+    let limits = |change: &dyn Fn(&Sim)| {
+        let sim = Sim::new();
+        change(&sim);
+        let framing = preview(&source(&sim)).unwrap().framing.unwrap();
+        (framing.first, framing.end)
+    };
+    // Columns that start after the first frame and run past the last one
+    let long = |sim: &Sim| {
+        let mut state = sim.state();
+        state.first_column = 1_200;
+        state.column_step = 1_700;
+    };
+    let last_column = 1_200 + 1_700 * 23;
+    assert_eq!(limits(&long), (FIRST_TOP, last_column));
+    // What the scanner reaches cuts the columns, but never a frame as found
+    let reach = |end| {
+        move |sim: &Sim| {
+            long(sim);
+            sim.state().end = end;
+        }
+    };
+    assert_eq!(limits(&reach(39_000)).1, 39_000);
+    assert_eq!(limits(&reach(100)).1, found(5).bottom);
+}
+
+#[test]
+fn a_preview_without_usable_columns_or_a_kept_measurement_cannot_move_frames() {
+    for (addresses, keeps) in [(None, true), (Some(-1), true), (Some(0), false)] {
+        let sim = Sim::new();
+        sim.state().addresses = addresses;
+        sim.state().keeps = keeps;
+        let roll = preview(&source(&sim)).unwrap();
+        assert_eq!(roll.framing, None, "{addresses:?} {keeps}");
+        assert_eq!(roll.frame_count, 6);
+    }
+}
+
+#[test]
+fn a_list_with_gaps_is_scanned_in_order() {
+    let sim = Sim::new();
+    let run = scan(&source(&sim), &ScanParams::new(DEVICE, [2, 4, 5]));
+    run.result.as_ref().unwrap();
+    assert_eq!(run.numbers(), [2, 4, 5]);
+    assert_eq!(areas(&sim), [found(1), found(3), found(4)]);
+    assert_eq!(run.progress.last(), Some(&1.0));
+    assert!(
+        run.progress.windows(2).all(|w| w[0] < w[1]),
+        "{:?}",
+        run.progress
+    );
 }
 
 #[test]
 fn a_frame_the_scanner_did_not_find_is_refused_with_the_count() {
-    let sim = Sim::new();
-    let run = scan(&source(&sim), &params(5..=7));
-    assert_eq!(run.code(), ErrorCode::InvalidInput);
-    assert_eq!(
-        run.error().message,
-        "The scanner found only 6 frames on this roll."
-    );
-    assert_eq!(sim.count("focus"), 0);
+    for frames in [vec![5, 6, 7], vec![2, 9]] {
+        let sim = Sim::new();
+        let run = scan(&source(&sim), &ScanParams::new(DEVICE, frames));
+        assert_eq!(run.code(), ErrorCode::InvalidInput);
+        assert_eq!(
+            run.error().message,
+            "The scanner found only 6 frames on this roll."
+        );
+        assert_eq!(sim.count("focus"), 0);
+    }
 }

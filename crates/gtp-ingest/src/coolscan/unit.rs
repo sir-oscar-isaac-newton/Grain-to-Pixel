@@ -63,6 +63,9 @@ pub(super) struct Roll {
     pub frames: Vec<Area>,
     /// The framing thumbnail, where the unit takes one.
     pub strip: Option<Picture>,
+    /// The address along the film of each column of the thumbnail, where the unit knows them. There
+    /// can be more than the strip is wide, as empty columns at its end are cut off.
+    pub column_addresses: Option<Vec<u32>>,
     /// What [`Unit::resume`] needs to use these frames again; `None` where they were resumed.
     pub kept: Option<Vec<u8>>,
 }

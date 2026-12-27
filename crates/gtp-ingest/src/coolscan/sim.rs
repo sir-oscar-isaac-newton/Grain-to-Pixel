@@ -17,6 +17,11 @@ pub(super) const LENGTH: u32 = 6000;
 /// Where the first frame of the simulated roll starts, and how far apart the frames are.
 pub(super) const FIRST_TOP: u32 = 1000;
 pub(super) const PITCH: u32 = 6200;
+/// How many columns of the thumbnail each frame has, the address of the first column of the
+/// thumbnail and the addresses from one column to the next.
+pub(super) const COLUMNS: usize = 4;
+pub(super) const FIRST_COLUMN: u32 = 960;
+pub(super) const COLUMN_STEP: u32 = 1550;
 
 /// A place in a job where something can happen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,6 +74,13 @@ pub(super) struct State {
     pub ejects: bool,
     /// Whether the roll comes with its thumbnail.
     pub thumbnail: bool,
+    /// The addresses of the thumbnail's columns: how many more there are than the thumbnail is
+    /// wide (fewer if negative), or `None` for none at all.
+    pub addresses: Option<isize>,
+    pub first_column: u32,
+    pub column_step: u32,
+    /// Whether a measurement can be kept to use again.
+    pub keeps: bool,
     /// Every call, in order.
     pub log: Vec<String>,
     /// The rectangle of each finished scan, and the exposure it was given.
@@ -112,6 +124,10 @@ impl Sim {
             supported: true,
             ejects: true,
             thumbnail: true,
+            addresses: Some(0),
+            first_column: FIRST_COLUMN,
+            column_step: COLUMN_STEP,
+            keeps: true,
             log: Vec::new(),
             scans: Vec::new(),
             settings: Vec::new(),
@@ -177,19 +193,23 @@ impl Sim {
     }
 
     fn roll(&self, kept: Option<Vec<u8>>) -> Roll {
-        let (frames, thumbnail) = {
-            let state = self.state();
-            (state.frames, state.thumbnail)
-        };
+        let state = self.state();
+        let width = state.frames * COLUMNS;
+        let column_addresses = state.addresses.map(|more| {
+            (0..width.saturating_add_signed(more) as u32)
+                .map(|column| state.first_column + state.column_step * column)
+                .collect()
+        });
         Roll {
-            frames: (0..frames).map(found).collect(),
-            strip: thumbnail.then(|| Picture {
-                width: frames as u32,
+            frames: (0..state.frames).map(found).collect(),
+            strip: state.thumbnail.then(|| Picture {
+                width: width as u32,
                 height: 1,
                 // Each value is its own, so a test sees the order
-                rgb16: (0..frames as u16 * 3).collect(),
+                rgb16: (0..width as u16 * 3).collect(),
                 ir16: None,
             }),
+            column_addresses,
             kept,
         }
     }
@@ -288,8 +308,11 @@ impl Unit for SimUnit {
         self.0.at(Point::Discover)?;
         arrive()?;
         self.0.note("ran discovery");
-        let film = self.0.state().film;
-        Ok(self.0.roll(Some(vec![film])))
+        let kept = {
+            let state = self.0.state();
+            state.keeps.then(|| vec![state.film])
+        };
+        Ok(self.0.roll(kept))
     }
 
     fn perforations(&mut self) -> Result<Vec<u32>, Fault> {

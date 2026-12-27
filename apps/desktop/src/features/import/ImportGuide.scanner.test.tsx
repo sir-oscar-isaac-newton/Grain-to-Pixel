@@ -4,7 +4,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
 import { resetAnnouncements, useAnnouncements } from '../../shared/announce/announce';
 import { expectNoA11yViolations } from '../../test-support';
-import { ipc, libraryDetails, listeners, makeRoll, resetFake, state } from '../library/fake-ipc';
+import {
+  ipc,
+  libraryDetails,
+  listeners,
+  makeRoll,
+  resetFake,
+  rollPreview,
+  state,
+} from '../library/fake-ipc';
 import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { useLibraryEvents } from '../library/use-library-events';
 import { resetGuideStore, useGuideStore } from './guide-store';
@@ -26,12 +34,12 @@ const current = () => within(stepBar()).getByRole('button', { current: 'step' })
 const stepButton = (name: RegExp | string) => within(stepBar()).getByRole('button', { name });
 const next = () => screen.getByRole('button', { name: /^(Next|Finish)$/ });
 const back = () => screen.getByRole('button', { name: 'Back' });
-const field = (name: string) => screen.getByRole('spinbutton', { name });
+const list = () => screen.getByRole('textbox', { name: 'Frames to scan' });
 const ir = () => screen.getByRole('checkbox', { name: /infrared/ });
 /** The scan button of the Scan step (the step bar has a button of the same name). */
 const startScan = () =>
   within(screen.getByRole('region', { name: 'Scan the roll' })).getByRole('button', {
-    name: /^Scan( frames?|$)/,
+    name: /^Scan( \d+ frames?)?$/,
   });
 
 const eject = () => screen.getByRole('button', { name: 'Eject film' });
@@ -135,61 +143,49 @@ describe('Import guide: the scanner steps', () => {
   });
 
   describe('Frames', () => {
-    it('is done with a valid range, and the range is checked in words', async () => {
+    it('is done with a list that reads, which is checked in words', async () => {
       const user = userEvent.setup();
       await begin(user, 'Frames');
       expect(screen.getByRole('heading', { name: 'Choose the frames' })).toHaveFocus();
-      expect(field('First frame')).toHaveValue(1);
-      expect(field('Last frame')).toHaveValue(40);
-      expect(screen.getByText('No frame of this roll has been scanned yet.')).toBeInTheDocument();
+      expect(list()).toHaveValue('1-40');
       expect(within(current()).getByText('Done')).toBeInTheDocument();
       expect(next()).toBeEnabled();
 
-      await user.clear(field('First frame'));
-      await user.type(field('First frame'), '0');
-      expect(screen.getByText('A frame is a whole number from 1 to 40.')).toBeInTheDocument();
+      await user.clear(list());
+      await user.type(list(), '0');
+      expect(screen.getByText('Frames are numbered from 1 to 40.')).toBeInTheDocument();
       expect(within(current()).queryByText('Done')).not.toBeInTheDocument();
       expect(next()).toBeDisabled();
-      // A step after Frames cannot be opened from the bar while the range is not valid.
+      // A step after Frames cannot be opened from the bar while the list does not read.
       expect(stepButton('Settings')).toBeDisabled();
 
-      await user.clear(field('First frame'));
-      await user.type(field('First frame'), '12');
-      await user.clear(field('Last frame'));
-      await user.type(field('Last frame'), '9');
-      expect(
-        screen.getByText('The last frame must not come before the first.'),
-      ).toBeInTheDocument();
+      await user.clear(list());
+      await user.type(list(), '12-9');
       expect(next()).toBeDisabled();
 
-      await user.clear(field('Last frame'));
-      await user.type(field('Last frame'), '12');
+      await user.clear(list());
+      await user.type(list(), '9-12');
       expect(next()).toBeEnabled();
       expect(within(current()).getByText('Done')).toBeInTheDocument();
     });
 
-    it('continues at the next frame after a stop, and can start again from frame 1', async () => {
+    it('chooses the frames that are not in the roll yet', async () => {
       const user = userEvent.setup();
-      state.resume = 6;
+      state.scanned = [1, 2, 3, 4, 5];
       const { roll } = await begin(user, 'Frames');
-      expect(await screen.findByText(/Continue at frame 6/)).toBeInTheDocument();
-      expect(ipc.scanResumePoint).toHaveBeenCalledWith(roll.id);
-      expect(field('First frame')).toHaveValue(6);
-      await user.click(screen.getByRole('button', { name: 'Start from frame 1' }));
-      expect(field('First frame')).toHaveValue(1);
+      await waitFor(() => expect(list()).toHaveValue('6-40'));
+      expect(ipc.scanNumbers).toHaveBeenCalledWith(roll.id);
     });
 
     it('says when every frame has been scanned, and lets the user pass to Finish', async () => {
       const user = userEvent.setup();
-      state.resume = 41;
+      state.scanned = Array.from({ length: 40 }, (_, i) => i + 1);
       await begin(user, 'Frames');
       expect(
-        await screen.findByText('All 40 frames of this roll have been scanned.'),
+        await screen.findByText(/Every frame has been scanned into this roll/),
       ).toBeInTheDocument();
       expect(within(current()).getByText('Done')).toBeInTheDocument();
-
-      // Even with the range spoilt there is nothing left to choose, so Next stays on.
-      await user.clear(field('First frame'));
+      expect(list()).toHaveValue('');
       expect(next()).toBeEnabled();
       await user.click(next());
       await user.click(next());
@@ -201,13 +197,7 @@ describe('Import guide: the scanner steps', () => {
 
     it('previews the roll as a strip with its frame count', async () => {
       const user = userEvent.setup();
-      state.previewImage = {
-        frame_count: 36,
-        pitch: 143,
-        strip_width: 5149,
-        strip_height: 96,
-        strip_jpeg: [0xff, 0xd8, 0xff, 0xd9],
-      };
+      state.previewImage = rollPreview(36);
       await begin(user, 'Frames');
       await user.click(screen.getByRole('button', { name: 'Preview the roll' }));
       expect(
@@ -255,26 +245,27 @@ describe('Import guide: the scanner steps', () => {
     it('starts with the values of the earlier steps and follows the scan as a job', async () => {
       const user = userEvent.setup();
       const { roll } = await begin(user, 'Frames');
-      await user.clear(field('Last frame'));
-      await user.type(field('Last frame'), '3');
+      await user.clear(list());
+      await user.type(list(), '1-3');
       await user.click(next());
       await user.selectOptions(screen.getByRole('combobox', { name: 'Resolution' }), '2000');
       await user.selectOptions(screen.getByRole('combobox', { name: 'Samples per pixel' }), '4');
       await user.click(ir());
       await user.click(next());
       expect(screen.getByRole('heading', { name: 'Scan the roll' })).toHaveFocus();
-      expect(startScan()).toHaveTextContent('Scan frames 1 to 3');
+      expect(startScan()).toHaveTextContent('Scan 3 frames');
       await user.click(startScan());
 
       await waitFor(() =>
         expect(ipc.scanStart).toHaveBeenCalledWith(roll.id, {
           device_id: 'usb:1',
-          first_frame: 1,
-          last_frame: 3,
+          frames: [1, 2, 3],
           dpi: 2000,
           samples: 4,
           ir: false,
           autofocus: false,
+          positions: [],
+          preview_id: null,
         }),
       );
       const jobs = await screen.findByRole('list', { name: 'Background jobs' });
@@ -314,11 +305,10 @@ describe('Import guide: the scanner steps', () => {
       expect(screen.getByRole('combobox', { name: 'Samples per pixel' })).toBeDisabled();
       expect(ir()).toBeDisabled();
       await user.click(stepButton(/^Frames/));
-      expect(field('First frame')).toBeDisabled();
-      expect(field('Last frame')).toBeDisabled();
+      expect(list()).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Preview the roll' })).toBeDisabled();
 
-      state.resume = 3;
+      state.scanned = [1, 2];
       act(() =>
         listeners.done.forEach((cb) =>
           cb({
@@ -336,9 +326,8 @@ describe('Import guide: the scanner steps', () => {
           }),
         ),
       );
-      await waitFor(() => expect(field('First frame')).toBeEnabled());
-      expect(await screen.findByText(/Continue at frame 3/)).toBeInTheDocument();
-      expect(field('First frame')).toHaveValue(3);
+      await waitFor(() => expect(list()).toBeEnabled());
+      await waitFor(() => expect(list()).toHaveValue('3-40'));
     });
 
     it('ends with Finish, which opens the roll in the Library', async () => {
@@ -641,39 +630,35 @@ describe('Import guide: the scanner steps', () => {
   });
 
   describe('Moving between steps', () => {
-    it('keeps the scanner, the range, the settings and the preview', async () => {
+    it('keeps the scanner, the frames, the settings and the preview', async () => {
       const user = userEvent.setup();
-      state.previewImage = {
-        frame_count: 12,
-        pitch: 100,
-        strip_width: 1200,
-        strip_height: 90,
-        strip_jpeg: [0xff, 0xd8, 0xff, 0xd9],
-      };
+      state.previewImage = rollPreview(12);
       await begin(user, 'Frames');
-      await user.clear(field('First frame'));
-      await user.type(field('First frame'), '4');
-      await user.clear(field('Last frame'));
-      await user.type(field('Last frame'), '9');
       await user.click(screen.getByRole('button', { name: 'Preview the roll' }));
       await screen.findByRole('img', { name: /12 frames side by side/ });
+      await user.clear(list());
+      await user.type(list(), '4-9');
+      act(() => screen.getByRole('listbox', { name: 'Frames on the strip' }).focus());
+      await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
       await user.click(next());
       await user.selectOptions(screen.getByRole('combobox', { name: 'Resolution' }), '1000');
       await user.selectOptions(screen.getByRole('combobox', { name: 'Samples per pixel' }), '8');
       ipc.scannerList.mockClear();
-      ipc.scanResumePoint.mockClear();
+      ipc.scanNumbers.mockClear();
 
       await user.click(stepButton(/^Scanner/));
       expect(screen.getByText(FOUND)).toBeInTheDocument();
       await user.click(stepButton(/^Frames/));
-      expect(field('First frame')).toHaveValue(4);
-      expect(field('Last frame')).toHaveValue(9);
+      expect(list()).toHaveValue('4-9');
       expect(screen.getByRole('img', { name: /12 frames side by side/ })).toBeInTheDocument();
+      expect(
+        screen.getByRole('option', { name: 'Frame 1, moved 0.3 mm towards the end' }),
+      ).toBeInTheDocument();
       await user.click(stepButton(/^Settings/));
       expect(screen.getByRole('combobox', { name: 'Resolution' })).toHaveValue('1000');
       expect(screen.getByRole('combobox', { name: 'Samples per pixel' })).toHaveValue('8');
       expect(ipc.scannerList).not.toHaveBeenCalled();
-      expect(ipc.scanResumePoint).not.toHaveBeenCalled();
+      expect(ipc.scanNumbers).not.toHaveBeenCalled();
     });
 
     it('starts afresh for another roll', async () => {
@@ -686,8 +671,8 @@ describe('Import guide: the scanner steps', () => {
       await startScanner(user);
       await screen.findByText(FOUND);
       await user.click(next());
-      await user.clear(field('Last frame'));
-      await user.type(field('Last frame'), '7');
+      await user.clear(list());
+      await user.type(list(), '1-7');
       await user.click(next());
       await user.click(ir());
       expect(ir()).not.toBeChecked();
@@ -696,7 +681,7 @@ describe('Import guide: the scanner steps', () => {
       await user.click(screen.getByRole('radio', { name: /^Beach/ }));
       await user.click(next());
       await user.click(next());
-      expect(field('Last frame')).toHaveValue(40);
+      expect(list()).toHaveValue('1-40');
       await user.click(next());
       expect(ir()).toBeChecked();
     });
@@ -722,7 +707,7 @@ describe('Import guide: the scanner steps', () => {
       await user.click(screen.getByRole('radio', { name: 'Files' }));
       await user.click(next());
       expect(ipc.scannerList).not.toHaveBeenCalled();
-      expect(ipc.scanResumePoint).not.toHaveBeenCalled();
+      expect(ipc.scanNumbers).not.toHaveBeenCalled();
     });
   });
 
@@ -808,7 +793,7 @@ describe('Import guide: the scanner steps', () => {
     await waitFor(() =>
       expect(ipc.scanStart).toHaveBeenCalledWith(
         roll.id,
-        expect.objectContaining({ first_frame: 1, last_frame: 40, ir: false }),
+        expect.objectContaining({ frames: expect.arrayContaining([1, 40]), ir: false }),
       ),
     );
     await user.click(next());
@@ -830,7 +815,7 @@ describe('Import guide: the scanner steps', () => {
     }
   });
 
-  it('has no accessibility violations with no scanner, a preview, a range problem and a job', async () => {
+  it('has no accessibility violations with no scanner, a preview, a list problem and a job', async () => {
     const user = userEvent.setup();
     state.devices = [];
     openLibrary(makeRoll({ name: 'Harbour' }));
@@ -849,9 +834,9 @@ describe('Import guide: the scanner steps', () => {
     await user.click(next());
     await user.click(screen.getByRole('button', { name: 'Preview the roll' }));
     await screen.findByRole('img', { name: /frames side by side/ });
-    await user.clear(field('First frame'));
+    await user.clear(list());
     await expectNoA11yViolations(view.container);
-    await user.type(field('First frame'), '1');
+    await user.type(list(), '1');
     await user.click(next());
     await user.click(next());
     await user.click(startScan());

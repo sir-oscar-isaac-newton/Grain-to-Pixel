@@ -1003,20 +1003,10 @@
       "refresh": "Look again",
       "none": "No scanner was found. Check that it is on and connected.",
       "driverHint": "On Windows the scanner needs the WinUSB driver for this app (see the user guide); with another scanning program's driver the app cannot use it.",
-      "fresh": "No frame of this roll has been scanned yet.",
-      "resume": "Frames before {{n}} have been scanned. Continue at frame {{n}}.",
-      "complete": "All 40 frames of this roll have been scanned.",
-      "fromStart": "Start from frame 1",
-      "first": "First frame",
-      "last": "Last frame",
       "dpi": "Resolution",
       "dpiOption": "{{dpi}} dpi",
       "samples": "Samples per pixel",
       "ir": "Also scan the infrared (for dust removal)",
-      "frameRange": "A frame is a whole number from 1 to {{max}}.",
-      "frameOrder": "The last frame must not come before the first.",
-      "start_one": "Scan frame {{first}}",
-      "start_other": "Scan frames {{first}} to {{last}}",
       "startPlain": "Scan",
       "startFailed": "The scan could not start: {{message}}",
       "eject": "Eject film",
@@ -1028,8 +1018,69 @@
       "previewCancel": "Stop the preview",
       "previewFailed": "The roll could not be previewed: {{message}}",
       "previewAlt": "The whole roll as the scanner sees it, {{count}} frames side by side",
-      "previewRegion": "Scan preview",
-      "previewCaption": "{{count}} frames found. The lines mark where the frames start if they are evenly spaced."
+      "frames": "Frames to scan",
+      "framesHint": "For example 1-6, 9, 12.",
+      "list": {
+        "empty": "Tick or type at least one frame.",
+        "notList": "Type frame numbers and ranges with commas between them, such as 1-6, 9, 12.",
+        "reversed": "A range goes from the lower frame to the higher one, such as 3-6.",
+        "outside": "Frames are numbered from 1 to {{max}}.",
+        "beyond_one": "The film has only {{count}} frame.",
+        "beyond_other": "The film has only {{count}} frames."
+      },
+      "tickAll": "Tick all",
+      "tickNone": "Tick none",
+      "allScanned": "Every frame has been scanned into this roll. Press Tick all to scan them again.",
+      "previewNeeded": "The scan failed, so the preview was dropped: the film may lie differently now. Preview the roll again before you move frames.",
+      "previewHint": "Without a preview, a frame that the film does not have stops the scan before the first frame.",
+      "start_one": "Scan {{count}} frame",
+      "start_other": "Scan {{count}} frames",
+      "startList": "Frames to scan: {{list}}.",
+      "strip": {
+        "label": "Frames on the strip",
+        "frame": "Frame {{n}}",
+        "scanned": "scanned",
+        "movedEnd": "moved {{mm}} mm towards the end",
+        "movedStart": "moved {{mm}} mm towards the start",
+        "separator": ", ",
+        "caption_one": "{{count}} frame found. Left and Right choose a frame, Space ticks it, and Shift with Left or Right moves it. A frame can also be dragged.",
+        "caption_other": "{{count}} frames found. Left and Right choose a frame, Space ticks it, and Shift with Left or Right moves it. A frame can also be dragged.",
+        "captionFixed_one": "{{count}} frame found. Space ticks it. The box shows where it would be if the frames were evenly spaced.",
+        "captionFixed_other": "{{count}} frames found. Left and Right choose a frame and Space ticks it. The boxes show where the frames would be if they were evenly spaced."
+      },
+      "fixed": "This scanner does not say where the frames are, so they cannot be moved.",
+      "move": {
+        "legend": "Move",
+        "one": "This frame ({{n}})",
+        "all": "All frames",
+        "distanceOne": "Frame {{n}} moved (mm)",
+        "distanceAll": "All frames moved (mm)",
+        "spacing": "Spacing changed, per frame (mm)",
+        "hint": "Measured from where the frames were found. A plus is towards the end of the film.",
+        "resetOne": "Reset this frame",
+        "resetAll": "Reset all"
+      },
+      "enlarged": "Frame {{n}}, enlarged",
+      "pictures": "Tick the frames to scan",
+      "picturesHint": "The arrows move between the small pictures, Space ticks one.",
+      "say": {
+        "frameMoved": "Frame {{n}} {{moved}}.",
+        "frameFound": "Frame {{n}} is where it was found.",
+        "atStart": "Frame {{n}} is at the start of the film.",
+        "atEnd": "Frame {{n}} is at the end of the film.",
+        "allMoved": "All frames {{moved}}.",
+        "allUnmoved": "All frames are no longer moved together.",
+        "wider": "Spacing {{mm}} mm wider per frame.",
+        "closer": "Spacing {{mm}} mm closer per frame.",
+        "spacingAsFound": "Spacing as found.",
+        "held_one": "{{count}} frame is held at an end of the film.",
+        "held_other": "{{count}} frames are held at an end of the film.",
+        "resetOne": "Frame {{n}} is back where it was found.",
+        "resetAll": "All frames are back where they were found.",
+        "ticked_one": "{{count}} frame is ticked.",
+        "ticked_other": "{{count}} frames are ticked.",
+        "noneTicked": "No frame is ticked."
+      }
     },
     "capture": {
       "light": {
@@ -1325,7 +1376,7 @@
       },
       "frames": {
         "heading": "Choose the frames",
-        "intro": "Preview the roll if you like, then choose the first and last frame to scan. Scanning continues after the last frame that was scanned."
+        "intro": "Choose the frames to scan. At first the frames that are not yet scanned into the roll are ticked. Preview the roll to see them and to move them where the scanner put them wrong."
       },
       "scanSettings": {
         "heading": "Scan settings",
@@ -1333,7 +1384,7 @@
       },
       "scan": {
         "heading": "Scan the roll",
-        "intro": "Press Scan to start. You can cancel it; the frames before that stay in the roll, and you can continue from the next one. Press Finish when the roll is done."
+        "intro": "Press Scan to start. You can cancel it; the frames before that stay in the roll, and the other chosen frames stay ticked. Press Finish when the roll is done."
       },
       "files": {
         "heading": "Choose the files",

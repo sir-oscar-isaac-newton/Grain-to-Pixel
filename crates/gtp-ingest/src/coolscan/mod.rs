@@ -14,6 +14,7 @@ mod tests;
 mod unit;
 
 use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -21,7 +22,8 @@ use std::time::Duration;
 use gtp_core::{AppError, ErrorCode};
 
 use crate::scanner::{
-    CancelToken, DeviceInfo, RawScan, RollPreview, RollStrip, ScanMeta, ScanParams, ScannerSource,
+    stale_positions, CancelToken, DeviceInfo, FoundFrame, RawScan, RollFraming, RollPreview,
+    RollStrip, ScanMeta, ScanParams, ScanPosition, ScannerSource,
 };
 use unit::{Area, Arrived, Bus, Fault, PassKind, Roll, Settings, Unit};
 
@@ -34,6 +36,10 @@ const STEP_LIMIT: Duration = Duration::from_secs(240);
 /// landings 2 to 71 addresses early and never late; this is between the two and is not yet
 /// confirmed on the scanner.
 const LANDING_CORRECTION: u32 = 35;
+/// How far before the first perforation reading a moved frame may be asked to start; it is then
+/// scanned from that reading. The first column of the preview can lie this far before it, because
+/// the readings run backwards by up to 56 addresses (R-06), and the screen lets a frame go there.
+const FIRST_READING_SLACK: u32 = 64;
 /// The part of a frame's progress that metering takes, and the passes it is spread over.
 const METERING_SHARE: f32 = 0.2;
 const METER_PASSES: usize = 4;
@@ -54,6 +60,15 @@ enum ExposureMode {
     PerFrame,
 }
 
+/// The measured frames of a film.
+struct Kept {
+    device: String,
+    /// What [`Unit::resume`] takes.
+    bytes: Vec<u8>,
+    /// Which measurement they are. Positions are only used with the one they were made on.
+    id: u32,
+}
+
 /// What outlives a job.
 struct Shared {
     bus: Box<dyn Bus>,
@@ -64,8 +79,10 @@ struct Shared {
     probe: Mutex<()>,
     /// The last list that had a scanner in it.
     known: Mutex<Vec<DeviceInfo>>,
-    /// The device and its measured frames, to use again while the film stays in.
-    kept: Mutex<Option<(String, Vec<u8>)>>,
+    /// The measured frames, to use again while the film stays in.
+    kept: Mutex<Option<Kept>>,
+    /// The id of the last measurement; the first one is 1.
+    measurements: AtomicU32,
     /// The top of every frame of the last roll measured.
     tops: Mutex<Vec<u32>>,
 }
@@ -83,6 +100,16 @@ impl Shared {
     fn is_busy(&self) -> bool {
         *lock(&self.busy)
     }
+}
+
+/// A frame a scan is about to take.
+struct Planned {
+    number: u32,
+    /// What is scanned.
+    area: Area,
+    /// The top the scanner found, and the one asked for.
+    found: u32,
+    asked: Option<u32>,
 }
 
 /// The unit is this job's until this is dropped.
@@ -133,7 +160,7 @@ struct Worker<T> {
     abandoned: bool,
     /// The frames kept before this job. The unit reports a change of film only once, to whoever asks
     /// next, so they go back only when this job has seen them fit; a job that ends sooner drops them.
-    earlier: Option<(String, Vec<u8>)>,
+    earlier: Option<Kept>,
 }
 
 fn cancelled() -> AppError {
@@ -221,12 +248,14 @@ fn moved(
     first_reading: u32,
     end: u32,
 ) -> Result<Area, AppError> {
-    if asked < first_reading {
+    if asked.saturating_add(FIRST_READING_SLACK) < first_reading {
         return Err(invalid(
             format!("Frame {number} cannot start before the first perforation the scanner read. Move it further along the film."),
             format!("asked {asked}, first reading {first_reading}"),
         ));
     }
+    // The scanner places nothing before its first reading
+    let asked = asked.max(first_reading);
     let length = found.bottom.saturating_sub(found.top);
     let Some(last_top) = end.checked_sub(length).filter(|last| asked <= *last) else {
         return Err(invalid(
@@ -354,16 +383,15 @@ impl<T> Worker<T> {
     }
 
     /// The frames of the roll: the kept ones while the film is the same, else measured anew. The
-    /// flag says that frames were kept for this unit and no longer fit the film in it.
-    fn roll(&mut self, unit: &mut dyn Unit, device: &str) -> Result<(Roll, bool), AppError> {
+    /// number is that of the measurement they come from.
+    fn roll(&mut self, unit: &mut dyn Unit, device: &str) -> Result<(Roll, u32), AppError> {
         self.step("measuring the frames")?;
-        let kept = self.earlier.take().filter(|(id, _)| id == device);
-        let had_kept = kept.is_some();
-        if let Some(kept) = kept {
-            let resumed = unit.resume(&kept.1);
+        if let Some(kept) = self.earlier.take().filter(|kept| kept.device == device) {
+            let resumed = unit.resume(&kept.bytes);
             if let Some(roll) = self.lift(resumed)? {
+                let id = kept.id;
                 *lock(&self.shared.kept) = Some(kept);
-                return Ok((self.found(roll), false));
+                return Ok((self.found(roll), id));
             }
             self.step("measuring the frames")?;
         }
@@ -372,10 +400,15 @@ impl<T> Worker<T> {
             self.flow()
         });
         let roll = self.lift(measured)?;
+        let id = self.shared.measurements.fetch_add(1, Ordering::SeqCst) + 1;
         if let Some(bytes) = roll.kept.as_ref().filter(|_| !roll.frames.is_empty()) {
-            *lock(&self.shared.kept) = Some((device.to_owned(), bytes.clone()));
+            *lock(&self.shared.kept) = Some(Kept {
+                device: device.to_owned(),
+                bytes: bytes.clone(),
+                id,
+            });
         }
-        Ok((self.found(roll), had_kept))
+        Ok((self.found(roll), id))
     }
 
     fn found(&self, roll: Roll) -> Roll {
@@ -383,23 +416,25 @@ impl<T> Worker<T> {
         roll
     }
 
-    /// The rectangle of every frame asked for. All refusals come from here, before any scan.
+    /// The rectangle of every frame asked for, with where it was found. All refusals come from
+    /// here, before any scan.
     fn plan(
         &mut self,
         unit: &mut dyn Unit,
         p: &ScanParams,
         found: &[Area],
-        film_changed: bool,
-    ) -> Result<Vec<(u32, Area)>, AppError> {
-        // The frames were moved on a picture of the other film
-        if film_changed && !p.positions.is_empty() {
-            return Err(invalid(
-                "The film has changed since the frames were moved. Preview the roll again, then move them.",
-                "the kept frames did not resume",
-            ));
+        measurement: u32,
+    ) -> Result<Vec<Planned>, AppError> {
+        // The frames were moved on the picture of one measurement, which says nothing of another.
+        // This also refuses a second start: the refused one has measured anew under a new number
+        if !p.positions.is_empty() && p.preview_id != Some(measurement) {
+            return Err(stale_positions(format!(
+                "preview {:?}, the frames are from measurement {measurement}",
+                p.preview_id
+            )));
         }
         let mut plan = Vec::new();
-        for number in p.frames.clone() {
+        for &number in &p.frames {
             let Some(area) = found.get(number as usize - 1) else {
                 return Err(invalid(
                     format!(
@@ -409,14 +444,19 @@ impl<T> Worker<T> {
                     format!("frame {number} was asked for"),
                 ));
             };
-            plan.push((number, *area));
+            plan.push(Planned {
+                number,
+                area: *area,
+                found: area.top,
+                asked: p.positions.get(&number).copied(),
+            });
         }
         let shifted: Vec<(usize, u32)> = plan
             .iter()
             .enumerate()
-            .filter_map(|(i, (number, area))| {
-                let asked = *p.positions.get(number)?;
-                (asked != area.top).then_some((i, asked))
+            .filter_map(|(i, frame)| {
+                let asked = frame.asked?;
+                (asked != frame.found).then_some((i, asked))
             })
             .collect();
         if shifted.is_empty() {
@@ -432,8 +472,8 @@ impl<T> Worker<T> {
         };
         let end = unit.film_end();
         for (i, asked) in shifted {
-            let (number, area) = plan[i];
-            plan[i].1 = moved(number, area, asked, first, end)?;
+            let frame = &mut plan[i];
+            frame.area = moved(frame.number, frame.area, asked, first, end)?;
         }
         Ok(plan)
     }
@@ -463,11 +503,17 @@ fn scan_frames(
         let supported = unit.check_settings(&settings);
         worker.lift(supported)?;
         worker.ready_film(unit)?;
-        let (roll, film_changed) = worker.roll(unit, &p.device_id)?;
-        let plan = worker.plan(unit, p, &roll.frames, film_changed)?;
+        let (roll, measurement) = worker.roll(unit, &p.device_id)?;
+        let plan = worker.plan(unit, p, &roll.frames, measurement)?;
         let count = plan.len() as f32;
         let mut locked = None;
-        for (done, (number, area)) in plan.into_iter().enumerate() {
+        for (done, frame) in plan.into_iter().enumerate() {
+            let Planned {
+                number,
+                area,
+                found,
+                asked,
+            } = frame;
             worker.step("focusing")?;
             let exposure = match mode {
                 ExposureMode::Locked => locked.as_ref(),
@@ -514,6 +560,11 @@ fn scan_frames(
                         device_id: p.device_id.clone(),
                         samples: p.samples,
                         autofocus: p.autofocus,
+                        position: Some(ScanPosition {
+                            found,
+                            asked,
+                            scanned: area.top,
+                        }),
                     },
                 },
             )?;
@@ -526,7 +577,7 @@ fn scan_frames(
 fn preview_roll(worker: &mut Worker<RollPreview>, device: &str) -> Result<RollPreview, AppError> {
     worker.with_unit(device, |worker, unit| {
         worker.ready_film(unit)?;
-        let (roll, _) = worker.roll(unit, device)?;
+        let (roll, measurement) = worker.roll(unit, device)?;
         let frame_count = u32::try_from(roll.frames.len()).unwrap_or(u32::MAX);
         if frame_count == 0 {
             return Err(scan_failed(
@@ -540,14 +591,66 @@ fn preview_roll(worker: &mut Worker<RollPreview>, device: &str) -> Result<RollPr
                 "no thumbnail",
             ));
         };
+        // Frames that were not kept are measured anew by the scan, so they cannot be moved
+        let kept = lock(&worker.shared.kept)
+            .as_ref()
+            .is_some_and(|kept| kept.id == measurement);
+        let framing = kept
+            .then(|| {
+                framing(
+                    measurement,
+                    &roll.frames,
+                    roll.column_addresses,
+                    strip.width,
+                    unit.film_end(),
+                )
+            })
+            .flatten();
         Ok(RollPreview {
             frame_count,
+            framing,
             strip: RollStrip {
                 width: strip.width,
                 height: strip.height,
                 rgb16: strip.rgb16,
             },
         })
+    })
+}
+
+/// What the screen needs to move frames on a strip `width` columns wide; `None` without an address
+/// for every column.
+fn framing(
+    preview_id: u32,
+    frames: &[Area],
+    addresses: Option<Vec<u32>>,
+    width: u32,
+    film_end: u32,
+) -> Option<RollFraming> {
+    let mut column_addresses = addresses?;
+    let width = usize::try_from(width).ok()?;
+    if column_addresses.len() < width {
+        return None;
+    }
+    // The empty columns at the end of the pass were cut off the strip
+    column_addresses.truncate(width);
+    let first_column = *column_addresses.first()?;
+    let last_column = *column_addresses.last()?;
+    let first_top = frames.iter().map(|frame| frame.top).min()?;
+    let last_bottom = frames.iter().map(|frame| frame.bottom).max()?;
+    Some(RollFraming {
+        preview_id,
+        frames: frames
+            .iter()
+            .map(|frame| FoundFrame {
+                top: frame.top,
+                length: frame.bottom.saturating_sub(frame.top),
+            })
+            .collect(),
+        column_addresses,
+        first: first_column.min(first_top),
+        // A frame as found must always fit
+        end: film_end.min(last_column.max(last_bottom)).max(last_bottom),
     })
 }
 
@@ -580,6 +683,7 @@ impl CoolscanSource {
                 probe: Mutex::default(),
                 known: Mutex::default(),
                 kept: Mutex::default(),
+                measurements: AtomicU32::new(0),
                 tops: Mutex::default(),
             }),
             limits: Limits {

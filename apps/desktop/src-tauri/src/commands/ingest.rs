@@ -141,6 +141,13 @@ pub fn scan_resume_point(ctx: State<'_, AppContext>, roll_id: RollId) -> CmdResu
     scan::scan_resume_point(&*ctx.library()?, roll_id)
 }
 
+/// The scanner frame numbers already scanned into the roll, each once and ascending.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn scan_numbers(ctx: State<'_, AppContext>, roll_id: RollId) -> CmdResult<Vec<u32>> {
+    scan::scan_numbers(&*ctx.library()?, roll_id)
+}
+
 /// Starts scanning the requested frames into the roll as a job. Each frame is stored as soon as the
 /// scanner finishes it, so a cancel or an error keeps the frames before it; progress and the
 /// result (frames stored, like an import's) arrive as `job://*` events, each new frame as
@@ -167,10 +174,7 @@ pub fn scan_start(
     let events = Arc::clone(&events.0);
     let thumbnails = ctx.thumbnail_requester()?;
     let look = ctx.settings().get().starting_look;
-    let (first, last) = (
-        params.frames.start().to_owned(),
-        params.frames.end().to_owned(),
-    );
+    let frames = params.frame_count();
     let jobs: &JobManager = &jobs;
     let work = move |job: &JobCtx| {
         let result = scan::scan_roll(
@@ -197,7 +201,7 @@ pub fn scan_start(
         Ok(JobResult::Imported(result))
     };
     let id = service.start_scan(|| scan_runs(jobs), || jobs.spawn(JobKind::Scan, work))?;
-    tracing::info!(job = %id, roll = %roll_id, first, last, "scan started");
+    tracing::info!(job = %id, roll = %roll_id, frames, "scan started");
     Ok(id)
 }
 
@@ -324,12 +328,13 @@ mod tests {
         let _release = crate::testkit::ReleaseContext(&app);
         let request = |first: u32, last: u32| ScanRequest {
             device_id: "fixture".into(),
-            first_frame: first,
-            last_frame: last,
+            frames: (first..=last).collect(),
             dpi: 2000,
             samples: 1,
             ir: true,
             autofocus: false,
+            positions: Vec::new(),
+            preview_id: None,
         };
         let start = |roll: RollId, request: ScanRequest| {
             scan_start(
@@ -368,7 +373,13 @@ mod tests {
             ErrorCode::NotFound
         );
 
-        // The fixture folder has no scans, so the scanner fails at frame 1: the job reports the error.
+        assert!(scan_numbers(app.state(), roll.id).unwrap().is_empty());
+        assert_eq!(
+            scan_numbers(app.state(), RollId::new()).unwrap_err().code,
+            ErrorCode::NotFound
+        );
+
+        // The fixture folder has no scans, so the scanner refuses frame 1: the job reports the error.
         let (tx, rx) = mpsc::channel::<serde_json::Value>();
         app.listen_any("job://error", move |event| {
             let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
@@ -376,7 +387,7 @@ mod tests {
         let id = start(roll.id, request(1, 2)).unwrap();
         let error = rx.recv_timeout(Duration::from_secs(20)).unwrap();
         assert_eq!(error["id"], id.to_string());
-        assert_eq!(error["error"]["code"], "ScanFailed");
+        assert_eq!(error["error"]["code"], "InvalidInput");
         assert_eq!(scan_resume_point(app.state(), roll.id).unwrap(), 1);
     }
 

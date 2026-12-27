@@ -1,8 +1,8 @@
 //! The roll preview (H-12): the scanner's framing thumbnail of the whole roll, turned into a
 //! positive for the contact sheet. The scanner shows the negative as it lies; the film base, the
 //! inversion and the levels are the ones the pipeline uses for any frame, found automatically on the
-//! strip. The frames are not cut apart here: the strip comes back whole with the pitch the scanner's
-//! frames are evenly spaced at, so the view can lay a grid over it and the grid can be moved (H-13).
+//! strip. The frames are not cut apart here: the strip comes back whole with where the scanner
+//! found each frame and column ([`RollFraming`]), so the view can lay boxes over it and move them.
 //!
 //! Also who has the scanner ([`ScannerService`]): a preview, an eject (H-28) and the start of a scan
 //! job each take it under one lock, so no two of them can start at the same instant.
@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use gtp_core::recipe::{Crop, OutputSpace};
 use gtp_core::{AppError, ErrorCode, FrameKind};
-use gtp_ingest::{CancelToken, RollPreview, ScannerSource};
+use gtp_ingest::{CancelToken, RollFraming, RollPreview, ScannerSource};
 use gtp_io::{encode_jpeg_bytes, to_f32_linear, Tiff16};
 use serde::Serialize;
 
@@ -33,6 +33,8 @@ pub struct RollPreviewImage {
     pub strip_height: u32,
     /// The strip as a positive, sRGB, JPEG.
     pub strip_jpeg: Vec<u8>,
+    /// Where the frames lie, to move them; `None` where the scanner cannot.
+    pub framing: Option<RollFraming>,
 }
 
 /// Turns the scanner's strip into a positive JPEG with its pitch. `InvalidInput` for a strip with
@@ -86,6 +88,7 @@ pub fn make_preview(preview: &RollPreview) -> Result<RollPreviewImage, AppError>
         strip_width: image.width,
         strip_height: image.height,
         strip_jpeg,
+        framing: preview.framing.clone(),
     })
 }
 
@@ -224,6 +227,7 @@ mod tests {
         }
         RollPreview {
             frame_count: frames,
+            framing: None,
             strip: RollStrip {
                 width: w,
                 height: h,
@@ -245,6 +249,7 @@ mod tests {
         assert_eq!(made.frame_count, 6);
         assert_eq!((made.strip_width, made.strip_height), (240, 24));
         assert_eq!(made.pitch, 40.0);
+        assert_eq!(made.framing, None);
         let (w, h, pixels) = decode(&made.strip_jpeg);
         assert_eq!((w, h), (240, 24));
         // A negative's bright rebate is dark in the positive; its frames are lighter than it.
@@ -512,6 +517,9 @@ mod tests {
         assert_eq!(made.frame_count, 3);
         assert_eq!(made.strip_height, FIXTURE_STRIP_HEIGHT);
         assert_eq!(made.pitch, 144.0);
+        let framing = made.framing.expect("the fixture can move frames");
+        assert_eq!(framing.frames.len(), 3);
+        assert_eq!(framing.column_addresses.len(), made.strip_width as usize);
     }
 
     /// Previews a real thumbnail: `GTP_PREVIEW_STRIP=<tiff> GTP_PREVIEW_FRAMES=36`; writes the
@@ -532,6 +540,7 @@ mod tests {
             gtp_io::read_tiff16(std::path::Path::new(&path), &gtp_io::Limits::default()).unwrap();
         let made = make_preview(&RollPreview {
             frame_count: frames,
+            framing: None,
             strip: RollStrip {
                 width: tiff.width,
                 height: tiff.height,

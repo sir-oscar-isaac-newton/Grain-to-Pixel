@@ -182,6 +182,34 @@ export const PIXELS: Record<string, [number, number, number]> = {
   ref: [90, 160, 220],
 };
 
+/**
+ * A roll preview of `count` frames, 100 columns each, 42 addresses a column as on the scanner.
+ * Frame n (from 1) is found at column 100(n-1)+4 and is 92 columns long, so with four frames the
+ * film ends 126 addresses after the last one. Without `framing` the scanner says nothing of places.
+ */
+export function rollPreview(count = 4, framing = true): RollPreviewImage {
+  const address = (column: number) => 1000 + 42 * column;
+  return {
+    frame_count: count,
+    pitch: 100,
+    strip_width: 100 * count,
+    strip_height: 96,
+    strip_jpeg: [0xff, 0xd8, 0xff, 0xd9],
+    framing: framing
+      ? {
+          preview_id: 7,
+          frames: Array.from({ length: count }, (_, i) => ({
+            top: address(100 * i + 4),
+            length: 42 * 92,
+          })),
+          column_addresses: Array.from({ length: 100 * count }, (_, x) => address(x)),
+          first: address(0),
+          end: address(100 * count - 1),
+        }
+      : null,
+  };
+}
+
 /** A preview as the backend would answer: tiny, but sized like the real ones (3:2). */
 export function makePreview(recipe: Recipe, maxEdge: number, seq: number): Preview {
   const width = Math.round(maxEdge / 16);
@@ -451,8 +479,8 @@ export const state = {
   /** What scanner_list answers, or the message it fails with. */
   devices: [{ id: 'usb:1', name: 'Nikon LS-50 ED' }] as DeviceInfo[],
   devicesFail: null as string | null,
-  /** What scan_resume_point answers. */
-  resume: 1,
+  /** What scan_numbers answers: the frames scanned into the roll. */
+  scanned: [] as number[],
   /** What scanner_eject fails with, if it does. */
   ejectFail: null as string | null,
   /** What scan_start fails with, if it does. */
@@ -1092,9 +1120,9 @@ export const ipc = {
     }
     return [...state.devices];
   }),
-  scanResumePoint: vi.fn(async (roll: string) => {
+  scanNumbers: vi.fn(async (roll: string) => {
     void roll;
-    return state.resume;
+    return [...state.scanned];
   }),
   scanStart: vi.fn(async (roll: string, request: ScanRequest) => {
     void [roll, request];
@@ -1104,15 +1132,7 @@ export const ipc = {
   scanPreview: vi.fn(async (device: string): Promise<RollPreviewImage> => {
     void device;
     if (state.previewFail) throw new IpcError({ code: 'ScanFailed', message: state.previewFail });
-    return (
-      state.previewImage ?? {
-        frame_count: 4,
-        pitch: 100,
-        strip_width: 400,
-        strip_height: 96,
-        strip_jpeg: [0xff, 0xd8, 0xff, 0xd9],
-      }
-    );
+    return state.previewImage ?? rollPreview();
   }),
   scanPreviewCancel: vi.fn(async () => true),
   scannerEject: vi.fn(async (device: string): Promise<void> => {
@@ -1327,7 +1347,7 @@ export function resetFake() {
   state.pickedCamera = [];
   state.devices = [{ id: 'usb:1', name: 'Nikon LS-50 ED' }];
   state.devicesFail = null;
-  state.resume = 1;
+  state.scanned = [];
   state.scanFail = null;
   state.ejectFail = null;
   state.previewImage = null;

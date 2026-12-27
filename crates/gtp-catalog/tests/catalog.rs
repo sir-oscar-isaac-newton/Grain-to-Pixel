@@ -1777,6 +1777,11 @@ fn a_scanned_frame_keeps_its_scanner_number_and_the_last_one_is_found() {
     cat.insert_scanned_frame(&frame(r.id, 1), &[], &recipe, 5, "{}")
         .unwrap();
     assert_eq!(cat.last_scan_number(r.id).unwrap(), Some(6));
+    // Each number once, ascending, whatever the order of scanning
+    cat.insert_scanned_frame(&frame(r.id, 1), &[], &recipe, 2, "{}")
+        .unwrap();
+    assert_eq!(cat.scan_numbers(r.id).unwrap(), [2, 5, 6]);
+    assert!(cat.scan_numbers(other.id).unwrap().is_empty(), "per roll");
 
     // A roll that does not exist is refused, as for an import.
     let err = cat

@@ -4,16 +4,22 @@
 //!
 //! A scan with a separate `<name>_IR.tif` file or a 4-channel RGBI file also gets its infrared
 //! plane; without either the frame has none.
+//!
+//! The preview also says where the frames lie on a made-up film, with addresses as uneven as the
+//! LS-50's, so that moving frames works without the scanner. A moved frame is checked and recorded,
+//! but its pixels are those of its file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use gtp_core::{AppError, ErrorCode};
 use gtp_io::{read_tiff16, split_rgbi, Limits, Tiff16};
 
 use crate::files::{scan_tiff_candidates, TiffCandidate};
 use crate::scanner::{
-    CancelToken, DeviceInfo, RawScan, RollPreview, RollStrip, ScanMeta, ScanParams, ScannerSource,
+    stale_positions, CancelToken, DeviceInfo, FoundFrame, RawScan, RollFraming, RollPreview,
+    RollStrip, ScanMeta, ScanParams, ScanPosition, ScannerSource,
 };
 
 /// The height of the strip a [`FixtureSource`] previews, as nkscan's framing thumbnail has.
@@ -22,10 +28,67 @@ pub const FIXTURE_STRIP_HEIGHT: u32 = 96;
 /// The id of the one device a [`FixtureSource`] lists.
 pub const FIXTURE_DEVICE_ID: &str = "fixture";
 
+/// The made-up film, in addresses along it, 4000 per inch: where the strip starts, how far apart
+/// the frames lie and how long one is.
+const FILM_ORIGIN: u32 = 322;
+const FILM_PITCH: u32 = 6100;
+const FRAME_LENGTH: u32 = 5959;
+
+/// Where frame `index`, counted from 0, is found. Never evenly spaced, as on film.
+fn found_top(index: usize) -> u32 {
+    let uneven = [60, 83, 65, 101, 72];
+    FILM_ORIGIN + FILM_PITCH * index as u32 + uneven[index % uneven.len()]
+}
+
+/// The address of column `x` of the `width` columns of frame `index`. The steps are uneven, some
+/// are zero and none is backwards.
+fn column_address(index: usize, x: usize, width: usize) -> u32 {
+    // In half steps: the steps are 3, 1, 0, 4, 1 and 3, two on average
+    let wobble: [i64; 6] = [0, 1, 0, -2, 0, -1];
+    let halves = (2 * x as i64 + wobble[x % 6]).unsigned_abs();
+    let along = halves * u64::from(FILM_PITCH) / (2 * width.max(1) as u64);
+    FILM_ORIGIN + FILM_PITCH * index as u32 + along as u32
+}
+
+/// The framing of a strip whose frames are `widths` columns wide.
+fn made_up_framing(preview_id: u32, widths: &[usize]) -> RollFraming {
+    let column_addresses: Vec<u32> = widths
+        .iter()
+        .enumerate()
+        .flat_map(|(index, &width)| (0..width).map(move |x| column_address(index, x, width)))
+        .collect();
+    let frames: Vec<FoundFrame> = (0..widths.len())
+        .map(|index| FoundFrame {
+            top: found_top(index),
+            length: FRAME_LENGTH,
+        })
+        .collect();
+    let last_bottom = frames.last().map_or(0, |f| f.top + f.length);
+    let end = column_addresses
+        .last()
+        .map_or(last_bottom, |&last| last.max(last_bottom));
+    RollFraming {
+        preview_id,
+        frames,
+        column_addresses,
+        first: FILM_ORIGIN,
+        end,
+    }
+}
+
+/// The previews of one folder: how many there were, and the last one while its film is in.
+#[derive(Debug, Default)]
+struct Previews {
+    given: u32,
+    current: Option<RollFraming>,
+}
+
 /// Replays the TIFF files of a folder as frames of a roll.
 #[derive(Debug, Clone)]
 pub struct FixtureSource {
     dir: PathBuf,
+    /// Shared by the clones, as they are one scanner.
+    previews: Arc<Mutex<Previews>>,
 }
 
 fn unavailable(message: &str, details: impl Into<String>) -> AppError {
@@ -34,7 +97,49 @@ fn unavailable(message: &str, details: impl Into<String>) -> AppError {
 
 impl FixtureSource {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            previews: Arc::default(),
+        }
+    }
+
+    /// A lock is only poisoned by a panic, and what it guards is whole between any two statements.
+    fn previews(&self) -> MutexGuard<'_, Previews> {
+        self.previews.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where every frame asked for is found, asked to be and scanned. All refusals of positions
+    /// come from here, before any scan.
+    fn plan(&self, p: &ScanParams) -> Result<Vec<ScanPosition>, AppError> {
+        let framing = match &self.previews().current {
+            _ if p.positions.is_empty() => None,
+            Some(framing) if p.preview_id == Some(framing.preview_id) => Some(framing.clone()),
+            _ => return Err(stale_positions(format!("preview {:?}", p.preview_id))),
+        };
+        p.frames
+            .iter()
+            .map(|&number| {
+                let found = found_top(number as usize - 1);
+                let asked = p.positions.get(&number).copied();
+                if let (Some(asked), Some(framing)) = (asked, &framing) {
+                    let last = framing.end.saturating_sub(FRAME_LENGTH);
+                    if !(framing.first..=last).contains(&asked) {
+                        return Err(AppError::new(
+                            ErrorCode::InvalidInput,
+                            format!(
+                                "Frame {number} would leave the film. Move it back onto the film."
+                            ),
+                        )
+                        .with_details(format!("asked {asked}, from {} to {last}", framing.first)));
+                    }
+                }
+                Ok(ScanPosition {
+                    found,
+                    asked,
+                    scanned: asked.unwrap_or(found),
+                })
+            })
+            .collect()
     }
 
     /// The folder the frames come from.
@@ -59,7 +164,12 @@ impl FixtureSource {
     }
 
     /// Reads one frame; the infrared plane only when `params.ir` asks for it.
-    fn load(&self, candidate: &TiffCandidate, p: &ScanParams) -> Result<RawScan, AppError> {
+    fn load(
+        &self,
+        candidate: &TiffCandidate,
+        p: &ScanParams,
+        position: ScanPosition,
+    ) -> Result<RawScan, AppError> {
         let failed = |message: &str, details: String| {
             AppError::new(ErrorCode::ScanFailed, message).with_details(details)
         };
@@ -105,6 +215,7 @@ impl FixtureSource {
                 device_id: p.device_id.clone(),
                 samples: p.samples,
                 autofocus: p.autofocus,
+                position: Some(position),
             },
         })
     }
@@ -134,21 +245,26 @@ impl ScannerSource for FixtureSource {
             ));
         }
         let available = self.frames()?;
+        if let Some(frame) = p.frames.iter().find(|&&f| f as usize > available.len()) {
+            return Err(AppError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "The scanner found only {} frames on this roll.",
+                    available.len()
+                ),
+            )
+            .with_details(format!(
+                "frame {frame} was asked for, {}",
+                self.dir.display()
+            )));
+        }
+        let plan = self.plan(p)?;
         let total = p.frame_count() as f32;
         progress(0.0);
-        for (done, frame) in p.frames.clone().enumerate() {
+        for (done, (&frame, position)) in p.frames.iter().zip(plan).enumerate() {
             cancel.check()?;
-            let Some(candidate) = available.get(frame as usize - 1) else {
-                return Err(AppError::new(
-                    ErrorCode::ScanFailed,
-                    format!(
-                        "The fixture folder has only {} scans; frame {frame} is missing.",
-                        available.len()
-                    ),
-                )
-                .with_details(self.dir.display().to_string()));
-            };
-            on_frame(frame, self.load(candidate, p)?)?;
+            let candidate = &available[frame as usize - 1];
+            on_frame(frame, self.load(candidate, p, position)?)?;
             progress((done + 1) as f32 / total);
         }
         Ok(())
@@ -191,8 +307,14 @@ impl ScannerSource for FixtureSource {
             }
             x0 += w;
         }
+        let widths: Vec<usize> = pictures.iter().map(|p| p.0).collect();
+        let mut previews = self.previews();
+        previews.given += 1;
+        let framing = made_up_framing(previews.given, &widths);
+        previews.current = Some(framing.clone());
         Ok(RollPreview {
             frame_count: u32::try_from(frames.len()).unwrap_or(u32::MAX),
+            framing: Some(framing),
             strip: RollStrip {
                 width: u32::try_from(width).unwrap_or(u32::MAX),
                 height: FIXTURE_STRIP_HEIGHT,
@@ -201,11 +323,12 @@ impl ScannerSource for FixtureSource {
         })
     }
 
-    /// There is no film to give back and nothing is kept between jobs.
+    /// There is no film to give back; the last preview is forgotten, as the scanner's would be.
     fn eject(&self, device_id: &str) -> Result<(), AppError> {
         if device_id != FIXTURE_DEVICE_ID {
             return Err(unavailable("That scanner is not connected.", device_id));
         }
+        self.previews().current = None;
         Ok(())
     }
 }
@@ -411,17 +534,146 @@ mod tests {
     }
 
     #[test]
-    fn asking_for_more_frames_than_the_folder_has_keeps_the_ones_that_exist() {
+    fn a_frame_the_folder_does_not_have_stops_the_scan_before_the_first_frame() {
         let roll = Roll::new("short");
         let out = run(&roll.source(), &params(1..=5), &CancelToken::default());
-        assert_eq!(
-            numbers(&out),
-            [1, 2, 3],
-            "frames before the missing one were delivered"
-        );
+        assert!(out.frames.is_empty() && out.progress.is_empty());
         let err = out.result.unwrap_err();
-        assert_eq!(err.code, ErrorCode::ScanFailed);
-        assert!(err.message.contains("frame 4"), "{}", err.message);
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.message, "The scanner found only 3 frames on this roll.");
+    }
+
+    #[test]
+    fn frames_of_a_list_with_gaps_come_in_order_with_their_files() {
+        let roll = Roll::new("gaps");
+        let p = ScanParams::new(FIXTURE_DEVICE_ID, [1, 3]);
+        let out = run(&roll.source(), &p, &CancelToken::default());
+        assert!(out.result.is_ok());
+        assert_eq!(numbers(&out), [1, 3]);
+        assert_eq!(out.progress, [0.0, 0.5, 1.0]);
+        let third = read_tiff16(&roll.dir.join("0003.tif"), &Limits::default()).unwrap();
+        assert_eq!(out.frames[1].1.rgb16, third.data);
+    }
+
+    fn framing_of(source: &FixtureSource) -> RollFraming {
+        source
+            .preview(FIXTURE_DEVICE_ID, &CancelToken::default())
+            .unwrap()
+            .framing
+            .unwrap()
+    }
+
+    fn moved(framing: &RollFraming, frame: u32, top: u32) -> ScanParams {
+        ScanParams {
+            positions: [(frame, top)].into(),
+            preview_id: Some(framing.preview_id),
+            ..params(1..=3)
+        }
+    }
+
+    fn positions(out: &Run) -> Vec<ScanPosition> {
+        out.frames
+            .iter()
+            .filter_map(|(_, scan)| scan.meta.position)
+            .collect()
+    }
+
+    #[test]
+    fn the_preview_gives_uneven_addresses_for_every_column_and_uneven_tops() {
+        let roll = Roll::new("framing");
+        let preview = roll
+            .source()
+            .preview(FIXTURE_DEVICE_ID, &CancelToken::default())
+            .unwrap();
+        let framing = preview.framing.unwrap();
+        let columns = &framing.column_addresses;
+        assert_eq!(columns.len(), preview.strip.width as usize);
+        let steps: Vec<u32> = columns.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(steps.contains(&0), "a plateau");
+        assert!(steps.iter().any(|&s| s > 60), "a long step");
+        let mean = (columns[columns.len() - 1] - columns[0]) / steps.len() as u32;
+        assert!((40..=44).contains(&mean), "{mean}");
+
+        let tops: Vec<u32> = framing.frames.iter().map(|f| f.top).collect();
+        assert_eq!(tops.len(), 3);
+        assert_ne!(tops[1] - tops[0], tops[2] - tops[1]);
+        assert!(framing.first <= tops[0]);
+        let bottom = |f: &FoundFrame| f.top + f.length;
+        assert!(framing.frames.iter().all(|f| bottom(f) <= framing.end));
+        assert!(framing.frames.windows(2).all(|w| bottom(&w[0]) <= w[1].top));
+    }
+
+    #[test]
+    fn a_scan_records_where_each_frame_was_found_asked_and_scanned() {
+        let roll = Roll::new("positions");
+        let source = roll.source();
+        let framing = framing_of(&source);
+        // A clone is the same scanner
+        let p = moved(&framing, 2, framing.frames[1].top + 50);
+        let out = run(&source.clone(), &p, &CancelToken::default());
+        assert!(out.result.is_ok(), "{:?}", out.result);
+        let tops: Vec<u32> = framing.frames.iter().map(|f| f.top).collect();
+        let as_found = |found| ScanPosition {
+            found,
+            asked: None,
+            scanned: found,
+        };
+        assert_eq!(
+            positions(&out),
+            [
+                as_found(tops[0]),
+                ScanPosition {
+                    found: tops[1],
+                    asked: Some(tops[1] + 50),
+                    scanned: tops[1] + 50,
+                },
+                as_found(tops[2]),
+            ]
+        );
+    }
+
+    #[test]
+    fn positions_of_another_preview_or_of_an_ejected_film_are_refused() {
+        let roll = Roll::new("stale");
+        let source = roll.source();
+        let first = framing_of(&source);
+        let second = framing_of(&source);
+        assert_ne!(first.preview_id, second.preview_id);
+        let refused = |p: &ScanParams| {
+            let out = run(&source, p, &CancelToken::default());
+            assert!(out.frames.is_empty());
+            let err = out.result.unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput);
+            assert!(err.message.contains("Preview the roll again"));
+        };
+        refused(&moved(&first, 1, first.frames[0].top));
+        let current = moved(&second, 1, second.frames[0].top);
+        assert!(run(&source, &current, &CancelToken::default())
+            .result
+            .is_ok());
+        source.eject(FIXTURE_DEVICE_ID).unwrap();
+        refused(&current);
+        // Nothing is moved, so nothing depends on a preview
+        assert!(run(&source, &params(1..=1), &CancelToken::default())
+            .result
+            .is_ok());
+    }
+
+    #[test]
+    fn a_frame_moved_off_the_film_is_refused_before_the_first_frame() {
+        let roll = Roll::new("off");
+        let source = roll.source();
+        let framing = framing_of(&source);
+        let last = framing.end - framing.frames[0].length;
+        for top in [framing.first - 1, last + 1] {
+            let out = run(&source, &moved(&framing, 3, top), &CancelToken::default());
+            assert!(out.frames.is_empty(), "{top}");
+            assert_eq!(out.result.unwrap_err().code, ErrorCode::InvalidInput);
+        }
+        for top in [framing.first, last] {
+            let out = run(&source, &moved(&framing, 3, top), &CancelToken::default());
+            assert!(out.result.is_ok(), "{top}");
+        }
     }
 
     #[test]

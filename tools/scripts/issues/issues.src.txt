@@ -3534,6 +3534,31 @@ SCOPE: measurements and a script; no change to production code.
 FILES: tools/benchmark or tools/spikes, docs/research/benchmark.md, decisions.
 NOTES: approved by the owner on 2026-12-25, who chose a research issue before the build. First measurement of that day (median dE2000 over area averages, not comparable with the per-pixel numbers of the benchmark report): 0.8 with the best points per frame and a tone curve and matrix learned from other stocks, 7.7 with today's percentiles; Nikon Scan's green to red range is 1.14 to 1.19 on all six C-41 frames, where ours follows the scene; a first rule from the film base and fixed proportions gave 7.1 against 5.9 for today's on nine frames, so the rule is open. No Nikon files and no code from other projects. The scans stay local and are never committed. More pairs, best several scenes from one roll, would help and are not needed to start. Out of scope: dust removal, camera captures and a Nikon Scan look.
 
+## R-09
+title: Spike - nkscan's dust cleaner compared with ours
+milestone: M6
+type: spike
+size: M
+estimate: 1d
+deps: R-06, P-13
+adr: no
+labels: spike
+spec: specification section 4.2 (IR dust removal); ADR 0032
+desc: Our dust removal marks the pixels that are dark in infrared and fills them from their neighbours. The cleaner in the nkscan library follows Digital ICE: it calibrates on clear film with the red and infrared planes and has settings for the LS-50. Find out which gives the better picture on the owner's scans, and whether ours should change.
+ac:
+- Both cleaners run on the same stored LS-50 scans, at full resolution and before inversion, and both results then get the same conversion
+- The scans include colour negatives with light and heavy dust, a scratch or hair, fine detail and a visible holder edge; missing cases are listed
+- Artificial dust on clean scans gives a known right answer, and the dust left behind and the damage to clean areas are both measured
+- Our cleaner is scored at its default settings and at its best settings, nkscan's at its normal quality
+- Time and memory for a 4000 dpi frame are recorded for both
+- The owner compares unlabelled crops of real scans side by side; the crops stay private
+- Cases where a cleaner refuses or fails are recorded, including black and white film, where silver blocks infrared
+- docs/research/dust-cleaning.md gives the figures and recommends one of three: keep ours, improve ours, or offer nkscan's; a change to the app gets an issue of its own
+tech:
+SCOPE: a test tool and a research note; no change to production code.
+FILES: tools/spikes (outside the workspace, like nkscan-probe), docs/research/dust-cleaning.md.
+NOTES: approved by the owner on 2026-12-26, who chose a separate tool on stored scans, so this does not wait for H-27, and a judgement by measurements and by eye. The library's calibrate and clean functions take the picture planes directly, so no scanner is needed. Scans that carry an sRGB curve are made linear first. The scans and crops stay local and are never committed. Out of scope: changes to the app, cleaning during a scan, manual retouching.
+
 ## P-45
 title: Convert scans as cleanly as Nikon Scan
 milestone: M6
@@ -3560,6 +3585,32 @@ ROUTES: none expected.
 MIGRATIONS: none; a missing field means no matrix and `v` stays 1.
 TESTS: as in ac.
 NOTES: approved by the owner on 2026-12-25: it applies to all new colour negative scans once the owner has approved it by eye. Starts only if R-08 finds a rule worth building. No Nikon files and no code from other projects. The scans stay local and are never committed. Out of scope: dust removal, camera captures and a Nikon Scan look.
+
+## P-46
+title: Export the negative, not converted
+milestone: M6
+type: feature
+size: M
+estimate: 1d
+deps: P-12, P-24
+adr: no
+spec: specification sections 6 and 7
+desc: The app keeps every scan as an unconverted negative, but export only writes the converted picture. To convert a frame in another program, the stored file has to be found by its number. Add an export of the negative itself.
+ac:
+- The export dialog has a choice between Converted picture (as today, and the default) and Negative, not converted
+- The negative is a 16-bit TIFF with the stored scan's values, orientation and full size: linear, with no inversion, colour change, crop, rotation, dust removal or sharpening
+- A checkbox also writes the infrared, where a frame has it, as a second file whose name ends in _IR
+- A camera capture is written as one colour negative: its three pictures joined, with the roll's flat field applied if it has one
+- Settings that do not apply, such as colour space, size and JPEG quality, are hidden for a negative
+- File names, the destination folder, metadata, presets and cancelling work as they do now; an existing file is never overwritten, and presets and last used options saved earlier still export the converted picture
+- Exporting a negative does not mark the frame as exported, so the needs-export filter still shows edits that have not been exported
+- Tests use artificial images and check that the values are identical, for a scan, its infrared and a camera capture; component tests for the dialog and presets; axe clean; the user guide and the specification are updated
+tech:
+FILES: crates/gtp-app/src/services/export.rs (the option and the write), the export dialog, export-presets.ts, fake-ipc.ts, en.json, packages/ipc-types, docs/specification.md, docs/user-guide.md.
+ROUTES: none new; ExportOptions gains the choice and the infrared checkbox. A missing key means the converted picture.
+MIGRATIONS: none; a negative writes no export_log row.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-26, with these choices: the values exactly as scanned, not brightened with a gamma; the infrared as a second file, not a fourth channel; camera captures included. The file carries no colour profile that would claim more than is known. Out of scope: viewing the negative in Develop, and any change to scanning.
 
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
@@ -3656,6 +3707,32 @@ ROUTES: none expected.
 MIGRATIONS: none.
 TESTS: as in ac.
 NOTES: approved by the owner on 2026-12-26, with the removal of the old code; it stays in the history of the repository (crates/gtp-ingest/src/nkscan.rs at 4f02b1f). New crates: nkscan, nusb, fearless_simd and a way to wait for the async API. Out of scope: the movable grid (H-13), the dust cleaner of nkscan and new scan settings.
+
+## H-28
+title: Eject the film from the app
+milestone: M4
+type: feature
+size: S
+estimate: 0.5d
+deps: H-27
+needs: hw
+adr: no
+spec: specification sections 6 (scanner) and 7
+desc: A scan leaves the film in on purpose, so that a roll can be scanned in parts. The app then has no way to give the film back, so another program or a command is needed. Add a button that ejects it.
+ac:
+- An Eject film button on the Scanner page and on the Scan page of Import gives the film back; it shows that it is working and says when the film is out
+- The button is off while a preview or a scan is running, and a preview or a scan cannot start during an eject
+- After an eject the old preview disappears and its frame positions are forgotten, so they are never used for the next film
+- No scanner, a busy scanner and an adapter that cannot eject each give a clear message; an empty scanner is not an error
+- The film is never ejected without the user asking for it, not even after a finished scan, a cancel or an error
+- Tests use the simulated and the fixture scanner; component tests for the button in each state; bindings regenerated; axe clean; the user guide and the specification are updated
+- The owner ejects a strip once with the button on the LS-50
+tech:
+FILES: crates/gtp-ingest (scanner.rs: eject on the scanner port; coolscan and fixture), crates/gtp-app/src/services, apps/desktop/src-tauri/src/commands/ingest.rs, packages/ipc-types, apps/desktop/src/features/import/scan (ScanProvider.tsx, ScannerStep.tsx, ScanStep.tsx), fake-ipc.ts, en.json, docs/specification.md, docs/user-guide.md.
+ROUTES: new command scanner_eject(device_id). Approved by the owner on 2026-12-26.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-26, with these choices: the button on both pages, and no automatic eject after a scan. CoolscanSource::eject exists since H-27. Out of scope: loading film from the app.
 
 ## U-35
 title: Guided import: the step guide and the Roll page

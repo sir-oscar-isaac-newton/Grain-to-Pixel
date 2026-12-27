@@ -220,9 +220,10 @@ export const commands = {
 	captureFlatField: (rollId: RollId, levels: [number, number, number]) => typedError<JobId, AppError_Serialize>(__TAURI_INVOKE("capture_flat_field", { rollId, levels })),
 	/**
 	 *  Starts exporting the frames at full resolution, each with its saved recipe (the automatic one
-	 *  when it was never edited), as a job; progress and the result (the files written and the frames
-	 *  that failed) arrive as `job://*` events. An existing file is never overwritten: the name gets a
-	 *  number. Returns the job id at once.
+	 *  when it was never edited), or their negatives as stored when the options say so, as a job;
+	 *  progress and the result (the files written and the frames that failed) arrive as `job://*`
+	 *  events. An existing file is never overwritten: the name gets a number. Returns the job id at
+	 *  once.
 	 */
 	exportStart: (frameIds: FrameId[], options: ExportOptions_Deserialize) => typedError<JobId, AppError_Serialize>(__TAURI_INVOKE("export_start", { frameIds, options })),
 	/**
@@ -886,6 +887,17 @@ export type ExportColour =
 /**  Always RGB, in the chosen output space. */
 "rgb";
 
+/**  What an export writes. */
+export type ExportContent = 
+/**  The picture, converted with the frame's recipe. */
+"converted" | 
+/**
+ *  The negative, not converted: the values as stored (a camera capture divided by the roll's
+ *  flat field), always as a 16-bit TIFF without a colour profile. The recipe, the colour
+ *  space, the size and the JPEG quality do not apply.
+ */
+"negative";
+
 /**  The file format of an export. */
 export type ExportFormat = 
 /**  16-bit RGB, Deflate-compressed. */
@@ -927,6 +939,16 @@ export type ExportOptions_Deserialize = {
 	 *  file has one profile.
 	 */
 	colour?: ExportColour,
+	/**
+	 *  The converted picture or the negative. Settings saved before this option existed load as
+	 *  `converted`.
+	 */
+	content?: ExportContent,
+	/**
+	 *  With a negative, also write the infrared plane of a frame that has one, as a second file
+	 *  whose name ends in `_IR`. Settings saved before this option existed load as off.
+	 */
+	negative_ir?: boolean,
 };
 
 /**  What to export and where. */
@@ -960,6 +982,16 @@ export type ExportOptions_Serialize = {
 	 *  file has one profile.
 	 */
 	colour: ExportColour,
+	/**
+	 *  The converted picture or the negative. Settings saved before this option existed load as
+	 *  `converted`.
+	 */
+	content: ExportContent,
+	/**
+	 *  With a negative, also write the infrared plane of a frame that has one, as a second file
+	 *  whose name ends in `_IR`. Settings saved before this option existed load as off.
+	 */
+	negative_ir: boolean,
 };
 
 /**
@@ -991,7 +1023,10 @@ export type ExportResult = ExportResult_Serialize | ExportResult_Deserialize;
 
 /**  What an export did. */
 export type ExportResult_Deserialize = {
-	/**  The files written, in export order. */
+	/**
+	 *  The files written, in export order. A frame has one, or two for a negative with its
+	 *  infrared, the picture first.
+	 */
 	files: ExportedFile[],
 	/**  Frames that were not exported, with the reason. The others were. */
 	failed: FailedExport_Deserialize[],
@@ -1001,7 +1036,10 @@ export type ExportResult_Deserialize = {
 
 /**  What an export did. */
 export type ExportResult_Serialize = {
-	/**  The files written, in export order. */
+	/**
+	 *  The files written, in export order. A frame has one, or two for a negative with its
+	 *  infrared, the picture first.
+	 */
 	files: ExportedFile[],
 	/**  Frames that were not exported, with the reason. The others were. */
 	failed: FailedExport_Serialize[],

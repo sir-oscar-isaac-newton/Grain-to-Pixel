@@ -176,6 +176,8 @@ describe('ExportDialog', () => {
             write_metadata: true,
             long_edge: null,
             colour: 'auto',
+            content: 'converted',
+            negative_ir: false,
           },
         },
       ]);

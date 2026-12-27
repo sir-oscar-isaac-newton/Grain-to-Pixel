@@ -212,7 +212,8 @@ pub enum VerifyReason {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ExportResult {
-    /// The files written, in export order.
+    /// The files written, in export order. A frame has one, or two for a negative with its
+    /// infrared, the picture first.
     pub files: Vec<ExportedFile>,
     /// Frames that were not exported, with the reason. The others were.
     pub failed: Vec<FailedExport>,

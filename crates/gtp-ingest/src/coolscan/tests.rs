@@ -225,6 +225,7 @@ fn an_eject_or_film_trouble_forgets_the_measured_frames() {
     let source = source(&sim);
     preview(&source).unwrap();
     source.eject(DEVICE).unwrap();
+    assert!(source.frame_tops().is_empty());
     preview(&source).unwrap();
     assert_eq!((sim.count("discover"), sim.count("resume")), (2, 0));
 
@@ -258,10 +259,82 @@ fn frames_are_not_reused_after_a_job_that_did_not_check_them() {
 
 #[test]
 fn an_adapter_that_cannot_eject_says_so() {
+    let says_so = |sim: &Sim| {
+        let err = source(sim).eject(DEVICE).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            err.message,
+            "This film adapter cannot eject. Take the film out by hand."
+        );
+    };
     let sim = Sim::new();
     sim.state().ejects = false;
-    let err = source(&sim).eject(DEVICE).unwrap_err();
-    assert_eq!(err.code, ErrorCode::InvalidInput);
+    says_so(&sim);
+
+    let sim = Sim::new();
+    let refused = Act::Fail(Fault::Refused("UNLOAD is not supported".into()));
+    sim.on(Point::Eject, 1, refused);
+    says_so(&sim);
+}
+
+#[test]
+fn an_empty_scanner_ejects_without_an_error_and_nothing_is_loaded() {
+    // The library takes an empty gate as success; a unit that reports it instead is one too
+    for reports_it in [false, true] {
+        let sim = Sim::new();
+        sim.state().loaded = false;
+        if reports_it {
+            let empty = Act::Fail(Fault::NoFilm("medium not present".into()));
+            sim.on(Point::Eject, 1, empty);
+        }
+        assert_eq!(source(&sim).eject(DEVICE), Ok(()), "{reports_it}");
+        assert_eq!(
+            (sim.count("load"), sim.count("stage"), sim.count("close")),
+            (0, 0, 1),
+            "{reports_it}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_eject_forgets_the_measured_frames_and_frees_the_unit() {
+    for (point, fault, message) in [
+        (
+            Point::Open,
+            Fault::NotFound("gone".into()),
+            "No scanner was found",
+        ),
+        (
+            Point::Open,
+            Fault::Held("claimed".into()),
+            "The scanner is held",
+        ),
+        (
+            Point::Eject,
+            Fault::Busy("busy".into()),
+            "The scanner is busy",
+        ),
+        (
+            Point::Eject,
+            Fault::Device("jammed".into()),
+            "The scanner stopped with an error",
+        ),
+    ] {
+        let sim = Sim::new();
+        let source = source(&sim);
+        preview(&source).unwrap();
+        assert!(!source.frame_tops().is_empty());
+        sim.on(point, sim.passed(point) + 1, Act::Fail(fault));
+        let err = source.eject(DEVICE).unwrap_err();
+        assert!(err.message.starts_with(message), "{}", err.message);
+        assert!(source.frame_tops().is_empty(), "{message}");
+        preview(&source).unwrap();
+        assert_eq!(
+            (sim.count("discover"), sim.count("resume")),
+            (2, 0),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -699,6 +772,9 @@ fn after_a_stall_the_source_is_busy_until_the_thread_ends() {
     let busy = preview(&source).unwrap_err();
     assert_eq!(busy.code, ErrorCode::ScannerUnavailable);
     assert!(busy.message.contains("still finishing"));
+    let ejecting = source.eject(DEVICE).unwrap_err();
+    assert_eq!(ejecting.message, busy.message);
+    assert_eq!(sim.count("eject"), 0);
     assert_eq!(source.list_devices().unwrap(), known);
     assert_eq!(sim.count("open"), 1);
 

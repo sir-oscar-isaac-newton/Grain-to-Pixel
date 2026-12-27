@@ -7,10 +7,10 @@ use gtp_app::services::import::{import_tiffs_with_look, ImportKind};
 use gtp_app::services::import_triplets::import_triplets_with_look;
 use gtp_app::services::roll_frame;
 use gtp_app::services::scan::{self, ScanRequest};
-use gtp_app::services::scan_preview::{RollPreviewImage, ScanPreviewService};
+use gtp_app::services::scan_preview::{RollPreviewImage, ScannerService};
 use gtp_app::services::triplets;
 use gtp_app::{
-    AppContext, DeviceInfo, Hardware, JobKind, JobManager, RawlerDecoder, ScannerSource,
+    AppContext, DeviceInfo, Hardware, JobCtx, JobKind, JobManager, RawlerDecoder, ScannerSource,
     TripletCandidate,
 };
 use gtp_core::{AppError, ErrorCode, JobId, JobResult, RollId};
@@ -119,6 +119,12 @@ fn scanner(hardware: &Hardware) -> Result<Arc<dyn ScannerSource>, AppError> {
         .ok_or_else(|| AppError::new(ErrorCode::ScannerUnavailable, "No scanner is set up."))
 }
 
+fn scan_runs(jobs: &JobManager) -> bool {
+    jobs.running()
+        .iter()
+        .any(|(_, kind)| *kind == JobKind::Scan)
+}
+
 /// The scanners that can be used right now; `ScannerUnavailable` (with the reason in its message:
 /// not connected, wrong driver, held by another program) when there is none.
 #[tauri::command(async)]
@@ -138,7 +144,8 @@ pub fn scan_resume_point(ctx: State<'_, AppContext>, roll_id: RollId) -> CmdResu
 /// Starts scanning the requested frames into the roll as a job. Each frame is stored as soon as the
 /// scanner finishes it, so a cancel or an error keeps the frames before it; progress and the
 /// result (frames stored, like an import's) arrive as `job://*` events, each new frame as
-/// `library://changed`. One scan, and no roll preview, at a time. Returns the job id at once.
+/// `library://changed`. One scan at a time, and none during a roll preview or an eject. Returns the
+/// job id at once.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn scan_start(
@@ -146,7 +153,7 @@ pub fn scan_start(
     jobs: State<'_, JobManager>,
     events: State<'_, EventsState>,
     hardware: State<'_, Hardware>,
-    preview: State<'_, ScanPreviewService>,
+    service: State<'_, ScannerService>,
     roll_id: RollId,
     request: ScanRequest,
 ) -> CmdResult<JobId> {
@@ -156,17 +163,6 @@ pub fn scan_start(
     // Fail now, not inside the job, when the roll is gone or the library is read-only.
     library.read(|c| c.get_roll(roll_id))?;
     library.write(|_| Ok(()))?;
-    if jobs
-        .running()
-        .iter()
-        .any(|(_, kind)| *kind == JobKind::Scan)
-        || preview.is_running()
-    {
-        return Err(AppError::new(
-            ErrorCode::ScannerUnavailable,
-            "The scanner is busy with another scan or a roll preview.",
-        ));
-    }
 
     let events = Arc::clone(&events.0);
     let thumbnails = ctx.thumbnail_requester()?;
@@ -175,7 +171,8 @@ pub fn scan_start(
         params.frames.start().to_owned(),
         params.frames.end().to_owned(),
     );
-    let id = jobs.spawn(JobKind::Scan, move |job| {
+    let jobs: &JobManager = &jobs;
+    let work = move |job: &JobCtx| {
         let result = scan::scan_roll(
             &library,
             roll_id,
@@ -198,35 +195,26 @@ pub fn scan_start(
             "scan finished"
         );
         Ok(JobResult::Imported(result))
-    })?;
+    };
+    let id = service.start_scan(|| scan_runs(jobs), || jobs.spawn(JobKind::Scan, work))?;
     tracing::info!(job = %id, roll = %roll_id, first, last, "scan started");
     Ok(id)
 }
 
 /// The whole roll as the scanner's framing thumbnail, made into a positive strip, with the number of
 /// frames the scanner found and the pitch they are evenly spaced at (strip pixels). Scans no frame
-/// and leaves the film in; it takes about a minute on the LS-50. One at a time; see
-/// `scan_preview_cancel`.
+/// and leaves the film in; it takes about a minute on the LS-50. Refused while a scan, another
+/// preview or an eject has the scanner; see `scan_preview_cancel`.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn scan_preview(
     hardware: State<'_, Hardware>,
-    preview: State<'_, ScanPreviewService>,
+    service: State<'_, ScannerService>,
     jobs: State<'_, JobManager>,
     device_id: String,
 ) -> CmdResult<RollPreviewImage> {
-    if jobs
-        .running()
-        .iter()
-        .any(|(_, kind)| *kind == JobKind::Scan)
-    {
-        return Err(AppError::new(
-            ErrorCode::ScannerUnavailable,
-            "The scanner is busy with a scan.",
-        ));
-    }
     let scanner = scanner(&hardware)?;
-    let image = preview.run(scanner.as_ref(), &device_id)?;
+    let image = service.preview(scanner.as_ref(), &device_id, || scan_runs(&jobs))?;
     tracing::info!(
         frames = image.frame_count,
         width = image.strip_width,
@@ -238,8 +226,28 @@ pub fn scan_preview(
 /// Stops the running roll preview; false when none is running.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn scan_preview_cancel(preview: State<'_, ScanPreviewService>) -> bool {
-    preview.cancel()
+pub fn scan_preview_cancel(service: State<'_, ScannerService>) -> bool {
+    service.cancel_preview()
+}
+
+/// Gives the film back, only ever because the user asked. An empty scanner is not an error. Refused
+/// while a scan, a roll preview or another eject has the scanner. Needs no library.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn scanner_eject(
+    hardware: State<'_, Hardware>,
+    service: State<'_, ScannerService>,
+    jobs: State<'_, JobManager>,
+    device_id: String,
+) -> CmdResult<()> {
+    if device_id.trim().is_empty() {
+        return Err(AppError::new(ErrorCode::InvalidInput, "Choose a scanner.")
+            .with_details("empty device id"));
+    }
+    let scanner = scanner(&hardware)?;
+    service.eject(scanner.as_ref(), &device_id, || scan_runs(&jobs))?;
+    tracing::info!("film ejected");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -259,7 +267,7 @@ mod tests {
         let temp = gtp_core::testing::TempDir::new("cmd-no-roll");
         let missing = temp.join("none");
         app.manage(Hardware::from_vars(Some("1"), Some(missing.into())));
-        app.manage(ScanPreviewService::default());
+        app.manage(ScannerService::default());
         app.manage(JobManager::new(Arc::new(TauriJobSink::new(
             app.handle().clone(),
         ))));
@@ -267,6 +275,36 @@ mod tests {
             scan_preview(app.state(), app.state(), app.state(), "fixture".into()).unwrap_err();
         assert_eq!(err.code, ErrorCode::ScannerUnavailable);
         assert!(!scan_preview_cancel(app.state()));
+    }
+
+    #[test]
+    fn an_eject_needs_no_library_and_is_refused_while_a_scan_job_runs() {
+        let app = tauri::test::mock_app();
+        app.manage(Hardware::from_vars(Some("1"), Some("none".into())));
+        app.manage(ScannerService::default());
+        app.manage(JobManager::new(Arc::new(TauriJobSink::new(
+            app.handle().clone(),
+        ))));
+        let eject = |id: &str| scanner_eject(app.state(), app.state(), app.state(), id.into());
+
+        assert_eq!(eject("fixture"), Ok(()));
+        assert_eq!(eject("  ").unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(
+            eject("usb:9").unwrap_err().code,
+            ErrorCode::ScannerUnavailable
+        );
+
+        let (release, released) = mpsc::channel::<()>();
+        app.state::<JobManager>()
+            .spawn(JobKind::Scan, move |_| {
+                let _ = released.recv();
+                Ok(JobResult::Finished)
+            })
+            .unwrap();
+        let err = eject("fixture").unwrap_err();
+        assert_eq!(err.code, ErrorCode::ScannerUnavailable);
+        assert_eq!(err.message, "The scanner is busy with a scan.");
+        drop(release);
     }
 
     #[test]
@@ -280,7 +318,7 @@ mod tests {
         app.manage(JobManager::new(sink.clone()));
         app.manage(EventsState(sink));
         app.manage(Hardware::from_vars(Some("1"), Some(empty.clone().into())));
-        app.manage(ScanPreviewService::default());
+        app.manage(ScannerService::default());
         let (ctx, _) = AppContext::new(&dir.join("settings.json"));
         app.manage(ctx);
         let _release = crate::testkit::ReleaseContext(&app);

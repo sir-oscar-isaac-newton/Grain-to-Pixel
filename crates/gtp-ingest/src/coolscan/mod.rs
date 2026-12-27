@@ -596,34 +596,6 @@ impl CoolscanSource {
         lock(&self.shared.tops).clone()
     }
 
-    /// Ejects the film. A scan never does, so that a roll can be scanned in parts.
-    pub fn eject(&self, device_id: &str) -> Result<(), AppError> {
-        check_device(device_id)?;
-        let device = device_id.to_owned();
-        self.run(
-            &CancelToken::default(),
-            move |worker| {
-                worker.with_unit(&device, |worker, unit| {
-                    worker.step("ejecting")?;
-                    let no_eject = |said: String| {
-                        Err(invalid(
-                            "This film adapter cannot eject. Take the film out by hand.",
-                            said,
-                        ))
-                    };
-                    match unit.eject() {
-                        Ok(true) => Ok(()),
-                        Ok(false) => no_eject("the unit has no eject".into()),
-                        Err(Fault::Refused(said)) => no_eject(said),
-                        Err(fault) => worker.lift(Err(fault)),
-                    }
-                })
-            },
-            &mut |_, _| Ok(()),
-            &|_| {},
-        )
-    }
-
     /// The list from before, for when the unit must not be probed.
     fn last_known(&self) -> Result<Vec<DeviceInfo>, AppError> {
         let known = lock(&self.shared.known).clone();
@@ -828,5 +800,37 @@ impl ScannerSource for CoolscanSource {
             &|_| {},
         )
         .map_err(stopped)
+    }
+
+    fn eject(&self, device_id: &str) -> Result<(), AppError> {
+        check_device(device_id)?;
+        let device = device_id.to_owned();
+        let result = self.run(
+            &CancelToken::default(),
+            move |worker| {
+                worker.with_unit(&device, |worker, unit| {
+                    worker.step("ejecting")?;
+                    let no_eject = |said: String| {
+                        Err(invalid(
+                            "This film adapter cannot eject. Take the film out by hand.",
+                            said,
+                        ))
+                    };
+                    match unit.eject() {
+                        // An empty scanner has nothing to give back
+                        Ok(true) | Err(Fault::NoFilm(_)) => Ok(()),
+                        Ok(false) => no_eject("the unit has no eject".into()),
+                        Err(Fault::Refused(said)) => no_eject(said),
+                        Err(fault) => worker.lift(Err(fault)),
+                    }
+                })
+            },
+            &mut |_, _| Ok(()),
+            &|_| {},
+        );
+        // The film may have moved even when the eject failed
+        self.shared.forget();
+        lock(&self.shared.tops).clear();
+        result
     }
 }

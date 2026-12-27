@@ -3,8 +3,11 @@
 //! inversion and the levels are the ones the pipeline uses for any frame, found automatically on the
 //! strip. The frames are not cut apart here: the strip comes back whole with the pitch the scanner's
 //! frames are evenly spaced at, so the view can lay a grid over it and the grid can be moved (H-13).
+//!
+//! Also who has the scanner ([`ScannerService`]): a preview, an eject (H-28) and the start of a scan
+//! job each take it under one lock, so no two of them can start at the same instant.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use gtp_core::recipe::{Crop, OutputSpace};
 use gtp_core::{AppError, ErrorCode, FrameKind};
@@ -86,59 +89,114 @@ pub fn make_preview(preview: &RollPreview) -> Result<RollPreviewImage, AppError>
     })
 }
 
-/// Runs one preview at a time and can stop it.
+/// What the scanner is doing outside a scan job. A scan job is the job manager's to tell.
 #[derive(Default)]
-pub struct ScanPreviewService {
-    running: Mutex<Option<CancelToken>>,
+enum Activity {
+    #[default]
+    Idle,
+    Previewing(CancelToken),
+    Ejecting,
 }
 
-impl ScanPreviewService {
-    /// Previews the roll in `device_id`. `ScannerUnavailable` when a preview is already running.
-    pub fn run(
+/// The scanner is taken until this is dropped, also when the scanner code panics.
+struct Claim<'a>(&'a ScannerService);
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        *self.0.lock() = Activity::Idle;
+    }
+}
+
+fn busy(message: &str) -> AppError {
+    AppError::new(ErrorCode::ScannerUnavailable, message)
+}
+
+/// Gives the scanner to one thing at a time: a roll preview (which it can stop), an eject, or the
+/// start of a scan job. `scan_runs` says whether a scan job runs; it is asked with the lock held.
+/// The lock is not held while the scanner previews or ejects.
+#[derive(Default)]
+pub struct ScannerService {
+    activity: Mutex<Activity>,
+}
+
+impl ScannerService {
+    fn lock(&self) -> MutexGuard<'_, Activity> {
+        self.activity.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The lock, if the scanner is free; `ScannerUnavailable` with what it is busy with if not.
+    fn free(&self, scan_runs: impl FnOnce() -> bool) -> Result<MutexGuard<'_, Activity>, AppError> {
+        let activity = self.lock();
+        match *activity {
+            Activity::Previewing(_) => Err(busy("The scanner is busy with a roll preview.")),
+            Activity::Ejecting => Err(busy(
+                "The scanner is ejecting the film. Try again in a moment.",
+            )),
+            Activity::Idle if scan_runs() => Err(busy("The scanner is busy with a scan.")),
+            Activity::Idle => Ok(activity),
+        }
+    }
+
+    fn claim(
+        &self,
+        activity: Activity,
+        scan_runs: impl FnOnce() -> bool,
+    ) -> Result<Claim<'_>, AppError> {
+        *self.free(scan_runs)? = activity;
+        Ok(Claim(self))
+    }
+
+    /// Runs `start`, which starts a scan job, while nothing else can take the scanner.
+    pub fn start_scan<T>(
+        &self,
+        scan_runs: impl FnOnce() -> bool,
+        start: impl FnOnce() -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let _free = self.free(scan_runs)?;
+        start()
+    }
+
+    /// Previews the roll in `device_id`. `ScannerUnavailable` when the scanner is busy.
+    pub fn preview(
         &self,
         scanner: &dyn ScannerSource,
         device_id: &str,
+        scan_runs: impl FnOnce() -> bool,
     ) -> Result<RollPreviewImage, AppError> {
         let cancel = CancelToken::default();
-        {
-            let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-            if running.is_some() {
-                return Err(AppError::new(
-                    ErrorCode::ScannerUnavailable,
-                    "A roll preview is already running.",
-                ));
-            }
-            *running = Some(cancel.clone());
-        }
-        let result = scanner
+        let _claim = self.claim(Activity::Previewing(cancel.clone()), scan_runs)?;
+        scanner
             .preview(device_id, &cancel)
-            .and_then(|preview| make_preview(&preview));
-        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        result
+            .and_then(|preview| make_preview(&preview))
     }
 
-    /// True while a preview runs.
-    pub fn is_running(&self) -> bool {
-        self.running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+    /// Ejects the film from `device_id`. `ScannerUnavailable` when the scanner is busy.
+    pub fn eject(
+        &self,
+        scanner: &dyn ScannerSource,
+        device_id: &str,
+        scan_runs: impl FnOnce() -> bool,
+    ) -> Result<(), AppError> {
+        let _claim = self.claim(Activity::Ejecting, scan_runs)?;
+        scanner.eject(device_id)
     }
 
-    /// Stops the running preview; false when none is running.
-    pub fn cancel(&self) -> bool {
-        match &*self.running.lock().unwrap_or_else(PoisonError::into_inner) {
-            Some(cancel) => {
+    /// Stops the running preview; false when none is running. An eject cannot be stopped.
+    pub fn cancel_preview(&self) -> bool {
+        match &*self.lock() {
+            Activity::Previewing(cancel) => {
                 cancel.cancel();
                 true
             }
-            None => false,
+            Activity::Idle | Activity::Ejecting => false,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -254,35 +312,177 @@ mod tests {
             }
             cancel.check().map(|()| strip(1))
         }
+        fn eject(&self, _: &str) -> Result<(), AppError> {
+            Ok(())
+        }
+    }
+
+    /// What a [`Gated`] eject does once it is let go.
+    #[derive(Clone, Copy)]
+    enum Ends {
+        Well,
+        Failing,
+        Panicking,
+    }
+
+    /// A scanner whose eject says that it has started and then waits to be let go.
+    struct Gated {
+        ends: Ends,
+        started: Sender<()>,
+        release: Mutex<Receiver<()>>,
+    }
+
+    /// A [`Gated`] scanner, where its eject says it has started, and what lets it go.
+    fn gated(ends: Ends) -> (Gated, Receiver<()>, Sender<()>) {
+        let (started, entered) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let scanner = Gated {
+            ends,
+            started,
+            release: Mutex::new(released),
+        };
+        (scanner, entered, release)
+    }
+
+    impl ScannerSource for Gated {
+        fn list_devices(&self) -> Result<Vec<gtp_ingest::DeviceInfo>, AppError> {
+            Ok(Vec::new())
+        }
+        fn scan(
+            &self,
+            _: &ScanParams,
+            _: &mut dyn FnMut(u32, gtp_ingest::RawScan) -> Result<(), AppError>,
+            _: &dyn Fn(f32),
+            _: &CancelToken,
+        ) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn preview(&self, _: &str, _: &CancelToken) -> Result<RollPreview, AppError> {
+            Ok(strip(1))
+        }
+        fn eject(&self, _: &str) -> Result<(), AppError> {
+            self.started.send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+            match self.ends {
+                Ends::Well => Ok(()),
+                Ends::Failing => Err(AppError::new(ErrorCode::ScanFailed, "jammed")),
+                Ends::Panicking => panic!("the scanner code fails"),
+            }
+        }
+    }
+
+    /// The message with which a preview, an eject and a scan are each refused.
+    fn refusals(service: &ScannerService, scan_runs: bool) -> [String; 3] {
+        let runs = move || scan_runs;
+        let preview = service.preview(&Waiting, "d", runs).unwrap_err();
+        let eject = service.eject(&Waiting, "d", runs).unwrap_err();
+        let scan = service
+            .start_scan(runs, || -> Result<(), AppError> {
+                panic!("a refused scan is not started")
+            })
+            .unwrap_err();
+        [preview, eject, scan].map(|err| {
+            assert_eq!(err.code, ErrorCode::ScannerUnavailable);
+            err.message
+        })
+    }
+
+    /// Starts a preview that runs until cancelled, and returns once the scanner is taken.
+    fn previewing(
+        service: &Arc<ScannerService>,
+    ) -> std::thread::JoinHandle<Result<RollPreviewImage, AppError>> {
+        let background = Arc::clone(service);
+        let running = std::thread::spawn(move || background.preview(&Waiting, "d", || false));
+        while matches!(*service.lock(), Activity::Idle) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        running
     }
 
     #[test]
-    fn one_preview_runs_at_a_time_and_can_be_cancelled() {
-        let service = Arc::new(ScanPreviewService::default());
-        assert!(!service.cancel(), "nothing to cancel");
-        let background = Arc::clone(&service);
-        let running = std::thread::spawn(move || background.run(&Waiting, "d"));
-        while !service.cancel() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+    fn a_preview_takes_the_scanner_until_it_ends_or_is_cancelled() {
+        let service = Arc::new(ScannerService::default());
+        assert!(!service.cancel_preview(), "nothing to cancel");
+        let running = previewing(&service);
+        let busy = "The scanner is busy with a roll preview.";
+        assert_eq!(refusals(&service, false), [busy; 3]);
+        assert!(service.cancel_preview());
         assert_eq!(
             running.join().unwrap().unwrap_err().code,
             ErrorCode::Cancelled
         );
         // It is free again afterwards.
-        assert!(!service.cancel());
+        assert!(!service.cancel_preview());
+        assert_eq!(service.eject(&Waiting, "d", || false), Ok(()));
     }
 
     #[test]
-    fn a_second_preview_while_one_runs_is_refused() {
-        let service = Arc::new(ScanPreviewService::default());
-        let background = Arc::clone(&service);
-        let first = std::thread::spawn(move || background.run(&Waiting, "d"));
-        std::thread::sleep(Duration::from_millis(100));
-        let err = service.run(&Waiting, "d").unwrap_err();
-        assert_eq!(err.code, ErrorCode::ScannerUnavailable);
-        service.cancel();
-        let _ = first.join();
+    fn a_running_scan_keeps_the_scanner() {
+        let service = ScannerService::default();
+        let busy = "The scanner is busy with a scan.";
+        assert_eq!(refusals(&service, true), [busy; 3]);
+        assert_eq!(service.start_scan(|| false, || Ok(7)), Ok(7));
+    }
+
+    #[test]
+    fn an_eject_takes_the_scanner_and_cannot_be_cancelled() {
+        let service = ScannerService::default();
+        let (scanner, entered, release) = gated(Ends::Well);
+        std::thread::scope(|scope| {
+            let ejecting = scope.spawn(|| service.eject(&scanner, "d", || false));
+            entered.recv().unwrap();
+            let busy = "The scanner is ejecting the film. Try again in a moment.";
+            assert_eq!(refusals(&service, false), [busy; 3]);
+            assert!(!service.cancel_preview(), "an eject is not a preview");
+            release.send(()).unwrap();
+            assert_eq!(ejecting.join().unwrap(), Ok(()));
+        });
+        assert!(service.preview(&scanner, "d", || false).is_ok());
+    }
+
+    #[test]
+    fn an_eject_that_fails_or_panics_frees_the_scanner() {
+        for ends in [Ends::Failing, Ends::Panicking] {
+            let service = ScannerService::default();
+            let (scanner, _entered, release) = gated(ends);
+            release.send(()).unwrap();
+            let failed = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| service.eject(&scanner, "d", || false))
+                    .join()
+            });
+            match ends {
+                Ends::Panicking => assert!(failed.is_err()),
+                _ => assert_eq!(failed.unwrap().unwrap_err().code, ErrorCode::ScanFailed),
+            }
+            assert!(service.preview(&scanner, "d", || false).is_ok());
+        }
+    }
+
+    #[test]
+    fn nothing_takes_the_scanner_while_a_scan_is_being_started() {
+        let service = ScannerService::default();
+        let scan_runs = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let other = service
+                .start_scan(
+                    || false,
+                    || {
+                        let other = scope.spawn(|| {
+                            service.eject(&Waiting, "d", || scan_runs.load(Ordering::SeqCst))
+                        });
+                        // Long enough for an eject that did not wait to get through.
+                        std::thread::sleep(Duration::from_millis(100));
+                        scan_runs.store(true, Ordering::SeqCst);
+                        Ok(other)
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                other.join().unwrap().unwrap_err().message,
+                "The scanner is busy with a scan."
+            );
+        });
     }
 
     #[test]
@@ -306,8 +506,8 @@ mod tests {
             .unwrap();
         }
         let source = gtp_ingest::FixtureSource::new(dir);
-        let made = ScanPreviewService::default()
-            .run(&source, gtp_ingest::FIXTURE_DEVICE_ID)
+        let made = ScannerService::default()
+            .preview(&source, gtp_ingest::FIXTURE_DEVICE_ID, || false)
             .unwrap();
         assert_eq!(made.frame_count, 3);
         assert_eq!(made.strip_height, FIXTURE_STRIP_HEIGHT);

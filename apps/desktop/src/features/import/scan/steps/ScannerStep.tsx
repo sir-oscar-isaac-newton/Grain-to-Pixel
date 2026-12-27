@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import styles from '../../import.module.css';
 import { StepSection } from '../../capture/steps/StepSection';
 import { useScan } from '../ScanProvider';
+import { EjectFilm } from './EjectFilm';
 
-/** Step "Scanner": find the scanner, or say why there is none. */
+/** Step "Scanner": find the scanner, or say why there is none, and give the film back. */
 export function ScannerStep() {
   const { t } = useTranslation();
   const scan = useScan();
@@ -22,7 +23,7 @@ export function ScannerStep() {
       ) : device ? (
         <p>
           {t('import.scanner.device', { name: device.name })}{' '}
-          <HeldButton disabled={scan.scanning} onClick={scan.refreshDevices}>
+          <HeldButton disabled={scan.scanning || scan.ejecting} onClick={scan.refreshDevices}>
             {t('import.scanner.refresh')}
           </HeldButton>
         </p>
@@ -30,11 +31,12 @@ export function ScannerStep() {
         <div>
           <p role="alert">{deviceError ?? t('import.scanner.none')}</p>
           <p className={styles.muted}>{t('import.scanner.driverHint')}</p>
-          <button type="button" onClick={scan.refreshDevices}>
+          <HeldButton disabled={scan.ejecting} onClick={scan.refreshDevices}>
             {t('import.scanner.refresh')}
-          </button>
+          </HeldButton>
         </div>
       )}
+      <EjectFilm />
     </StepSection>
   );
 }

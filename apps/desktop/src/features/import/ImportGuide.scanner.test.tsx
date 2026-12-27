@@ -2,12 +2,14 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
+import { resetAnnouncements, useAnnouncements } from '../../shared/announce/announce';
 import { expectNoA11yViolations } from '../../test-support';
 import { ipc, libraryDetails, listeners, makeRoll, resetFake, state } from '../library/fake-ipc';
 import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { useLibraryEvents } from '../library/use-library-events';
 import { resetGuideStore, useGuideStore } from './guide-store';
 import { ImportView } from './ImportView';
+import { resetEjectStore } from './scan/eject-store';
 
 vi.mock('../../shared/ipc', async () => (await import('../library/fake-ipc')).ipc);
 
@@ -31,6 +33,28 @@ const startScan = () =>
   within(screen.getByRole('region', { name: 'Scan the roll' })).getByRole('button', {
     name: /^Scan( frames?|$)/,
   });
+
+const eject = () => screen.getByRole('button', { name: 'Eject film' });
+const ejecting = () => screen.getByRole('button', { name: 'Ejecting…' });
+const said = () => useAnnouncements.getState().messages.map((m) => m.text);
+const previewButton = () =>
+  screen.getByRole('button', { name: /^(Preview the roll|Previewing…)$/ });
+const lookAgain = () => screen.getByRole('button', { name: 'Look again' });
+const OUT = 'The film is out.';
+
+/** The next eject runs until the test ends it, well or with what the scanner says. */
+function heldEject() {
+  let end: (failure?: string) => void = () => undefined;
+  ipc.scannerEject.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        end = (failure) => (failure ? reject(new Error(failure)) : resolve());
+      }),
+  );
+  return async (failure?: string) => {
+    await act(async () => end(failure));
+  };
+}
 
 const FOUND = 'Scanner: Nikon LS-50 ED.';
 
@@ -70,6 +94,8 @@ describe('Import guide: the scanner steps', () => {
     resetFake();
     resetLibraryStore();
     resetGuideStore();
+    resetEjectStore();
+    resetAnnouncements();
     useUiStore.setState({ view: 'import' });
   });
 
@@ -323,6 +349,294 @@ describe('Import guide: the scanner steps', () => {
       await user.click(next());
       expect(useUiStore.getState().view).toBe('library');
       expect(useLibraryStore.getState().rollId).toBe(roll.id);
+    });
+  });
+
+  describe('Eject film', () => {
+    it('gives the film back on the Scanner page, says that it works and then that the film is out', async () => {
+      const user = userEvent.setup();
+      openLibrary(makeRoll({ name: 'Harbour' }));
+      const { container } = render(<Guide />);
+      await startScanner(user);
+      await screen.findByText(FOUND);
+      expect(eject()).toBeEnabled();
+      await expectNoA11yViolations(container);
+      const end = heldEject();
+      await user.click(eject());
+      expect(ipc.scannerEject).toHaveBeenCalledExactlyOnceWith('usb:1');
+
+      // The button keeps focus and does nothing more while it works.
+      expect(ejecting()).toHaveFocus();
+      expect(ejecting()).toHaveAttribute('aria-disabled', 'true');
+      await user.click(ejecting());
+      expect(ipc.scannerEject).toHaveBeenCalledTimes(1);
+      expect(lookAgain()).toBeDisabled();
+      expect(screen.queryByText(OUT)).not.toBeInTheDocument();
+      await expectNoA11yViolations(container);
+
+      await end();
+      expect(screen.getByText(OUT)).toBeInTheDocument();
+      expect(screen.getByText(OUT)).not.toHaveAttribute('role');
+      expect(said()).toEqual([OUT]);
+      expect(eject()).toBeEnabled();
+      expect(eject()).toHaveFocus();
+      expect(lookAgain()).toBeEnabled();
+      await expectNoA11yViolations(container);
+    });
+
+    it('says on the Scan page why the film did not come out', async () => {
+      const user = userEvent.setup();
+      state.ejectFail = 'This film adapter cannot eject. Take the film out by hand.';
+      const { container } = await begin(user, 'Scan');
+      await user.click(eject());
+      const failed =
+        'The film could not be ejected: This film adapter cannot eject. Take the film out by hand.';
+      expect(await screen.findByText(failed)).toBeInTheDocument();
+      expect(screen.queryByText(OUT)).not.toBeInTheDocument();
+      // Announced once, so the text on screen is no alert.
+      expect(said()).toEqual([failed]);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(eject()).toBeEnabled();
+      expect(startScan()).toBeEnabled();
+      await expectNoA11yViolations(container);
+
+      // Pressed again, the old failure goes.
+      state.ejectFail = null;
+      await user.click(eject());
+      expect(await screen.findByText(OUT)).toBeInTheDocument();
+      expect(screen.queryByText(failed)).not.toBeInTheDocument();
+    });
+
+    it('announces a failure at once while another step is on screen', async () => {
+      const user = userEvent.setup();
+      await begin(user, 'Scan');
+      const end = heldEject();
+      await user.click(eject());
+      await user.click(stepButton(/^Frames/));
+      await end('The scanner is busy.');
+      const failed = 'The film could not be ejected: The scanner is busy.';
+      expect(useAnnouncements.getState().messages).toEqual([
+        expect.objectContaining({ text: failed, urgent: true }),
+      ]);
+      await user.click(stepButton(/^Scan(?!ner)/));
+      expect(screen.getByText(failed)).toBeInTheDocument();
+    });
+
+    it('keeps Scan, the preview and Look again off on every step until the film is out', async () => {
+      const user = userEvent.setup();
+      const { container } = await begin(user, 'Scan');
+      const end = heldEject();
+      await user.click(eject());
+      expect(startScan()).toBeDisabled();
+      await expectNoA11yViolations(container);
+
+      await user.click(stepButton(/^Frames/));
+      expect(previewButton()).toBeDisabled();
+      await user.click(stepButton(/^Scanner/));
+      expect(ejecting()).toBeDisabled();
+      expect(lookAgain()).toBeDisabled();
+      await user.click(stepButton(/^Scan(?!ner)/));
+      expect(ejecting()).toBeDisabled();
+      expect(startScan()).toBeDisabled();
+
+      await end();
+      expect(startScan()).toBeEnabled();
+      expect(eject()).toBeEnabled();
+      // Announced once, however often the steps are shown.
+      await user.click(stepButton(/^Scanner/));
+      await user.click(stepButton(/^Scan(?!ner)/));
+      expect(screen.getByText(OUT)).toBeInTheDocument();
+      expect(said()).toEqual([OUT]);
+    });
+
+    it('is off without a scanner', async () => {
+      const user = userEvent.setup();
+      state.devices = [];
+      openLibrary(makeRoll({ name: 'Harbour' }));
+      const { container } = render(<Guide />);
+      await startScanner(user);
+      await screen.findByRole('alert');
+      expect(eject()).toBeDisabled();
+      await expectNoA11yViolations(container);
+    });
+
+    it('is off during a preview, on both pages', async () => {
+      const user = userEvent.setup();
+      ipc.scanPreview.mockImplementationOnce(() => new Promise(() => undefined));
+      const { container } = await begin(user, 'Scan');
+      await user.click(stepButton(/^Frames/));
+      await user.click(previewButton());
+      for (const step of [/^Scanner/, /^Scan(?!ner)/]) {
+        await user.click(stepButton(step));
+        expect(eject()).toBeDisabled();
+        await expectNoA11yViolations(container);
+      }
+    });
+
+    it('is off while a scan starts and runs, on both pages', async () => {
+      const user = userEvent.setup();
+      let started: (job: string) => void = () => undefined;
+      ipc.scanStart.mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            started = resolve;
+          }),
+      );
+      const { container } = await begin(user, 'Scan');
+      await user.click(startScan());
+      expect(eject()).toBeDisabled();
+      await act(async () => started('job-scan'));
+      await screen.findByRole('list', { name: 'Background jobs' });
+      expect(eject()).toBeDisabled();
+      await expectNoA11yViolations(container);
+      await user.click(stepButton(/^Scanner/));
+      expect(eject()).toBeDisabled();
+      expect(ipc.scannerEject).not.toHaveBeenCalled();
+    });
+
+    it('works with a read-only library', async () => {
+      const user = userEvent.setup();
+      state.details = libraryDetails({ read_only: true });
+      const roll = makeRoll({ name: 'Harbour' });
+      state.rolls = [roll];
+      useLibraryStore.setState({ phase: 'ready', library: state.details, rolls: [roll] });
+      render(<Guide />);
+      await startScanner(user);
+      await screen.findByText(FOUND);
+      await user.click(eject());
+      expect(await screen.findByText(OUT)).toBeInTheDocument();
+    });
+
+    it.each([
+      ['the eject succeeds', null],
+      ['the eject fails', 'The scanner is busy.'],
+    ])('drops the old preview as soon as it is pressed, also when %s', async (_, failure) => {
+      const user = userEvent.setup();
+      await begin(user, 'Scan');
+      await user.click(stepButton(/^Frames/));
+      await user.click(previewButton());
+      await screen.findByRole('img', { name: /frames side by side/ });
+      await user.click(stepButton(/^Scan(?!ner)/));
+      const end = heldEject();
+      await user.click(eject());
+      await user.click(stepButton(/^Frames/));
+      expect(screen.queryByRole('img', { name: /frames side by side/ })).not.toBeInTheDocument();
+      await end(failure ?? undefined);
+      expect(screen.queryByRole('img', { name: /frames side by side/ })).not.toBeInTheDocument();
+    });
+
+    it('forgets that the film is out when a preview or a scan starts', async () => {
+      const user = userEvent.setup();
+      await begin(user, 'Scan');
+      await user.click(eject());
+      await screen.findByText(OUT);
+      await user.click(stepButton(/^Frames/));
+      await user.click(previewButton());
+      await user.click(stepButton(/^Scan(?!ner)/));
+      expect(screen.queryByText(OUT)).not.toBeInTheDocument();
+
+      await user.click(eject());
+      await screen.findByText(OUT);
+      await user.click(startScan());
+      expect(screen.queryByText(OUT)).not.toBeInTheDocument();
+    });
+
+    it('forgets that the film is out when another scanner is found', async () => {
+      const user = userEvent.setup();
+      openLibrary(makeRoll({ name: 'Harbour' }));
+      render(<Guide />);
+      await startScanner(user);
+      await screen.findByText(FOUND);
+      await user.click(eject());
+      await screen.findByText(OUT);
+      await user.click(lookAgain());
+      expect(screen.getByText(OUT)).toBeInTheDocument();
+
+      state.devices = [{ id: 'usb:2', name: 'Another' }];
+      await user.click(lookAgain());
+      await screen.findByText('Scanner: Another.');
+      expect(screen.queryByText(OUT)).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['succeeds', undefined],
+      ['fails', 'jammed'],
+    ])(
+      'stays on for another roll until the eject ends, and ignores the answer when it %s',
+      async (_, failure) => {
+        const user = userEvent.setup();
+        openLibrary(
+          makeRoll({ name: 'Harbour', created_at: '2026-01-01T10:00:00Z' }),
+          makeRoll({ name: 'Beach', created_at: '2026-06-01T10:00:00Z' }),
+        );
+        render(<Guide />);
+        await startScanner(user);
+        await screen.findByText(FOUND);
+        const end = heldEject();
+        await user.click(eject());
+        await user.click(stepButton(/^Roll/));
+        await user.click(screen.getByRole('radio', { name: /^Beach/ }));
+        await user.click(next());
+        expect(ejecting()).toBeDisabled();
+        expect(lookAgain()).toBeDisabled();
+
+        await end(failure);
+        expect(eject()).toBeEnabled();
+        expect(screen.queryByText(OUT)).not.toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(said()).toEqual([]);
+      },
+    );
+
+    it('goes on when Import is left, and is still shown when it is opened again', async () => {
+      const user = userEvent.setup();
+      const { unmount } = await begin(user, 'Scan');
+      const end = heldEject();
+      await user.click(eject());
+      ipc.scanPreviewCancel.mockClear();
+      unmount();
+      expect(ipc.scanPreviewCancel).not.toHaveBeenCalled();
+
+      render(<Guide />);
+      expect(await screen.findByRole('button', { name: 'Ejecting…' })).toBeDisabled();
+      await end();
+      expect(await screen.findByText(OUT)).toBeInTheDocument();
+    });
+
+    it('never ejects by itself: not after a scan, a cancel or an error', async () => {
+      const user = userEvent.setup();
+      await begin(user, 'Scan');
+      await user.click(startScan());
+      const jobs = await screen.findByRole('list', { name: 'Background jobs' });
+      await user.click(within(jobs).getByRole('button', { name: /Cancel/ }));
+      act(() =>
+        listeners.error.forEach((cb) =>
+          cb({ id: 'job-scan', error: { code: 'ScanFailed', message: 'jammed' } }),
+        ),
+      );
+      expect(ipc.scannerEject).not.toHaveBeenCalled();
+
+      await user.click(startScan());
+      act(() =>
+        listeners.done.forEach((cb) =>
+          cb({
+            id: 'job-scan',
+            result: {
+              kind: 'Imported',
+              frames: ['a'],
+              frame_ms: [1],
+              skipped: [],
+              warnings: [],
+              base_is_guess: false,
+              base_replaced: false,
+              rebalanced: [],
+            },
+          }),
+        ),
+      );
+      await waitFor(() => expect(startScan()).toBeEnabled());
+      await user.click(next());
+      expect(ipc.scannerEject).not.toHaveBeenCalled();
     });
   });
 

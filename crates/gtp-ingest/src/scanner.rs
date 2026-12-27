@@ -193,6 +193,11 @@ pub trait ScannerSource: Send + Sync {
     /// The whole roll as the scanner's framing thumbnail, with the number of frames it found,
     /// without scanning any frame. The film stays in. Stops with `Cancelled` once `cancel` is set.
     fn preview(&self, device_id: &str, cancel: &CancelToken) -> Result<RollPreview, AppError>;
+
+    /// Gives the film back. A scan and a preview never do, so this is only for when a person asks.
+    /// Success when there is no film to give. What was measured on the film is forgotten, also when
+    /// the eject fails, so that it is never used for the next one.
+    fn eject(&self, device_id: &str) -> Result<(), AppError>;
 }
 
 #[cfg(test)]

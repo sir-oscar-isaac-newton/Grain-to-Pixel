@@ -453,6 +453,8 @@ export const state = {
   devicesFail: null as string | null,
   /** What scan_resume_point answers. */
   resume: 1,
+  /** What scanner_eject fails with, if it does. */
+  ejectFail: null as string | null,
   /** What scan_start fails with, if it does. */
   scanFail: null as string | null,
   /** What scan_preview answers, or the message it fails with. */
@@ -1113,6 +1115,10 @@ export const ipc = {
     );
   }),
   scanPreviewCancel: vi.fn(async () => true),
+  scannerEject: vi.fn(async (device: string): Promise<void> => {
+    void device;
+    if (state.ejectFail) throw new IpcError({ code: 'InvalidInput', message: state.ejectFail });
+  }),
   jobCancel: vi.fn(async () => true),
   lightList: vi.fn(async () => []),
   lightConnect: vi.fn(async (port: string | null): Promise<LightInfo> => {
@@ -1323,6 +1329,7 @@ export function resetFake() {
   state.devicesFail = null;
   state.resume = 1;
   state.scanFail = null;
+  state.ejectFail = null;
   state.previewImage = null;
   state.previewFail = null;
   state.triplets = [];

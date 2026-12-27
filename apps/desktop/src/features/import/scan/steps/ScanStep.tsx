@@ -7,8 +7,12 @@ import { useLibraryStore } from '../../../library/library-store';
 import styles from '../../import.module.css';
 import { StepSection } from '../../capture/steps/StepSection';
 import { useScan } from '../ScanProvider';
+import { EjectFilm } from './EjectFilm';
 
-/** Step "Scan": start the scan, follow its progress, cancel it. Finish opens the roll in the Library. */
+/**
+ * Step "Scan": start the scan, follow its progress, cancel it, give the film back. Finish opens the
+ * roll in the Library.
+ */
 export function ScanStep() {
   const { t, i18n } = useTranslation();
   const scan = useScan();
@@ -30,6 +34,7 @@ export function ScanStep() {
             scan.locked ||
             scan.starting ||
             scan.previewing ||
+            scan.ejecting ||
             !scan.valid ||
             !scan.roll ||
             !scan.device ||
@@ -57,6 +62,7 @@ export function ScanStep() {
         onCancel={(jobId) => void jobCancel(jobId)}
         onDismiss={dismissJob}
       />
+      <EjectFilm />
     </StepSection>
   );
 }

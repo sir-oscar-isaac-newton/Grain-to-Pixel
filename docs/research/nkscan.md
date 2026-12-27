@@ -266,7 +266,7 @@ Windows, with the WinUSB driver, the film loaded, and the app and other scanning
 - [ ] `$scan preview` gives the right number of frames
 - [ ] `$scan compare 2 2000`, with `GTP_NKSCAN` naming the 0.17.0 program: same way round, the sizes and the means of the two scans agree
 - [ ] `$scan scan 1 3 2000`: three frames with infrared, all with the exposure of the first
-- [ ] `$scan scan 2 2 --cancel-after 60`: the scan stops, and the short new scan after it works without switching the scanner off
+- [ ] `$scan scan 2 2 --cancel-after 150`: the scan stops, and the short new scan after it works without switching the scanner off
 - [ ] `$scan scan 3 3 --top 3=<address>`, about 300 more than the top the preview prints for frame 3: the frame scans at 4000 dpi with infrared, and the picture is where it was asked for (compare with frame 3 as found; `--out <folder>` writes both)
 - [ ] `$scan samples 2`: 2x has less noise than 1x in every channel, and the infrared is as good
 - [ ] In the app: a roll preview and a scan of two frames; the pictures look as before
@@ -277,8 +277,28 @@ On the Mac (no driver needed):
 
 - [ ] In the app: a roll preview and a scan of two frames with infrared
 
+Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The app and the Mac are still to do, and the owner judges the sound and the film.
+
 | What | Result |
 |---|---|
-| Time for a frame at 4000 dpi with infrared, 1x and 2x | |
-| Noise, 1x and 2x | |
-| Where the moved frame landed | |
+| Preview | 6 frames after 16 s; the strip shows six whole pictures |
+| Old program (0.17.0) against the library, frame 2 at 2000 dpi | 2979 x 1973 in both, same way round, within one line of each other; new / old means: red 0.993, green 0.999, blue 1.023, infrared 1.006; 112 s and 113 s |
+| Frames 1 to 3 at 2000 dpi with infrared | 264 s, about 76 s for each further frame |
+| Cancel in the middle of a pass | back within a second; the scan started right after it worked |
+| Time for a frame at 4000 dpi with infrared, frames already measured | 1x about 136 s, 2x 228 s |
+| Where the moved frame landed | asked 342 addresses past the frame as found, landed about 316 past it: 26 early (0.17 mm) with the correction of 35 |
+
+**2x multisampling runs, but on this film it gains little in the colours.** Frame 2 was scanned twice at 1x and twice at 2x. The noise is the median difference between neighbours, 1x to 2x:
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Red | 421 to 416 | 428 to 414 |
+| Green | 448 to 452 | 436 to 450 |
+| Blue | 756 to 740 | 832 to 730 |
+| Infrared | 516 to 454 | 544 to 448 |
+
+- Infrared falls by 12 to 18 % and blue by 2 to 12 %. Red falls by 1 to 3 %, and green rises by 1 to 3 %. So the check "less noise in every channel" is not met.
+- Most of the fine detail in the colours is the same in the 1x and the 2x scan (correlation 0.74 to 0.82), so it is the film's grain and not the scanner's noise, and reading a line twice cannot lower it.
+- How much the scanner's own noise falls was not measured cleanly: scans from two sessions lie a fraction of a pixel apart, which hides it.
+- One film and one frame. A dense, overexposed negative, where little light gets through, may gain more.
+- The moved frame is compared with frame 3 of another session, and the scanner finds frames up to about 40 addresses apart from one session to the next, so its error is approximate.

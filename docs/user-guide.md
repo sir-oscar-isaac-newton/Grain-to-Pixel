@@ -108,7 +108,7 @@ The author found the scanner with no driver set-up on a MacBook with an M1 Pro c
 6. On the **Scan** page press **Scan**. Each frame is stored as soon as it is scanned. If you cancel or an error happens, the frames before it stay in the roll, and you can continue from the next one. A cancel takes effect when the scanner has finished the movement it is making, so it can take a moment.
 7. Press **Finish** when the roll is done.
 
-What to expect, from the author's tests: loading the film takes about 40 seconds. A single frame at 4000 dpi with infrared took 4.6 minutes from start to finish. At 2000 dpi each further frame took about 76 seconds. The scanner refocuses every frame.
+What to expect, from the author's tests: loading the film takes about 40 seconds. With the film loaded, a single frame at 4000 dpi with infrared took about 2.5 minutes from start to finish. At 2000 dpi each further frame took about 76 seconds. The scanner refocuses every frame.
 
 If the scanner is not found:
 
@@ -119,7 +119,7 @@ If the scanner is not found:
 
 If the app says that no film is in the scanner although it is, take the film out and load it again.
 
-**Samples per pixel** reads every line more than once and averages the readings, which lowers the noise in the dark parts of the negative and takes longer. This is not yet tried on the author's scanner.
+**Samples per pixel** reads every line more than once and averages the readings, which lowers the noise in the dark parts of the negative and takes longer. In the author's test, 2 samples lowered the noise in the infrared but made little difference to the colours, and a 4000 dpi frame took about 3.8 minutes instead of 2.3.
 
 ## 5. Camera capture with the Scanlight and the Nikon D600
 

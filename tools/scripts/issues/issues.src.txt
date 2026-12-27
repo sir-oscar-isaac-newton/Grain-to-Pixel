@@ -3708,6 +3708,32 @@ MIGRATIONS: none.
 TESTS: as in ac.
 NOTES: approved by the owner on 2026-12-26, with the removal of the old code; it stays in the history of the repository (crates/gtp-ingest/src/nkscan.rs at 4f02b1f). New crates: nkscan, nusb, fearless_simd and a way to wait for the async API. Out of scope: the movable grid (H-13), the dust cleaner of nkscan and new scan settings.
 
+## H-28
+title: Eject the film from the app
+milestone: M4
+type: feature
+size: S
+estimate: 0.5d
+deps: H-27
+needs: hw
+adr: no
+spec: specification sections 6 (scanner) and 7
+desc: A scan leaves the film in on purpose, so that a roll can be scanned in parts. The app then has no way to give the film back, so another program or a command is needed. Add a button that ejects it.
+ac:
+- An Eject film button on the Scanner page and on the Scan page of Import gives the film back; it shows that it is working and says when the film is out
+- The button is off while a preview or a scan is running, and a preview or a scan cannot start during an eject
+- After an eject the old preview disappears and its frame positions are forgotten, so they are never used for the next film
+- No scanner, a busy scanner and an adapter that cannot eject each give a clear message; an empty scanner is not an error
+- The film is never ejected without the user asking for it, not even after a finished scan, a cancel or an error
+- Tests use the simulated and the fixture scanner; component tests for the button in each state; bindings regenerated; axe clean; the user guide and the specification are updated
+- The owner ejects a strip once with the button on the LS-50
+tech:
+FILES: crates/gtp-ingest (scanner.rs: eject on the scanner port; coolscan and fixture), crates/gtp-app/src/services, apps/desktop/src-tauri/src/commands/ingest.rs, packages/ipc-types, apps/desktop/src/features/import/scan (ScanProvider.tsx, ScannerStep.tsx, ScanStep.tsx), fake-ipc.ts, en.json, docs/specification.md, docs/user-guide.md.
+ROUTES: new command scanner_eject(device_id). Approved by the owner on 2026-12-26.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-26, with these choices: the button on both pages, and no automatic eject after a scan. CoolscanSource::eject exists since H-27. Out of scope: loading film from the app.
+
 ## U-35
 title: Guided import: the step guide and the Roll page
 milestone: M6

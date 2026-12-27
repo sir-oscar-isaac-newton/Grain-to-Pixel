@@ -1379,6 +1379,15 @@
       "number": 453,
       "title": "Drive the scanner with the nkscan library",
       "branch": "feat/issue-453-nkscan-library",
+      "status": "completed",
+      "pr": 457,
+      "commit": "7a868e4"
+    },
+    {
+      "id": "H-28",
+      "number": 460,
+      "title": "Eject the film from the app",
+      "branch": "feat/issue-460-eject-button",
       "status": "in_progress",
       "pr": null,
       "commit": null

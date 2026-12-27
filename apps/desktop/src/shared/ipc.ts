@@ -528,6 +528,11 @@ export async function scanPreviewCancel(): Promise<boolean> {
   return commands.scanPreviewCancel();
 }
 
+/** Gives the film back; an empty scanner is not an error. */
+export async function scannerEject(device: string): Promise<void> {
+  unwrap(await commands.scannerEject(device));
+}
+
 /** Stops a running job; false when it is not running (already finished), which is harmless. */
 export async function jobCancel(id: string): Promise<boolean> {
   return unwrap(await commands.jobCancel(id));

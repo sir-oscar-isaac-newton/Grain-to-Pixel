@@ -200,6 +200,14 @@ impl ScannerSource for FixtureSource {
             },
         })
     }
+
+    /// There is no film to give back and nothing is kept between jobs.
+    fn eject(&self, device_id: &str) -> Result<(), AppError> {
+        if device_id != FIXTURE_DEVICE_ID {
+            return Err(unavailable("That scanner is not connected.", device_id));
+        }
+        Ok(())
+    }
 }
 
 /// `image` shrunk to `height` rows by averaging, as (width, samples); the width keeps the aspect.
@@ -533,6 +541,20 @@ mod tests {
         assert!(strip.rgb16.iter().any(|v| *v != 0));
         let mid = (48 * strip.width as usize + 144 + 72) * 3;
         assert_ne!(first, &strip.rgb16[mid..mid + 3]);
+    }
+
+    #[test]
+    fn an_eject_succeeds_for_the_fixture_device_only() {
+        let roll = Roll::new("eject");
+        let source = roll.source();
+        assert_eq!(source.eject(FIXTURE_DEVICE_ID), Ok(()));
+        assert_eq!(
+            source.eject("other").unwrap_err().code,
+            ErrorCode::ScannerUnavailable
+        );
+        // The roll is still there to scan: the folder is the film, and it does not run out.
+        let out = run(&source, &params(1..=1), &CancelToken::default());
+        assert!(out.result.is_ok());
     }
 
     #[test]

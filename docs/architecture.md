@@ -128,6 +128,7 @@ pub trait ScannerSource {
     fn list_devices(&self) -> Result<Vec<DeviceInfo>>;
     fn scan(&self, p: &ScanParams, on_frame: &mut dyn FnMut(u32, RawScan) -> Result<()>,
             progress: &dyn Fn(f32), cancel: &CancelToken) -> Result<()>;
+    fn eject(&self, device_id: &str) -> Result<()>;
 }
 
 // gtp-capture (ports)
@@ -239,7 +240,7 @@ Forward-only; the library backs up to `library.db.bak-v<N>` before migrating; pr
 | library | `library_create(path, name)`, `library_open(path) → LibraryInfo`, `library_verify() → JobId` | Library | 2.2, 2.3 |
 | roll | `roll_create(RollInput) → Roll`, `roll_update(RollId, RollPatch)`, `roll_list() → Roll[]`, `roll_delete(RollId)`, `roll_set_film_base(RollId, [f32;3])` | RollFrame | 2.2 |
 | frame | `frame_list(FrameQuery) → Page<FrameSummary>`, `frame_get(FrameId)`, `frame_delete(FrameId[])`, `frame_set_note(FrameId, String)` | RollFrame | 2.2 |
-| ingest | `import_files(paths, RollId, ImportKind) → JobId`, `triplet_group(paths) → TripletCandidate[]`, `scanner_list() → DeviceInfo[]`, `scan_start(ScanParams, RollId) → JobId` | Import, Scan | 2.3, 4.1, 5.1 |
+| ingest | `import_files(paths, RollId, ImportKind) → JobId`, `triplet_group(paths) → TripletCandidate[]`, `scanner_list() → DeviceInfo[]`, `scan_start(ScanParams, RollId) → JobId`, `scanner_eject(device_id)` | Import, Scan | 2.3, 4.1, 5.1 |
 | capture | `light_list()`, `light_connect(port?) → LightInfo`, `light_set([u8;3])`, `light_off()`, `camera_list()`, `capture_profile_get/set`, `capture_test(Channel) → TestShot`, `capture_triplet(RollId) → JobId` | Capture | 6.3 |
 | develop | `develop_open(FrameId) → DevelopInfo`, `develop_analyze(FrameId) → DevelopAnalysis`, `develop_render(FrameId, Recipe, max_edge, seq) → bytes`, `develop_render_detail(FrameId, Recipe, region, seq) → bytes`, `develop_release_detail()`, `recipe_save(FrameId, Recipe)`, `recipe_apply_to(FrameId[], source, RecipeField[])`, `recipe_apply_values_to(FrameId[], Recipe, RecipeField[])`, `recipe_merge_fields(Recipe, Recipe, RecipeField[]) → Recipe` | Develop | 3.1, 3.3 |
 | tags | `tag_list()`, `roll_tags(RollId)`, `frames_own_tags(FrameId[])`, `tag_apply(FrameId[], add[], remove[])`, `tag_apply_roll`, `tag_rename`, `tag_delete` | TagsSearch | 2.4 |

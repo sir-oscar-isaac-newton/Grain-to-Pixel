@@ -42,6 +42,7 @@ pub fn builder<R: tauri::Runtime>() -> Builder<R> {
             commands::ingest::scan_start,
             commands::ingest::scan_preview,
             commands::ingest::scan_preview_cancel,
+            commands::ingest::scanner_eject,
             commands::capture::light_list,
             commands::capture::light_connect,
             commands::capture::light_set,

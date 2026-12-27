@@ -101,18 +101,24 @@ export const commands = {
 	 *  Starts scanning the requested frames into the roll as a job. Each frame is stored as soon as the
 	 *  scanner finishes it, so a cancel or an error keeps the frames before it; progress and the
 	 *  result (frames stored, like an import's) arrive as `job://*` events, each new frame as
-	 *  `library://changed`. One scan, and no roll preview, at a time. Returns the job id at once.
+	 *  `library://changed`. One scan at a time, and none during a roll preview or an eject. Returns the
+	 *  job id at once.
 	 */
 	scanStart: (rollId: RollId, request: ScanRequest) => typedError<JobId, AppError_Serialize>(__TAURI_INVOKE("scan_start", { rollId, request })),
 	/**
 	 *  The whole roll as the scanner's framing thumbnail, made into a positive strip, with the number of
 	 *  frames the scanner found and the pitch they are evenly spaced at (strip pixels). Scans no frame
-	 *  and leaves the film in; it takes about a minute on the LS-50. One at a time; see
-	 *  `scan_preview_cancel`.
+	 *  and leaves the film in; it takes about a minute on the LS-50. Refused while a scan, another
+	 *  preview or an eject has the scanner; see `scan_preview_cancel`.
 	 */
 	scanPreview: (deviceId: string) => typedError<RollPreviewImage, AppError_Serialize>(__TAURI_INVOKE("scan_preview", { deviceId })),
 	/**  Stops the running roll preview; false when none is running. */
 	scanPreviewCancel: () => __TAURI_INVOKE<boolean>("scan_preview_cancel"),
+	/**
+	 *  Gives the film back, only ever because the user asked. An empty scanner is not an error. Refused
+	 *  while a scan, a roll preview or another eject has the scanner. Needs no library.
+	 */
+	scannerEject: (deviceId: string) => typedError<null, AppError_Serialize>(__TAURI_INVOKE("scanner_eject", { deviceId })),
 	/**  The serial ports the Scanlight may be on. */
 	lightList: () => typedError<PortInfo[], AppError_Serialize>(__TAURI_INVOKE("light_list")),
 	/**

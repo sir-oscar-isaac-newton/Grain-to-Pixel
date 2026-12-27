@@ -76,7 +76,7 @@ export function FramesStep() {
 
       <div className={styles.buttons}>
         <HeldButton
-          disabled={scan.locked || scan.previewing || !scan.device}
+          disabled={scan.locked || scan.previewing || scan.ejecting || !scan.device}
           onClick={() => void scan.previewRoll()}
         >
           {scan.previewing ? t('import.scanner.previewing') : t('import.scanner.preview')}

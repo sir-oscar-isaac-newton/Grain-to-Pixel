@@ -108,6 +108,8 @@ The author found the scanner with no driver set-up on a MacBook with an M1 Pro c
 6. On the **Scan** page press **Scan**. The progress bar moves while a frame is being scanned. Each frame is stored as soon as it is scanned. If you cancel or an error happens, the frames before it stay in the roll, and you can continue from the next one. A cancel takes effect when the scanner has finished the movement it is making, so it can take a moment.
 7. Press **Finish** when the roll is done.
 
+The film stays in the scanner after a scan, also after a cancel or an error, so that a roll can be scanned in parts. To get it back, press **Eject film** on the **Scanner** page or the **Scan** page. The button reads "Ejecting…" while the scanner works, and the app says "The film is out." when it is done. The app never ejects by itself. The roll preview disappears as soon as you press the button, because it belongs to the film you take out. If the app says that the film adapter cannot eject, take the film out by hand.
+
 What to expect, from the author's tests: loading the film takes about 40 seconds. With the film loaded, a single frame at 4000 dpi with infrared took about 2.5 minutes from start to finish. At 2000 dpi each further frame took about 76 seconds. The scanner refocuses every frame.
 
 If the scanner is not found:
@@ -117,7 +119,7 @@ If the scanner is not found:
 - Quit other programs that may hold the scanner.
 - If the app says the scanner is still finishing the last job, wait a moment. If that does not end, switch the scanner off and on.
 
-If the app says that no film is in the scanner although it is, take the film out and load it again.
+If the app says that no film is in the scanner although it is, take the film out (**Eject film**) and load it again.
 
 **Samples per pixel** reads every line more than once and averages the readings, which lowers the noise in the dark parts of the negative and takes longer. In the author's test, 2 samples lowered the noise in the infrared but made little difference to the colours, and a 4000 dpi frame took about 3.8 minutes instead of 2.3.
 
@@ -217,6 +219,7 @@ A negative export does not mark the frame as exported. The **Exported** and **Ed
 | "No scanner was found" | Check power and USB, press **Look again**, check the driver ([section 4](#4-the-nikon-coolscan-ls-50)). |
 | "The scanner is held by another driver or program" | Quit other scanning programs. On Windows, switch it to WinUSB ([section 4](#4-the-nikon-coolscan-ls-50)). |
 | "No film is in the scanner" | Load the film, then try again. |
+| "This film adapter cannot eject" | Take the film out by hand. |
 | "The scanner stopped answering" | Switch the scanner off and on, then continue from the next frame. |
 | "No camera found" | Switch the camera on, check the USB cable, press **Look for camera again**. |
 | A message about logging out other accounts and quitting Photos and Image Capture | Do that, then unplug and plug in the camera ([section 5](#5-camera-capture-with-the-scanlight-and-the-nikon-d600)). |

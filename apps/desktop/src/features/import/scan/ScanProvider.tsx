@@ -8,7 +8,9 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { announce } from '../../../shared/announce/announce';
 import {
+  scannerEject,
   scanPreview,
   scanPreviewCancel,
   scanResumePoint,
@@ -19,11 +21,12 @@ import {
   type RollPreviewImage,
 } from '../../../shared/ipc';
 import { messageOf, useLibraryStore } from '../../library/library-store';
+import { dropEjectOutcome, noteRoll, noteScanner, useEjectStore } from './eject-store';
 import { frameProblems, MAX_FRAMES } from './frames';
 
 /**
- * What the scanner steps share: the scanner, the frames to scan, the settings and the roll preview,
- * so that moving between steps keeps them.
+ * What the scanner steps share: the scanner, the frames to scan, the settings, the roll preview and
+ * the eject, so that moving between steps keeps them.
  */
 export interface Scan {
   rollId: string;
@@ -69,6 +72,13 @@ export interface Scan {
   /** True from the moment Start is pressed until the scan's job is known or the start failed. */
   starting: boolean;
   start: () => Promise<void>;
+  /** True while the scanner gives the film back; it takes nothing else then. */
+  ejecting: boolean;
+  /** The film is out, and the scanner was not used since. */
+  ejected: boolean;
+  ejectError: string | null;
+  /** Gives the film back. Only ever called by the Eject film button. */
+  eject: () => Promise<void>;
 }
 
 const ScanContext = createContext<Scan | null>(null);
@@ -91,7 +101,8 @@ const infraredFor = (roll: Roll | null) => roll?.film_type !== 'bw_silver';
 /**
  * Holds the scan state while `rollId` is set. With null it is idle: nothing is asked of the
  * scanner. Another roll starts afresh, and when the guide leaves the scanner (another source, another
- * view) the state is dropped and a running roll preview is stopped.
+ * view) the state is dropped and a running roll preview is stopped. A running eject is not: see
+ * `useEjectStore`.
  */
 export function ScanProvider({ rollId, children }: { rollId: string | null; children: ReactNode }) {
   const { t } = useTranslation();
@@ -102,6 +113,9 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
     s.jobs.some((j) => j.kind === 'scan' && j.state === 'running'),
   );
   const addJob = useLibraryStore((s) => s.addJob);
+  const ejecting = useEjectStore((s) => s.ejecting);
+  const ejected = useEjectStore((s) => s.ejected);
+  const ejectError = useEjectStore((s) => s.error);
 
   const [devices, setDevices] = useState<DeviceInfo[] | null>(null);
   const [deviceError, setDeviceError] = useState<string | null>(null);
@@ -155,6 +169,14 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
     previewingRef.current = false;
     setPreviewing(false);
   }, [rollId]);
+
+  useEffect(() => {
+    if (rollId !== null) noteRoll(rollId);
+  }, [rollId]);
+
+  useEffect(() => {
+    if (devices !== null) noteScanner(devices[0]?.id ?? null);
+  }, [devices]);
 
   // The scanner is looked for again after the guide has been away from it.
   useEffect(() => {
@@ -222,6 +244,8 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
 
   const start = async () => {
     if (!roll || !device || !valid || startingRef.current || previewingRef.current) return;
+    if (useEjectStore.getState().ejecting) return;
+    dropEjectOutcome();
     const mine = rolls.current;
     startingRef.current = true;
     setStarting(true);
@@ -248,7 +272,8 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
   };
 
   const previewRoll = async () => {
-    if (!device) return;
+    if (!device || useEjectStore.getState().ejecting) return;
+    dropEjectOutcome();
     const mine = rolls.current;
     setPreviewingNow(true);
     setPreview(null);
@@ -271,6 +296,34 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
     scanPreviewCancel().catch(() => {
       // The preview may have just ended.
     });
+  };
+
+  const eject = async () => {
+    if (!device || scanning || startingRef.current || previewingRef.current) return;
+    if (useEjectStore.getState().ejecting) return;
+    dropEjectOutcome();
+    const { round } = useEjectStore.getState();
+    useEjectStore.setState({ ejecting: true });
+    // The preview is of film that is on its way out, and stays dropped if the eject fails.
+    setPreview(null);
+    setPreviewError(null);
+    const current = () => useEjectStore.getState().round === round;
+    try {
+      await scannerEject(device.id);
+      if (current()) {
+        useEjectStore.setState({ ejected: true });
+        // Said here, once: the step with the button may not be the one on screen.
+        announce(t('import.scanner.ejected'));
+      }
+    } catch (e) {
+      if (current()) {
+        const error = t('import.scanner.ejectFailed', { message: messageOf(e) });
+        useEjectStore.setState({ error });
+        announce(error, true);
+      }
+    } finally {
+      useEjectStore.setState({ ejecting: false });
+    }
   };
 
   const scan: Scan | null =
@@ -309,6 +362,10 @@ export function ScanProvider({ rollId, children }: { rollId: string | null; chil
           startError,
           starting,
           start,
+          ejecting,
+          ejected,
+          ejectError,
+          eject,
         };
 
   return <ScanContext.Provider value={scan}>{children}</ScanContext.Provider>;

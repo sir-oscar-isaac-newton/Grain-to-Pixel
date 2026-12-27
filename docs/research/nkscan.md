@@ -304,3 +304,13 @@ Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner wit
 - How much the scanner's own noise falls was not measured cleanly: scans from two sessions lie a fraction of a pixel apart, which hides it.
 - One film and one frame. A dense, overexposed negative, where little light gets through, may gain more.
 - The moved frame is compared with frame 3 of another session, and the scanner finds frames up to about 40 addresses apart from one session to the next, so its error is approximate.
+
+### Hardware checklist for H-28
+
+The app, with the film loaded and other scanning programs closed (Windows with the WinUSB driver).
+
+- [ ] Scan a frame of a strip, then press **Eject film**
+- [ ] The film comes out fully, and "The film is out." appears only then
+- [ ] Press **Eject film** again with no film in the scanner: no error
+- [ ] Load another strip and preview it: the new frames are shown
+- [ ] Scan a frame of it: the progress bar moves during the frame (from H-27)

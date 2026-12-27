@@ -75,7 +75,7 @@ pub fn run() -> tauri::Result<()> {
             app.manage(app_context(app));
             app.manage(update_state(app));
             app.manage(hardware);
-            app.manage(gtp_app::services::scan_preview::ScanPreviewService::default());
+            app.manage(gtp_app::services::scan_preview::ScannerService::default());
             // Without the watchdog the light's temperature limit would not be kept: no start.
             start_light_watch(app.handle().clone())?;
             Ok(())

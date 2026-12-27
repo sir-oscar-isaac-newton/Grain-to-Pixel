@@ -402,6 +402,10 @@ mod tests {
         fn preview(&self, _: &str, _: &CancelToken) -> Result<RollPreview, AppError> {
             Err(AppError::new(ErrorCode::ScannerUnavailable, "scripted"))
         }
+
+        fn eject(&self, _: &str) -> Result<(), AppError> {
+            Ok(())
+        }
     }
 
     /// Keeps the fractions a job reports.

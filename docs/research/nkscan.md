@@ -277,7 +277,7 @@ On the Mac (no driver needed):
 
 - [ ] In the app: a roll preview and a scan of two frames with infrared
 
-Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The app and the Mac are still to do, and the owner judges the sound and the film.
+Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The owner found that the scanner sounded normal and that the film sat properly. The app and the Mac are still to do.
 
 | What | Result |
 |---|---|

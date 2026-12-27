@@ -1,5 +1,5 @@
 # A one-off measurement for R-06 (docs/research/nkscan.md). Outside the workspace on purpose, like
-# nef-probe: it depends on the nkscan crate, which the app does not (it runs the nkscan command line).
+# nef-probe: it depends on the nkscan crate, which only gtp-ingest does in the app.
 [package]
 name = "nkscan-probe"
 version = "0.0.0"

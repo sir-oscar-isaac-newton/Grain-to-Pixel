@@ -49,6 +49,6 @@ These crates are under the Mozilla Public License, version 2.0 (MPL-2.0), and ar
 - `option-ext`: https://github.com/soc/option-ext
 - `serialport`: https://github.com/serialport/serialport-rs (the Scanlight's USB serial link, through `gtp-capture`; its own dependencies are MIT, Apache-2.0 or BSD)
 
-## Tools that are not part of the app
+## Scanner driver
 
-The Nikon Coolscan LS-50 is driven through the `nkscan` command line (MIT OR Apache-2.0), which the user installs separately; it is not shipped with the app.
+The Nikon Coolscan LS-50 is driven by the `nkscan` crate (MIT OR Apache-2.0), which is built into the app. Its licence text is in [third-party-licenses.txt](third-party-licenses.txt), under `nkscan`.

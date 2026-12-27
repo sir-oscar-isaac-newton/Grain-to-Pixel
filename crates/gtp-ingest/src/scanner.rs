@@ -1,10 +1,11 @@
 //! The scanner port (specification section 6, "Scanner abstraction"): what the roll-scan job needs
 //! from a film scanner, with validated parameters, so it runs the same against the Nikon Coolscan
-//! LS-50 (`NkscanSource`, later) and against [`crate::FixtureSource`] in tests and development.
+//! LS-50 ([`crate::CoolscanSource`]) and against [`crate::FixtureSource`] in tests and development.
 //!
 //! Roll scans take a long time: every finished frame is handed to `on_frame` at once, so a cancel
 //! or an error keeps the frames done so far and the scan can resume from the next frame number.
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -40,6 +41,10 @@ pub struct ScanParams {
     /// Also scan the infrared plane.
     pub ir: bool,
     pub autofocus: bool,
+    /// Frames to scan somewhere else than where the scanner finds them: frame number, counted from
+    /// 1, to the address along the film where the frame is to start, 4000 per inch. A scanner that
+    /// cannot move frames ignores it.
+    pub positions: BTreeMap<u32, u32>,
 }
 
 impl ScanParams {
@@ -53,6 +58,7 @@ impl ScanParams {
             samples: 1,
             ir: true,
             autofocus: false,
+            positions: BTreeMap::new(),
         }
     }
 
@@ -62,7 +68,8 @@ impl ScanParams {
     }
 
     /// `InvalidInput` for an empty device id, frames outside 1..=40 (or last before first), a
-    /// resolution that is not supported, or a sample count that is not 1, 2, 4, 8 or 16.
+    /// resolution that is not supported, a sample count that is not 1, 2, 4, 8 or 16, or a position
+    /// for a frame that is not scanned.
     pub fn validate(&self) -> Result<(), AppError> {
         let invalid = |message: &str, details: String| {
             Err(AppError::new(ErrorCode::InvalidInput, message).with_details(details))
@@ -87,6 +94,12 @@ impl ScanParams {
             return invalid(
                 "Samples per pixel must be 1, 2, 4, 8 or 16.",
                 format!("{} samples", self.samples),
+            );
+        }
+        if let Some(frame) = self.positions.keys().find(|f| !self.frames.contains(f)) {
+            return invalid(
+                "A frame was moved that is not being scanned.",
+                format!("position for frame {frame}, frames {first}..={last}"),
             );
         }
         Ok(())
@@ -164,7 +177,9 @@ pub trait ScannerSource: Send + Sync {
     fn list_devices(&self) -> Result<Vec<DeviceInfo>, AppError>;
 
     /// Scans `p.frames` in order, calling `on_frame(frame_number, scan)` as each one completes so
-    /// it can be stored at once. `progress` gets 0 to 1 over the whole scan. Stops with
+    /// it can be stored at once. `progress` gets 0 to 1 over the whole scan, each frame an equal
+    /// share of it, while the frame is being scanned; the caller adds its own part for storing
+    /// one, so the share of a frame may be reported full before or after `on_frame`. Stops with
     /// `Cancelled` once `cancel` is set, and with the error of `on_frame` if that fails; frames
     /// already handed over stay handed over.
     fn scan(
@@ -265,6 +280,25 @@ mod tests {
             code(&ScanParams::new("  ", 1..=3)),
             Some(ErrorCode::InvalidInput)
         );
+    }
+
+    #[test]
+    fn a_position_is_only_for_a_frame_that_is_scanned() {
+        assert_eq!(params().positions.len(), 0);
+        let moved = |frame| ScanParams {
+            positions: BTreeMap::from([(frame, 12_000)]),
+            ..ScanParams::new("ls50", 3..=5)
+        };
+        for frame in [3, 4, 5] {
+            assert_eq!(moved(frame).validate(), Ok(()), "{frame}");
+        }
+        for frame in [0, 2, 6, 41] {
+            assert_eq!(
+                code(&moved(frame)),
+                Some(ErrorCode::InvalidInput),
+                "{frame}"
+            );
+        }
     }
 
     #[test]

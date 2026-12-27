@@ -31,7 +31,7 @@ grain-to-pixel/
 ├─ crates/                   Rust libraries (UI-agnostic)
 │  ├─ gtp-core/              domain types: Frame, Roll, Recipe, errors
 │  ├─ gtp-io/                16-bit TIFF / RAW / ICC / sidecars
-│  ├─ gtp-ingest/            file import, Coolscan LS-50 (RGB+IR) via nkscan
+│  ├─ gtp-ingest/            file import, Coolscan LS-50 (RGB+IR) via the nkscan library
 │  ├─ gtp-capture/           Scanlight V4 control + camera tether, R/G/B capture sequence
 │  ├─ gtp-negative/          frame detect, film-base measure, inversion, unlit carrier, clear scanner light
 │  ├─ gtp-edit/              colour, tone, geometry, IR dust removal
@@ -137,5 +137,5 @@ After scaffolding the app, add `apps/desktop/src-tauri` to `members` in the root
 ## 8. Known risks reflected in the layout
 
 - **Limited colour-negative samples:** `samples/` has a manifest and a private area; `tools/benchmark` makes quality measurable.
-- **LS-50 access on Windows/macOS:** the plan is the open-source `nkscan` driver ([ADR 0003](../decisions/0003-ls-50-via-nkscan.md)), isolated behind a `ScannerSource` trait in `gtp-ingest`. Its LS-50 support is Linux-tested and partly inferred, so the first task is a hardware spike, recorded in `docs/research/nkscan.md`.
+- **LS-50 access on Windows/macOS:** the app drives the scanner with the open-source `nkscan` library ([ADR 0032](../decisions/0032-nkscan-as-a-library.md)), isolated behind a `ScannerSource` trait in `gtp-ingest`. Windows needs the WinUSB driver; what was tried on the hardware is recorded in `docs/research/nkscan.md`.
 - **Claude Pro limits:** small crates, short guides, prompt templates, and ADRs keep each session's context small.

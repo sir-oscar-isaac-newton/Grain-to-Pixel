@@ -50,6 +50,8 @@ Hardware: LS-50 with coolscan-mods firmware and an SA-21 jumpered as SA-30 (whol
 
 ## The adapter (H-02)
 
+> Replaced by the library adapter of H-27 (last section). This section and the timing notes stay as the record of the command line; the code is in the history at [`4f02b1f`](https://github.com/sir-oscar-isaac-newton/Grain-to-Pixel/blob/4f02b1ff2bc631dee1bc93e353d4cbd608647f27/crates/gtp-ingest/src/nkscan.rs).
+
 `gtp-ingest::NkscanSource` runs the pinned CLI (`nkscan 0.17.0`; any other version is refused as
 `ScannerUnavailable`) and reads what it writes. The choices follow the spike:
 
@@ -104,6 +106,8 @@ loaded (the frame count of the roll for free), and a frame is refocused every ti
 215).
 
 ## The roll preview (H-12)
+
+> `NkscanSource` and the `nkscan_roll` example named here were removed with H-27 (last section). This section stays as the record of the command line.
 
 `ScannerSource::preview(device, cancel)` returns the scanner's framing thumbnail of the whole roll
 and the number of frames it found, without scanning a frame. `NkscanSource` runs
@@ -160,7 +164,7 @@ of the roll: scanning frames 5 to 9 alone gives indexes 1 to 5. `scan_resume_poi
 highest scanner number plus one (1 for a roll with none); frames imported from files have no
 number. One scan at a time, and no roll preview while a scan runs and no scan while one runs.
 
-Tested end to end with the fixture scanner. **Not yet run on the LS-50 through the job.**
+Tested end to end with the fixture scanner. It ran on the LS-50 through the job with H-27 (last section).
 
 ## Frame positions (R-06)
 
@@ -191,10 +195,10 @@ Can the grid of the contact sheet (H-13) reach the scanner, so that a frame the 
 
 ### Newer nkscan releases (read 2026-12-25)
 
-The reading above is of 0.17.0, the version the app runs. What changed up to 0.22.0 that matters here, from its changelog and source; none of it has been run on the scanner:
+The reading above is of 0.17.0, the version the app ran until H-27. What changed up to 0.22.0 that matters here, from its changelog and source; none of it has been run on the scanner:
 
 - **Moving a frame is unchanged for the LS-50 on the SA-30.** `framing::register` gained a path for units with the other kind of frame table; the perforation path, and the rule that a record must exist at or before the frame's top, are the same.
-- **Autofocus aimed at the left edge** of the frame on the LS-50 until 0.21.0, which aims at the middle. Scans made through the app (0.17.0) are affected. The same release keeps the left edge of a crop across the film.
+- **Autofocus aimed at the left edge** of the frame on the LS-50 until 0.21.0, which aims at the middle. Scans made through the app before H-27 (0.17.0) are affected. The same release keeps the left edge of a crop across the film.
 - **The frames of a film are kept until eject** (0.19.0), by the command line in a cache file and by the library through `Discovery::to_bytes` and `scan::cache::resume`. Two runs put a frame 0.01 px apart on an LS-50, where they used to be up to 4 px apart.
 - **The LS-50 can multi-sample** (0.18.0), and `--focus hold` or a lens position is possible (0.22.0).
 - **The library needs a newer Rust than the workspace's 1.99.0:** 0.21 was built with 1.100 and 0.22.0 with 1.101 (`Vec::from_fn`). 0.20.0 is the last that builds with 1.99. The probe uses 0.22.0 with a `rust-toolchain.toml` of its own (1.101.0), which leaves the workspace alone. The command line comes as a ready-made program for Windows and macOS, so this only weighs on option A.
@@ -245,3 +249,58 @@ Hardware checklist for R-06 (Windows with WinUSB; a roll loaded that can be spar
 - **Thumbnail to address:** 862 and 863 columns for 6 frames, 143 or 144 columns a frame, steps of 0 to 126 addresses. `column_addresses` is needed; an even pitch is not exact.
 
 Not tested: positions far into a long roll, a moved frame at 4000 dpi or with infrared, and macOS.
+
+## The library adapter (H-27)
+
+`gtp-ingest::CoolscanSource` drives the scanner with the `nkscan` crate 0.22.0 ([ADR 0032](../../decisions/0032-nkscan-as-a-library.md)). How it behaves is in the [specification](../specification.md) (section 6, "Scanner abstraction"); this is what was found while building it.
+
+- **Exposure is unchanged from 0.17.0.** Both versions assume a colour negative unless told otherwise and meter it by the same rules. The film base density comes off the thumbnail in both.
+- **The picture is written as the command line wrote it:** red, green and blue by channel name, not by position, the empty columns at the end of a pass cut off, nothing rotated.
+- **A change of film is reported once,** to the next command of any program. The measured frames are therefore kept only when a job has checked that they still fit.
+- **The library's own time limits are long** (a scan pass 30 minutes, a stage move 3 minutes), so the adapter has its own: 60 seconds of silence during a picture, 240 seconds otherwise. On Windows the library says that a time limit cannot always be enforced.
+- **Multisampling works on the LS-50 without new firmware,** according to the library (its notes name firmware 1.02 and 2.04). The unit does not announce it, and reads infrared again on every reading. Firmware 2.05 of coolscan-mods only makes the scanner announce it, for other programs. Its users report a stall in Nikon Scan with multisampling and ICE together ([issue 20](https://github.com/kosma/coolscan-mods/issues/20)).
+
+### Hardware checklist for H-27
+
+Windows, with the WinUSB driver, the film loaded, and the app and other scanning programs closed. `$scan` stands for `cargo run --release -p gtp-ingest --example coolscan_roll --`.
+
+- [ ] `$scan list` shows the LS-50
+- [ ] `$scan preview` gives the right number of frames
+- [ ] `$scan compare 2 2000`, with `GTP_NKSCAN` naming the 0.17.0 program: same way round, the sizes and the means of the two scans agree (run on 2026-12-26; the `compare` command was then removed with the old code)
+- [ ] `$scan scan 1 3 2000`: three frames with infrared, all with the exposure of the first
+- [ ] `$scan scan 2 2 --cancel-after 150`: the scan stops, and the short new scan after it works without switching the scanner off
+- [ ] `$scan scan 3 3 --top 3=<address>`, about 300 more than the top the preview prints for frame 3: the frame scans at 4000 dpi with infrared, and the picture is where it was asked for (compare with frame 3 as found; `--out <folder>` writes both)
+- [ ] `$scan samples 2`: 2x has less noise than 1x in every channel, and the infrared is as good
+- [ ] In the app: a roll preview and a scan of two frames; the pictures look as before
+- [ ] In the app: a scan with the film taken out, and one with the cable unplugged half-way, each give a clear message, and the app stays usable
+- [ ] The film sat normally afterwards, and nothing sounded wrong
+
+On the Mac (no driver needed):
+
+- [ ] In the app: a roll preview and a scan of two frames with infrared
+
+Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The owner found that the scanner sounded normal and that the film sat properly. The owner then checked the app on Windows (a preview and a scan of two frames, a scan without film, the cable unplugged in the middle of a scan) and found it fine. On the Mac, the same day, the owner previewed the roll and scanned with infrared in the app and found it fine. A 2x scan in the app then looked stuck to the owner: there was noise and no visible movement. The checklist tool then scanned frame 2 on the same Mac at 4000 dpi with infrared at 2x: 5959 x 3946, 247 s, all 6 frames found (the PC took 228 s). So 2x works over the Mac's USB. The app showed no progress during a frame, which is the likely reason it looked stuck, and it now does. The owner then repeated the 2x scan in the app on the Mac, and it passed. The moving progress bar itself has not been seen on the scanner yet.
+
+| What | Result |
+|---|---|
+| Preview | 6 frames after 16 s; the strip shows six whole pictures |
+| Old program (0.17.0) against the library, frame 2 at 2000 dpi | 2979 x 1973 in both, same way round, within one line of each other; new / old means: red 0.993, green 0.999, blue 1.023, infrared 1.006; 112 s and 113 s |
+| Frames 1 to 3 at 2000 dpi with infrared | 264 s, about 76 s for each further frame |
+| Cancel in the middle of a pass | back within a second; the scan started right after it worked |
+| Time for a frame at 4000 dpi with infrared, frames already measured | 1x about 136 s, 2x 228 s |
+| Where the moved frame landed | asked 342 addresses past the frame as found, landed about 316 past it: 26 early (0.17 mm) with the correction of 35 |
+
+**2x multisampling runs, but on this film it gains little in the colours.** Frame 2 was scanned twice at 1x and twice at 2x. The noise is the median difference between neighbours, 1x to 2x:
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Red | 421 to 416 | 428 to 414 |
+| Green | 448 to 452 | 436 to 450 |
+| Blue | 756 to 740 | 832 to 730 |
+| Infrared | 516 to 454 | 544 to 448 |
+
+- Infrared falls by 12 to 18 % and blue by 2 to 12 %. Red falls by 1 to 3 %, and green rises by 1 to 3 %. So the check "less noise in every channel" is not met.
+- Most of the fine detail in the colours is the same in the 1x and the 2x scan (correlation 0.74 to 0.82), so it is the film's grain and not the scanner's noise, and reading a line twice cannot lower it.
+- How much the scanner's own noise falls was not measured cleanly: scans from two sessions lie a fraction of a pixel apart, which hides it.
+- One film and one frame. A dense, overexposed negative, where little light gets through, may gain more.
+- The moved frame is compared with frame 3 of another session, and the scanner finds frames up to about 40 addresses apart from one session to the next, so its error is approximate.

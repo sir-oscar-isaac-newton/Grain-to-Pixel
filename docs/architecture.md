@@ -79,7 +79,7 @@ Versions: use the latest stable release at implementation time and pin through l
 ├────────────────────────── Infrastructure ────────────────────────────┤
 │ gtp-io        TIFF, NEF decode, ICC, export encoders, hashing         │
 │ gtp-catalog   SQLite repositories, migrations, FTS                    │
-│ gtp-ingest    ScannerSource port + Nkscan/Fixture adapters, triplets  │
+│ gtp-ingest    ScannerSource port + Coolscan/Fixture adapters, triplets│
 │ gtp-capture   LightSource/CameraSource ports + Scanlight/gphoto/folder│
 └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -93,7 +93,7 @@ Versions: use the latest stable release at implementation time and pin through l
 | `gtp-negative` | negative to positive maths | `sample_film_base`, `auto_film_base`, `roll_base`, `normalize`, `invert`, `auto_levels`, `detect_frame` |
 | `gtp-edit` | creative and corrective stages | `apply_color`, `apply_tone`, `Curve`, `apply_geometry`, `remove_dust` |
 | `gtp-catalog` | persistence | `Catalog::open`, repositories for roll/frame/source/recipe/tag/search/meta, `migrate`, `backup` |
-| `gtp-ingest` | getting images in | `ScannerSource`, `NkscanSource`, `FixtureSource`, `group_triplets`, `merge_triplet` |
+| `gtp-ingest` | getting images in | `ScannerSource`, `CoolscanSource`, `FixtureSource`, `group_triplets`, `merge_triplet` |
 | `gtp-capture` | guided R/G/B capture | `LightSource`, `ScanlightV4`, `CameraSource`, `GphotoCamera`, `WatchedFolder`, `CaptureSequence`, fakes |
 | `gtp-app` | application layer | `AppContext`, `JobManager`, services (`Library`, `Import`, `Develop`, `Export`, `Scan`, `Capture`, `TagsSearch`, `Settings`, `Diagnostics`), `pipeline::{render, analyze}` |
 | `src-tauri` | adapter | one module per command group, `TauriJobSink`, error mapping, logging init |
@@ -201,7 +201,7 @@ grain-to-pixel/
 │  ├─ gtp-edit/        src/{lib,color,tone,curve,geometry,dust}.rs
 │  ├─ gtp-catalog/     src/{lib,db,backup,fts}.rs  repo/{roll,frame,source,recipe,tag,search,meta}.rs
 │  │                    migrations/{0001_init,0002_search,0003_export_log}.sql
-│  ├─ gtp-ingest/      src/{lib,scanner,nkscan,fixture,files,triplet}.rs
+│  ├─ gtp-ingest/      src/{lib,scanner,fixture,files,triplet}.rs  coolscan/{mod,unit,library,sim}.rs
 │  ├─ gtp-capture/     src/{lib,light,camera,sequence,profile,fakes,gphoto,watched}.rs  scanlight/{mod,protocol,port}.rs
 │  └─ gtp-app/         src/{lib,context,paths,library_fs}.rs  jobs/{mod,manager,cancel}.rs
 │                       pipeline/{mod,stages,proxy,analyze}.rs

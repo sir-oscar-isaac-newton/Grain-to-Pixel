@@ -76,21 +76,13 @@ When a new version of the app needs to change the catalog's layout, it first sav
 
 ## 4. The Nikon Coolscan LS-50
 
-The app scans through a small program called `nkscan`, version 0.17.0. The app does not ship it and does not install it for you. It looks for a program named `nkscan` on your computer's search path, or at the place named by the `GTP_NKSCAN` setting. Any other version is refused.
-
-The author's installation uses Rust to build it:
-
-```bash
-cargo install nkscan --version 0.17.0 --features cli --locked --root <a folder of your choice>
-```
-
-Then put that folder's `bin` folder on your search path. A ready-made download of `nkscan` for non-developers is not yet part of this project.
+The app talks to the scanner itself. There is nothing to install, except the driver on Windows (below).
 
 The scanner the app was tested with is the author's LS-50: it has the coolscan-mods firmware and an SA-21 jumpered as an SA-30 roll adapter, so it scans a whole roll of up to 40 frames. Other scanners and other LS-50 modifications are not supported. Flashing the firmware is a one-time job outside the app.
 
 ### Windows: the WinUSB driver
 
-On Windows `nkscan` can only talk to the scanner when the scanner uses the **WinUSB** driver. With VueScan's driver (or another program's), the scanner is listed but cannot be used, and the app says "incompatible driver".
+On Windows the app can only talk to the scanner when the scanner uses the **WinUSB** driver. With VueScan's driver (or another program's) it cannot be used, and the app says that the scanner is held by another driver or program.
 
 To switch to WinUSB (these are the steps the author used; they are from [research/nkscan.md](research/nkscan.md)):
 
@@ -104,7 +96,7 @@ If you prefer to keep VueScan's driver, you can scan with VueScan or Nikon Scan 
 
 ### macOS
 
-The author found the scanner with no driver set-up on a MacBook with an M1 Pro chip and scanned one frame on it (2000 dpi, with infrared). Scanning several frames in a row on macOS is not yet tried.
+The author found the scanner with no driver set-up on a MacBook with an M1 Pro chip and has previewed a roll and scanned with infrared in the app there, at 1 and at 2 samples per pixel.
 
 ### Scanning a roll
 
@@ -113,19 +105,21 @@ The author found the scanner with no driver set-up on a MacBook with an M1 Pro c
 3. On the **Scanner** page the app shows "Scanner: …". If not, press **Look again**.
 4. On the **Frames** page you can press **Preview the roll** to see the whole roll. Then set **First frame** and **Last frame**. The app continues after the last frame already scanned into the roll.
 5. On the **Settings** page choose the **Resolution**, the **Samples per pixel** and whether to tick **Also scan the infrared (for dust removal)**.
-6. On the **Scan** page press **Scan**. Each frame is stored as soon as it is scanned. If you cancel or an error happens, the frames before it stay in the roll, and you can continue from the next one.
+6. On the **Scan** page press **Scan**. The progress bar moves while a frame is being scanned. Each frame is stored as soon as it is scanned. If you cancel or an error happens, the frames before it stay in the roll, and you can continue from the next one. A cancel takes effect when the scanner has finished the movement it is making, so it can take a moment.
 7. Press **Finish** when the roll is done.
 
-What to expect, from the author's tests: loading the film takes about 40 seconds. A single frame at 4000 dpi with infrared took 4.6 minutes from start to finish. At 2000 dpi each further frame took about 76 seconds. The scanner refocuses every frame.
+What to expect, from the author's tests: loading the film takes about 40 seconds. With the film loaded, a single frame at 4000 dpi with infrared took about 2.5 minutes from start to finish. At 2000 dpi each further frame took about 76 seconds. The scanner refocuses every frame.
 
 If the scanner is not found:
 
 - It must be on and connected. Press **Look again**.
 - On Windows, check the driver (above).
 - Quit other programs that may hold the scanner.
-- If the app says the scanner program is missing or is not version 0.17.0, install that version (above).
+- If the app says the scanner is still finishing the last job, wait a moment. If that does not end, switch the scanner off and on.
 
-A rare problem seen once: some twenty minutes after a roll preview that was stopped, the scanner reported no film and the film had to be put back by hand.
+If the app says that no film is in the scanner although it is, take the film out and load it again.
+
+**Samples per pixel** reads every line more than once and averages the readings, which lowers the noise in the dark parts of the negative and takes longer. In the author's test, 2 samples lowered the noise in the infrared but made little difference to the colours, and a 4000 dpi frame took about 3.8 minutes instead of 2.3.
 
 ## 5. Camera capture with the Scanlight and the Nikon D600
 
@@ -202,7 +196,6 @@ A negative export does not mark the frame as exported. The **Exported** and **Ed
 
 - The installers are not signed. Expect the warnings in [section 1](#1-install).
 - Intel Macs are not supported. Windows on ARM is untested and unsupported (the Windows installer may run there through emulation).
-- `nkscan` is installed by you and must be version 0.17.0 (section 4).
 - Windows scanning needs the WinUSB driver; VueScan's driver does not work with the app.
 - Only the author's whole-roll LS-50 is targeted. Other scanners are not supported.
 - If the scanner's own detection puts a frame in the wrong place, you cannot yet move it: choosing frames only selects them (moving a frame is still being researched).
@@ -222,8 +215,9 @@ A negative export does not mark the frame as exported. The **Exported** and **Ed
 | "This library was made by a newer version of the app" | Update the app. Meanwhile the library can be looked at, not changed. |
 | "Verify library" lists a missing or changed original | Restore that file from your backup ([section 3](#3-back-up-your-library)). |
 | "No scanner was found" | Check power and USB, press **Look again**, check the driver ([section 4](#4-the-nikon-coolscan-ls-50)). |
-| The scanner is listed but "incompatible driver" or "held by another driver" (Windows) | Switch it to WinUSB ([section 4](#4-the-nikon-coolscan-ls-50)). |
-| "The scanner program … could not be started" or "is not nkscan 0.17.0" | Install `nkscan` 0.17.0 ([section 4](#4-the-nikon-coolscan-ls-50)). |
+| "The scanner is held by another driver or program" | Quit other scanning programs. On Windows, switch it to WinUSB ([section 4](#4-the-nikon-coolscan-ls-50)). |
+| "No film is in the scanner" | Load the film, then try again. |
+| "The scanner stopped answering" | Switch the scanner off and on, then continue from the next frame. |
 | "No camera found" | Switch the camera on, check the USB cable, press **Look for camera again**. |
 | A message about logging out other accounts and quitting Photos and Image Capture | Do that, then unplug and plug in the camera ([section 5](#5-camera-capture-with-the-scanlight-and-the-nikon-d600)). |
 | "The camera stopped answering earlier…" | Switch the camera off and on, replug the cable, press **Look for camera again**, restart the app if needed. |

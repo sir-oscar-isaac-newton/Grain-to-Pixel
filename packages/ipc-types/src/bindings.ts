@@ -89,7 +89,7 @@ export const commands = {
 	tripletGroup: (paths: string[]) => typedError<TripletCandidate_Serialize[], AppError_Serialize>(__TAURI_INVOKE("triplet_group", { paths })),
 	/**
 	 *  The scanners that can be used right now; `ScannerUnavailable` (with the reason in its message:
-	 *  not connected, wrong driver, nkscan missing) when there is none.
+	 *  not connected, wrong driver, held by another program) when there is none.
 	 */
 	scannerList: () => typedError<DeviceInfo[], AppError_Serialize>(__TAURI_INVOKE("scanner_list")),
 	/**

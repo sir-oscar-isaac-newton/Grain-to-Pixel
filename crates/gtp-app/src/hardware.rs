@@ -1,14 +1,14 @@
 //! The devices the app talks to, chosen once at start. With `GTP_FAKE_HW=1` they are fixtures, so
 //! the app and its scan jobs run without hardware; otherwise each device is real: the scanner is
-//! the nkscan command line (`GTP_NKSCAN`, or `nkscan` on `PATH`), and a device that has no adapter
-//! yet is simply absent.
+//! driven by the app itself (`CoolscanSource`), and a device that has no adapter yet is simply
+//! absent.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gtp_capture::{list_ports, FakeLight, ScanlightV4};
-use gtp_ingest::{FixtureSource, NkscanSource, ScannerSource};
+use gtp_ingest::{CoolscanSource, FixtureSource, ScannerSource};
 use gtp_io::{RawDecoder, RawlerDecoder};
 
 use crate::fake_capture::{fake_camera, fake_camera_info, LevelledRawDecoder};
@@ -23,7 +23,7 @@ pub const FIXTURE_DIR_VAR: &str = "GTP_FIXTURE_DIR";
 
 /// The scanner, the light and the camera the app uses.
 pub struct Hardware {
-    /// The nkscan scanner, or the fixture one with `GTP_FAKE_HW=1`. It is there even when no
+    /// The Coolscan scanner, or the fixture one with `GTP_FAKE_HW=1`. It is there even when no
     /// scanner is connected: listing the devices says so.
     pub scanner: Option<Arc<dyn ScannerSource>>,
     /// The Scanlight (not connected until `light_connect`), or the fake light with
@@ -52,7 +52,7 @@ impl Hardware {
     pub fn from_vars(fake: Option<&str>, fixture_dir: Option<OsString>) -> Self {
         if fake.map(str::trim) != Some("1") {
             return Self {
-                scanner: Some(Arc::new(NkscanSource::from_env())),
+                scanner: Some(Arc::new(CoolscanSource::new())),
                 light: SharedLight::new(Box::new(ScanlightV4::new()), list_ports),
                 camera: real_camera(),
                 decoder: Arc::new(RawlerDecoder),

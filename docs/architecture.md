@@ -162,7 +162,7 @@ pub struct JobCtx;     // progress(stage, fraction) (throttled to 1 % steps); is
 
 **Capture triplet:** `capture_triplet(roll_id)` → `CaptureService` job → for R, G, B: `set_levels` → settle → `arm` → `trigger` → `wait_for_image` → light off in all paths → validate EXIF and clipping → `merge_triplet` (NEF decode, demosaic, channel pick) → store as `RgbTriplet` frame.
 
-**Export:** `export_start(ids, options)` → job → per frame: load original, `pipeline::render(Full)`, output transform with ICC (`gtp-io`), write file, log in `export_log`.
+**Export:** `export_start(ids, options)` → job → per frame: load original, `pipeline::render(Full)`, output transform with ICC (`gtp-io`), write file, log in `export_log`. With `content: negative` (P-46) the job writes the stored values instead (`export_negative`): no render, no ICC profile, no log row.
 
 ---
 

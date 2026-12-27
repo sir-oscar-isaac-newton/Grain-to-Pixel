@@ -8,9 +8,10 @@ use tauri::State;
 use crate::error::CmdResult;
 
 /// Starts exporting the frames at full resolution, each with its saved recipe (the automatic one
-/// when it was never edited), as a job; progress and the result (the files written and the frames
-/// that failed) arrive as `job://*` events. An existing file is never overwritten: the name gets a
-/// number. Returns the job id at once.
+/// when it was never edited), or their negatives as stored when the options say so, as a job;
+/// progress and the result (the files written and the frames that failed) arrive as `job://*`
+/// events. An existing file is never overwritten: the name gets a number. Returns the job id at
+/// once.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn export_start(
@@ -77,6 +78,8 @@ mod tests {
             write_metadata: true,
             long_edge: None,
             colour: Default::default(),
+            content: Default::default(),
+            negative_ir: false,
         };
         let start = |ids: Vec<FrameId>, options: ExportOptions| {
             export_start(app.state(), app.state(), ids, options)

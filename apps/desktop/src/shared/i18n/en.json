@@ -551,6 +551,22 @@
     "descriptionPicked_one": "Write {{count}} picked frame, with the colour profile embedded.",
     "descriptionPicked_other": "Write {{count}} picked frames, with the colour profile embedded.",
     "onlyPicked": "Only picked frames",
+    "descriptionNegative_one": "Write the negative of {{count}} frame, without a colour profile.",
+    "descriptionNegative_other": "Write the negatives of {{count}} frames, without a colour profile.",
+    "descriptionPickedNegative_one": "Write the negative of {{count}} picked frame, without a colour profile.",
+    "descriptionPickedNegative_other": "Write the negatives of {{count}} picked frames, without a colour profile.",
+    "content": "What to export",
+    "contentChoice": {
+      "converted": "Converted picture",
+      "negative": "Negative, not converted"
+    },
+    "contentHint": {
+      "converted": "With your edits.",
+      "negative": "To convert in another program."
+    },
+    "negativeNote": "Written as a 16-bit TIFF at full size. Your edits, such as the crop and dust removal, are not applied.",
+    "negativeIr": "Also save the infrared as a second file",
+    "negativeIrHint": "Its name ends in _IR. Only frames that have infrared get one.",
     "format": "File format",
     "tiff16": "TIFF, 16-bit",
     "tiff16Hint": "Large, full quality, for further editing.",

@@ -215,5 +215,33 @@ describe('LibraryView: export state', () => {
       );
       expect(screen.getAllByRole('img', { name: 'Exported', hidden: true })).toHaveLength(3);
     });
+
+    it('leaves the marks as they were after a negative was exported', async () => {
+      const user = userEvent.setup();
+      await show();
+      act(() => useLibraryStore.getState().setSelected(['summer-f00001', 'summer-f00003']));
+      await user.click(screen.getByRole('button', { name: 'Export…' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Export' });
+      await user.click(within(dialog).getByRole('radio', { name: /^Negative, not converted/ }));
+      await user.click(within(dialog).getByRole('button', { name: 'Choose folder…' }));
+      await within(dialog).findByText('/films/Library');
+      await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+      await waitFor(() => expect(ipc.exportStart).toHaveBeenCalled());
+      const loads = ipc.frameList.mock.calls.length;
+
+      act(() =>
+        listeners.done.forEach((cb) =>
+          cb({
+            id: 'job-export-1',
+            result: { kind: 'Exported', frame_ms: [], files: [], failed: [] } as never,
+          }),
+        ),
+      );
+      await waitFor(() => expect(ipc.frameList.mock.calls.length).toBeGreaterThan(loads));
+      expect(
+        screen.getAllByRole('img', { name: 'Edited since last export', hidden: true }),
+      ).toHaveLength(1);
+      expect(screen.getAllByRole('img', { name: 'Exported', hidden: true })).toHaveLength(1);
+    });
   });
 });

@@ -168,6 +168,30 @@ Tungsten film such as Vision3 500T looks blue when it was shot in daylight witho
 
 The strength was measured on one film with a Coolscan LS-50, so camera captures may want another value. In a strongly underexposed frame the darker greys stay off.
 
+## Exporting pictures
+
+Select frames in the Library and press **Export…**, or press **Export…** while a frame is open in Develop. At the top of the settings, under **What to export**, choose **Converted picture** or **Negative, not converted**. Then choose a folder and a file name and press **Export**. A file that is already there is never written over: the new one gets a number, such as ` (2)`. **Save as preset…** keeps your settings for next time.
+
+### The converted picture
+
+This is the picture as you see it, with your edits, as a 16-bit TIFF (large, for further editing) or a JPEG (smaller, for sharing). You also choose the colour space, the size, the JPEG quality and how black-and-white frames are written. **Write metadata** adds the film, camera, ISO, first shooting date and notes you entered.
+
+### The negative, not converted
+
+Choose this to convert the frame in another program. The file is always a 16-bit TIFF at full size, turned the way it was scanned or photographed. None of your edits are in it: no inversion, crop, rotation, dust removal, sharpening or resizing. **Write metadata** works as for a converted picture.
+
+What the values are depends on where the frame came from:
+
+- **A scan made with the app:** the values the scanner gave.
+- **An imported TIFF:** the values stored in the file you imported.
+- **A camera capture:** the red, green and blue pictures joined into one. If the roll has a flat field of the same size, the picture is divided by it to even out the light. This brightens the places where the light was weaker than at the centre of the frame, so a few very bright values can pass the highest value a file can hold. Those are cut off there; nothing is scaled down to fit them.
+
+**Why it looks dark and orange elsewhere.** It is a negative, so light and dark are swapped, and colour film has an orange base. The file also has no colour profile, because the values are not in a colour space such as sRGB. A scan made with the app is linear: the numbers follow the amount of light, not the way a screen shows brightness. A program that does not know this shows it very dark. Tell the other program to treat a scan as **linear** (gamma 1.0). A camera capture is linear too. An imported TIFF is whatever the program that wrote it made it.
+
+**The infrared.** Tick **Also save the infrared as a second file** to get the infrared of each frame that has one, as a grey 16-bit TIFF. Its name is the picture's name with `_IR` at the end, for example `Roll_001.tif` and `Roll_001_IR.tif`. The two files always share the same number. If the infrared cannot be read, neither file is written and the frame is listed with the reason.
+
+A negative export does not mark the frame as exported. The **Exported** and **Edited since last export** marks in the Library stay as they were.
+
 ## 6. Known limitations
 
 - The installers are not signed. Expect the warnings in [section 1](#1-install).

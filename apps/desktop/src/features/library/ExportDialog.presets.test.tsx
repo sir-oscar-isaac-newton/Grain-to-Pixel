@@ -328,6 +328,8 @@ describe('ExportDialog presets', () => {
           write_metadata: true,
           long_edge: null,
           colour: 'auto',
+          content: 'converted',
+          negative_ir: false,
         },
       });
       expect(within(dialog()).queryByRole('textbox', { name: 'Preset name' })).toBeNull();
@@ -379,6 +381,8 @@ describe('ExportDialog presets', () => {
       write_metadata: true,
       long_edge: 2048,
       colour: 'auto',
+      content: 'converted',
+      negative_ir: false,
     });
     expect(state.exportPresets[0]).toEqual(ARCHIVE);
     expect(presetSelect()).toHaveValue('Share (JPEG sRGB)');
@@ -422,6 +426,8 @@ describe('ExportDialog presets', () => {
         write_metadata: true,
         long_edge: 2048,
         colour: 'auto',
+        content: 'converted',
+        negative_ir: false,
       },
       preset: 'Share (JPEG sRGB)',
     });

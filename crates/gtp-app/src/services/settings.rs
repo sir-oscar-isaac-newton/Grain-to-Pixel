@@ -14,7 +14,7 @@ use gtp_core::{AppError, ErrorCode, ExposureInfo, FilmFormat, Look, Recipe, Reci
 use serde::{Deserialize, Serialize};
 
 use super::capture_levels::{LevelsScope, SavedLevels};
-use super::export::{ExportColour, ExportFormat, ExportOptions, LONG_EDGE};
+use super::export::{ExportColour, ExportContent, ExportFormat, ExportOptions, LONG_EDGE};
 use super::focus::{validate_reference, Map};
 
 /// Window sizes accepted, in logical pixels.
@@ -117,6 +117,8 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             write_metadata: true,
             long_edge,
             colour: ExportColour::Auto,
+            content: ExportContent::Converted,
+            negative_ir: false,
         },
     };
     vec![
@@ -1641,6 +1643,8 @@ mod tests {
                 write_metadata: true,
                 long_edge: None,
                 colour: ExportColour::Auto,
+                content: ExportContent::Converted,
+                negative_ir: false,
             },
         }
     }
@@ -1698,6 +1702,38 @@ mod tests {
             store.get().export_presets[0].options.colour,
             ExportColour::Rgb
         );
+    }
+
+    #[test]
+    fn presets_and_the_last_export_saved_without_a_content_load_as_converted() {
+        let path = temp_file("content-old");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = r#"{"export_presets":[{"name":"Mine","options":{"format":"jpeg",
+            "space":"srgb","jpeg_quality":80,"dest_dir":"","template":"{roll}"}}],
+            "last_export":{"options":{"format":"jpeg","space":"srgb","jpeg_quality":80,
+            "dest_dir":"","template":"{roll}"},"preset":null}}"#;
+        std::fs::write(&path, old).unwrap();
+        let (store, note) = SettingsStore::load(&path);
+        assert!(note.is_none(), "{note:?}");
+        let loaded = store.get();
+        let last = loaded.last_export.unwrap().options;
+        for options in [&loaded.export_presets[0].options, &last] {
+            assert_eq!(options.content, ExportContent::Converted);
+            assert!(!options.negative_ir);
+        }
+        let negative = old.replace(
+            r#""jpeg_quality":80,"#,
+            r#""jpeg_quality":80,"content":"negative","negative_ir":true,"#,
+        );
+        std::fs::write(&path, negative).unwrap();
+        let (store, note) = SettingsStore::load(&path);
+        assert!(note.is_none(), "{note:?}");
+        let loaded = store.get();
+        let last = loaded.last_export.unwrap().options;
+        for options in [&loaded.export_presets[0].options, &last] {
+            assert_eq!(options.content, ExportContent::Negative);
+            assert!(options.negative_ir);
+        }
     }
 
     #[test]

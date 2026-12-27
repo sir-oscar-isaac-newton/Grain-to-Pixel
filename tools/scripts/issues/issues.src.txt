@@ -3586,6 +3586,32 @@ MIGRATIONS: none; a missing field means no matrix and `v` stays 1.
 TESTS: as in ac.
 NOTES: approved by the owner on 2026-12-25: it applies to all new colour negative scans once the owner has approved it by eye. Starts only if R-08 finds a rule worth building. No Nikon files and no code from other projects. The scans stay local and are never committed. Out of scope: dust removal, camera captures and a Nikon Scan look.
 
+## P-46
+title: Export the negative, not converted
+milestone: M6
+type: feature
+size: M
+estimate: 1d
+deps: P-12, P-24
+adr: no
+spec: specification sections 6 and 7
+desc: The app keeps every scan as an unconverted negative, but export only writes the converted picture. To convert a frame in another program, the stored file has to be found by its number. Add an export of the negative itself.
+ac:
+- The export dialog has a choice between Converted picture (as today, and the default) and Negative, not converted
+- The negative is a 16-bit TIFF with the stored scan's values, orientation and full size: linear, with no inversion, colour change, crop, rotation, dust removal or sharpening
+- A checkbox also writes the infrared, where a frame has it, as a second file whose name ends in _IR
+- A camera capture is written as one colour negative: its three pictures joined, with the roll's flat field applied if it has one
+- Settings that do not apply, such as colour space, size and JPEG quality, are hidden for a negative
+- File names, the destination folder, metadata, presets and cancelling work as they do now; an existing file is never overwritten, and presets and last used options saved earlier still export the converted picture
+- Exporting a negative does not mark the frame as exported, so the needs-export filter still shows edits that have not been exported
+- Tests use artificial images and check that the values are identical, for a scan, its infrared and a camera capture; component tests for the dialog and presets; axe clean; the user guide and the specification are updated
+tech:
+FILES: crates/gtp-app/src/services/export.rs (the option and the write), the export dialog, export-presets.ts, fake-ipc.ts, en.json, packages/ipc-types, docs/specification.md, docs/user-guide.md.
+ROUTES: none new; ExportOptions gains the choice and the infrared checkbox. A missing key means the converted picture.
+MIGRATIONS: none; a negative writes no export_log row.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-26, with these choices: the values exactly as scanned, not brightened with a gamma; the infrared as a second file, not a fourth channel; camera captures included. The file carries no colour profile that would claim more than is known. Out of scope: viewing the negative in Develop, and any change to scanning.
+
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
 milestone: M6

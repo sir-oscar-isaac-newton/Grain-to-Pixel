@@ -986,7 +986,7 @@
       "device": "Scanner: {{name}}.",
       "refresh": "Look again",
       "none": "No scanner was found. Check that it is on and connected.",
-      "driverHint": "On Windows the scanner needs the WinUSB driver for this app (see docs/research/nkscan.md); with another scanning program's driver it is listed but cannot be used.",
+      "driverHint": "On Windows the scanner needs the WinUSB driver for this app (see the user guide); with another scanning program's driver the app cannot use it.",
       "fresh": "No frame of this roll has been scanned yet.",
       "resume": "Frames before {{n}} have been scanned. Continue at frame {{n}}.",
       "complete": "All 40 frames of this roll have been scanned.",

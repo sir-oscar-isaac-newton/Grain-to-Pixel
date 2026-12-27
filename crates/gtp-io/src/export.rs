@@ -1,5 +1,6 @@
 //! Export encoders: a converted image ([`to_output`]) written as a 16-bit TIFF or an 8-bit JPEG,
-//! each with its ICC profile embedded. Both write through a temporary file and a rename.
+//! each with its ICC profile embedded, and a negative ([`write_negative_tiff16`]) written as it is
+//! stored, without a profile. All write through a temporary file and a rename.
 
 use std::borrow::Cow;
 use std::io::{Seek, Write};
@@ -15,7 +16,7 @@ use tiff::tags::{Predictor, Tag, Type};
 
 use crate::icc::{to_grey_output, to_output, Grey16Output, Tiff16Output};
 use crate::metadata::{jpeg_exif_block, ExportMetadata, Fields, EXIF_VERSION};
-use crate::tiff::write_through_temp;
+use crate::tiff::{check_samples, write_through_temp, Tiff16};
 
 const TAG_EXIF_VERSION: u16 = 0x9000;
 const TAG_PHOTOGRAPHIC_SENSITIVITY: u16 = 0x8827;
@@ -67,12 +68,13 @@ fn write_exif_directory<W: Write + Seek>(
     Ok(dir.finish_with_offsets()?.offset)
 }
 
-/// Writes one 16-bit TIFF of colour type `C` (`RGB16` or `Gray16`) with its profile and tags.
+/// Writes one 16-bit TIFF of colour type `C` (`RGB16` or `Gray16`) with its tags, and its profile
+/// when it has one.
 fn encode_tiff_as<C: TiffColorType<Inner = u16>>(
     writer: impl Write + Seek,
     (width, height): (u32, u32),
     data: &[u16],
-    icc: &[u8],
+    icc: Option<&[u8]>,
     metadata: Option<&ExportMetadata>,
 ) -> tiff::TiffResult<()> {
     let fields = metadata
@@ -87,7 +89,9 @@ fn encode_tiff_as<C: TiffColorType<Inner = u16>>(
     };
     let mut tiff = encoder.new_image::<C>(width, height)?;
     let dir = tiff.encoder();
-    dir.write_tag(Tag::IccProfile, UndefinedValue(icc))?;
+    if let Some(icc) = icc {
+        dir.write_tag(Tag::IccProfile, UndefinedValue(icc))?;
+    }
     if let Some(fields) = &fields {
         for (tag, text) in [
             (Tag::ImageDescription, &fields.description),
@@ -116,7 +120,7 @@ fn encode_tiff(
         writer,
         (image.width, image.height),
         &image.data,
-        &image.icc,
+        Some(&image.icc),
         metadata,
     )
 }
@@ -130,7 +134,7 @@ fn encode_tiff_grey(
         writer,
         (image.width, image.height),
         &image.data,
-        &image.icc,
+        Some(&image.icc),
         metadata,
     )
 }
@@ -158,6 +162,34 @@ pub fn write_grey_output_tiff16(
     write_through_temp(path, |writer| {
         encode_tiff_grey(writer, image, metadata)
             .map_err(|err| encode_failed("The TIFF file could not be written.", err))
+    })
+}
+
+/// Writes the samples of `image` as they are, as a Deflate-compressed 16-bit TIFF, and the
+/// metadata when given: a negative that was not converted (P-46). There is no ICC profile, because
+/// the values are not in any output colour space. One channel is written as grey (BlackIsZero),
+/// three as RGB; other counts and a length that does not match the size are refused.
+pub fn write_negative_tiff16(
+    path: &Path,
+    image: &Tiff16,
+    metadata: Option<&ExportMetadata>,
+) -> Result<(), AppError> {
+    if !matches!(image.channels, 1 | 3) {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Only 1 or 3 channels can be written.",
+        )
+        .with_details(format!("{} channels", image.channels)));
+    }
+    check_samples(image)?;
+    let size = (image.width, image.height);
+    write_through_temp(path, |writer| {
+        if image.channels == 1 {
+            encode_tiff_as::<Gray16>(writer, size, &image.data, None, metadata)
+        } else {
+            encode_tiff_as::<RGB16>(writer, size, &image.data, None, metadata)
+        }
+        .map_err(|err| encode_failed("The TIFF file could not be written.", err))
     })
 }
 
@@ -913,5 +945,55 @@ mod tests {
         let start = std::time::Instant::now();
         encode_jpeg(&img, OutputSpace::Srgb, 90, &dir.join("big.jpg"), None).unwrap();
         eprintln!("JPEG (transform + encode): {:?}", start.elapsed());
+    }
+
+    /// Samples from 0 to the maximum, so a value that took a trip through floating point or a
+    /// profile would show.
+    fn stored(width: u32, height: u32, channels: u8) -> Tiff16 {
+        let len = (width * height * u32::from(channels)) as usize;
+        let data = (0..len).map(|i| (i * 65535 / (len - 1)) as u16).collect();
+        Tiff16 {
+            width,
+            height,
+            channels,
+            data,
+        }
+    }
+
+    #[test]
+    fn a_negative_keeps_its_values_and_carries_no_profile() {
+        let dir = TempDir::new("negative");
+        for (channels, metadata) in [(1, None), (3, None), (1, Some(())), (3, Some(()))] {
+            let image = stored(257, 131, channels);
+            let metadata = metadata.map(|()| sample_metadata());
+            let path = dir.join(format!("{channels}-{}.tif", metadata.is_some()));
+            write_negative_tiff16(&path, &image, metadata.as_ref()).unwrap();
+
+            assert_eq!(read_tiff16(&path, &Limits::default()).unwrap(), image);
+            let mut decoder = Decoder::new(File::open(&path).unwrap()).unwrap();
+            assert!(
+                decoder.get_tag_u8_vec(Tag::IccProfile).is_err(),
+                "no profile: {channels} channels"
+            );
+            if metadata.is_some() {
+                assert_sample_tags(&read_exif(&path));
+            } else {
+                let software = decoder.get_tag_ascii_string(Tag::Software);
+                assert!(software.is_err(), "no metadata: {software:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_negative_of_other_channels_or_a_wrong_length_is_refused_and_not_written() {
+        let dir = TempDir::new("negative-bad");
+        let path = dir.join("bad.tif");
+        let mut short = stored(8, 8, 3);
+        short.data.pop();
+        for image in [stored(8, 8, 4), stored(8, 8, 2), short] {
+            let err = write_negative_tiff16(&path, &image, None).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput);
+            assert!(!path.exists());
+        }
     }
 }

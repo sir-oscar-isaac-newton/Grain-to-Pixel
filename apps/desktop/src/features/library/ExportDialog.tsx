@@ -14,15 +14,17 @@ import {
   type ExportPreset,
 } from '../../shared/ipc';
 import { describeJob } from './JobsPanel';
-import { applyPreset, findPreset, isModified, nameProblem } from './export-presets';
+import { applyPreset, findPreset, isModified, nameProblem, withDefaults } from './export-presets';
 import { useReturnFocus } from '../../shared/focus/focus';
 import styles from './library.module.css';
 import { messageOf, useLibraryStore } from './library-store';
 
+type Content = ExportOptions['content'];
 type Format = ExportOptions['format'];
 type Space = ExportOptions['space'];
 type Colour = ExportOptions['colour'];
 
+const CONTENTS: readonly Content[] = ['converted', 'negative'];
 const FORMATS: readonly Format[] = ['tiff16', 'jpeg'];
 const SPACES: readonly Space[] = ['srgb', 'adobe_rgb', 'prophoto'];
 const COLOURS: readonly Colour[] = ['auto', 'rgb'];
@@ -44,6 +46,8 @@ const DEFAULTS: ExportOptions = {
   write_metadata: true,
   long_edge: null,
   colour: 'auto',
+  content: 'converted',
+  negative_ir: false,
 };
 
 /** What the file name would be for a roll "Roll", frame 1; null when the template is not valid. */
@@ -106,9 +110,10 @@ interface ExportDialogProps {
 }
 
 /**
- * The export dialog: format, colour space, quality, destination folder and file name, then the
- * progress of the job, a summary of what was written and what failed, and cancel. Closing it does
- * not stop the job; reopening it shows the export that is running.
+ * The export dialog: the converted picture or the negative, format, colour space, quality,
+ * destination folder and file name, then the progress of the job, a summary of what was written and
+ * what failed, and cancel. Closing it does not stop the job; reopening it shows the export that is
+ * running.
  */
 export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
   const returnFocus = useReturnFocus(open);
@@ -175,6 +180,7 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
   const sizeId = useId();
   const sizeErrorId = useId();
   const templateErrorId = useId();
+  const infraredHintId = useId();
   useEffect(() => {
     let alive = true;
     settingsGet().then(
@@ -184,11 +190,7 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
         setPresets(list);
         const last = settings.last_export;
         if (last && !touched.current) {
-          setOptions({
-            ...last.options,
-            long_edge: last.options.long_edge ?? null,
-            colour: last.options.colour ?? 'auto',
-          });
+          setOptions(withDefaults(last.options));
           setSizeCustom(false);
           setCustomText(null);
           setPresetName(findPreset(list, last.preset)?.name ?? null);
@@ -222,6 +224,7 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
     }
   };
 
+  const negative = options.content === 'negative';
   const edge = options.long_edge ?? null;
   const listed = edge === null || SIZES.includes(edge);
   const customShown = sizeCustom || !listed;
@@ -241,6 +244,17 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
     setCustomText(text);
     // A number the field cannot make one of leaves no size set; the error blocks the export.
     change({ long_edge: /^\d+$/.test(text.trim()) ? Number(text.trim()) : null });
+  };
+
+  const chooseContent = (content: Content) => {
+    // A negative has no size field, so a wrong size could be neither seen nor mended: drop it.
+    if (content === 'negative' && sizeProblem !== null) {
+      setSizeCustom(false);
+      setCustomText(null);
+      change({ content, long_edge: null });
+      return;
+    }
+    change({ content });
   };
 
   /** Writes the whole list of presets; true when it was saved (the list shown is then the saved one). */
@@ -286,7 +300,8 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
   };
   const problem = problemOf(options);
   const folderProblem = problem === 'export.errors.noFolder';
-  const example = exampleName(options.template, options.format);
+  // A negative is a TIFF whatever format is chosen for the converted picture.
+  const example = exampleName(options.template, negative ? 'tiff16' : options.format);
 
   const choose = async () => {
     setError(null);
@@ -338,8 +353,12 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
           <Dialog.Title>{t('export.title')}</Dialog.Title>
           <Dialog.Description>
             {limited && !job
-              ? t('export.descriptionPicked', { count: exported.length })
-              : t('export.description', { count: job?.frames ?? exported.length })}
+              ? t(negative ? 'export.descriptionPickedNegative' : 'export.descriptionPicked', {
+                  count: exported.length,
+                })
+              : t(negative ? 'export.descriptionNegative' : 'export.description', {
+                  count: job?.frames ?? exported.length,
+                })}
           </Dialog.Description>
 
           {job ? (
@@ -477,99 +496,138 @@ export function ExportDialog({ frameIds, open, onClose }: ExportDialogProps) {
               {presetError && <p role="alert">{presetError}</p>}
 
               <fieldset className={styles.fieldset}>
-                <legend>{t('export.format')}</legend>
-                {FORMATS.map((format) => (
-                  <label key={format} className={styles.radio}>
+                <legend>{t('export.content')}</legend>
+                {CONTENTS.map((content) => (
+                  <label key={content} className={styles.radio}>
                     <input
                       type="radio"
-                      name="format"
-                      value={format}
-                      checked={options.format === format}
-                      onChange={() => change({ format })}
+                      name="content"
+                      value={content}
+                      checked={options.content === content}
+                      onChange={() => chooseContent(content)}
                     />
-                    {t(`export.${format}`)}
-                    <span className={styles.hint}>{t(`export.${format}Hint`)}</span>
+                    {t(`export.contentChoice.${content}`)}
+                    <span className={styles.hint}>{t(`export.contentHint.${content}`)}</span>
                   </label>
                 ))}
               </fieldset>
 
-              <label className={styles.field}>
-                {t('export.space')}
-                <select
-                  value={options.space}
-                  onChange={(e) => change({ space: e.target.value as Space })}
-                >
-                  {SPACES.map((space) => (
-                    <option key={space} value={space}>
-                      {t(`export.${space}`)}
-                    </option>
-                  ))}
-                </select>
-                <span className={styles.hint}>{t(`export.spaceHint.${options.space}`)}</span>
-              </label>
+              {negative ? (
+                <>
+                  <p className={styles.hint}>{t('export.negativeNote')}</p>
+                  <div className={styles.field}>
+                    <label className={styles.radio}>
+                      <input
+                        type="checkbox"
+                        checked={options.negative_ir}
+                        aria-describedby={infraredHintId}
+                        onChange={(e) => change({ negative_ir: e.target.checked })}
+                      />
+                      {t('export.negativeIr')}
+                    </label>
+                    <span id={infraredHintId} className={styles.hint}>
+                      {t('export.negativeIrHint')}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <fieldset className={styles.fieldset}>
+                    <legend>{t('export.format')}</legend>
+                    {FORMATS.map((format) => (
+                      <label key={format} className={styles.radio}>
+                        <input
+                          type="radio"
+                          name="format"
+                          value={format}
+                          checked={options.format === format}
+                          onChange={() => change({ format })}
+                        />
+                        {t(`export.${format}`)}
+                        <span className={styles.hint}>{t(`export.${format}Hint`)}</span>
+                      </label>
+                    ))}
+                  </fieldset>
 
-              <fieldset className={styles.fieldset}>
-                <legend>{t('export.colour')}</legend>
-                {COLOURS.map((colour) => (
-                  <label key={colour} className={styles.radio}>
-                    <input
-                      type="radio"
-                      name="colour"
-                      value={colour}
-                      checked={options.colour === colour}
-                      onChange={() => change({ colour })}
-                    />
-                    {t(`export.colourChoice.${colour}`)}
+                  <label className={styles.field}>
+                    {t('export.space')}
+                    <select
+                      value={options.space}
+                      onChange={(e) => change({ space: e.target.value as Space })}
+                    >
+                      {SPACES.map((space) => (
+                        <option key={space} value={space}>
+                          {t(`export.${space}`)}
+                        </option>
+                      ))}
+                    </select>
+                    <span className={styles.hint}>{t(`export.spaceHint.${options.space}`)}</span>
                   </label>
-                ))}
-                <span className={styles.hint}>{t('export.colourHint')}</span>
-              </fieldset>
 
-              <label className={styles.field}>
-                {t('export.size')}
-                <select
-                  value={customShown ? CUSTOM : edge === null ? FULL : String(edge)}
-                  onChange={(e) => chooseSize(e.target.value)}
-                >
-                  <option value={FULL}>{t('export.sizeFull')}</option>
-                  {SIZES.map((size) => (
-                    <option key={size} value={String(size)}>
-                      {t('export.sizePixels', { pixels: size })}
-                    </option>
-                  ))}
-                  <option value={CUSTOM}>{t('export.sizeCustom')}</option>
-                </select>
-                <span className={styles.hint}>{t('export.sizeHint')}</span>
-              </label>
-              {customShown && (
-                <div className={styles.field}>
-                  <label htmlFor={sizeId}>{t('export.sizeCustomLabel')}</label>
-                  <input
-                    id={sizeId}
-                    type="number"
-                    inputMode="numeric"
-                    value={customValue}
-                    aria-invalid={sizeProblem !== null}
-                    aria-describedby={sizeProblem ? sizeErrorId : undefined}
-                    onChange={(e) => typeSize(e.target.value)}
-                  />
-                  {sizeProblem && (
-                    <p id={sizeErrorId} role="alert">
-                      {t(sizeProblem, { min: MIN_EDGE, max: MAX_EDGE })}
-                    </p>
+                  <fieldset className={styles.fieldset}>
+                    <legend>{t('export.colour')}</legend>
+                    {COLOURS.map((colour) => (
+                      <label key={colour} className={styles.radio}>
+                        <input
+                          type="radio"
+                          name="colour"
+                          value={colour}
+                          checked={options.colour === colour}
+                          onChange={() => change({ colour })}
+                        />
+                        {t(`export.colourChoice.${colour}`)}
+                      </label>
+                    ))}
+                    <span className={styles.hint}>{t('export.colourHint')}</span>
+                  </fieldset>
+
+                  <label className={styles.field}>
+                    {t('export.size')}
+                    <select
+                      value={customShown ? CUSTOM : edge === null ? FULL : String(edge)}
+                      onChange={(e) => chooseSize(e.target.value)}
+                    >
+                      <option value={FULL}>{t('export.sizeFull')}</option>
+                      {SIZES.map((size) => (
+                        <option key={size} value={String(size)}>
+                          {t('export.sizePixels', { pixels: size })}
+                        </option>
+                      ))}
+                      <option value={CUSTOM}>{t('export.sizeCustom')}</option>
+                    </select>
+                    <span className={styles.hint}>{t('export.sizeHint')}</span>
+                  </label>
+                  {customShown && (
+                    <div className={styles.field}>
+                      <label htmlFor={sizeId}>{t('export.sizeCustomLabel')}</label>
+                      <input
+                        id={sizeId}
+                        type="number"
+                        inputMode="numeric"
+                        value={customValue}
+                        aria-invalid={sizeProblem !== null}
+                        aria-describedby={sizeProblem ? sizeErrorId : undefined}
+                        onChange={(e) => typeSize(e.target.value)}
+                      />
+                      {sizeProblem && (
+                        <p id={sizeErrorId} role="alert">
+                          {t(sizeProblem, { min: MIN_EDGE, max: MAX_EDGE })}
+                        </p>
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
 
-              {options.format === 'jpeg' && (
-                <Slider
-                  label={t('export.quality')}
-                  value={options.jpeg_quality}
-                  min={1}
-                  max={100}
-                  step={1}
-                  onChange={(jpeg_quality) => change({ jpeg_quality })}
-                />
+                  {options.format === 'jpeg' && (
+                    <Slider
+                      label={t('export.quality')}
+                      value={options.jpeg_quality}
+                      min={1}
+                      max={100}
+                      step={1}
+                      onChange={(jpeg_quality) => change({ jpeg_quality })}
+                    />
+                  )}
+                </>
               )}
 
               {offerPicked && (

@@ -344,7 +344,9 @@ mod tests {
     use crate::jobs::CancelFlag;
     use crate::library_fs::thumb_rel;
     use crate::services::develop::{read_scan, save_recipe, DevelopService};
-    use crate::services::export::{export_frames, ExportColour, ExportFormat, ExportOptions};
+    use crate::services::export::{
+        export_frames, ExportColour, ExportContent, ExportFormat, ExportOptions,
+    };
     use crate::services::import::import_tiffs;
     use crate::services::roll_frame::{roll_create, roll_update, RollInput};
     use crate::services::thumbnails::ThumbnailService;
@@ -617,6 +619,8 @@ mod tests {
             write_metadata: false,
             long_edge: None,
             colour: ExportColour::Auto,
+            content: ExportContent::Converted,
+            negative_ir: false,
         };
         let (ctx, _) = JobCtx::standalone();
         let result = export_frames(s.lib(), &[id], &options, true, &ctx).unwrap();

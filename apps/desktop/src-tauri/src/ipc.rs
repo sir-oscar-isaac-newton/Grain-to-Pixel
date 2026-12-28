@@ -39,6 +39,7 @@ pub fn builder<R: tauri::Runtime>() -> Builder<R> {
             commands::ingest::triplet_group,
             commands::ingest::scanner_list,
             commands::ingest::scan_resume_point,
+            commands::ingest::scan_numbers,
             commands::ingest::scan_start,
             commands::ingest::scan_preview,
             commands::ingest::scan_preview_cancel,

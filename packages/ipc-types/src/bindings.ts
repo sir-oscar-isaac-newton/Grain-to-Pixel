@@ -97,6 +97,8 @@ export const commands = {
 	 *  or 1 when none was (above 40 the roll is done).
 	 */
 	scanResumePoint: (rollId: RollId) => typedError<number, AppError_Serialize>(__TAURI_INVOKE("scan_resume_point", { rollId })),
+	/**  The scanner frame numbers already scanned into the roll, each once and ascending. */
+	scanNumbers: (rollId: RollId) => typedError<number[], AppError_Serialize>(__TAURI_INVOKE("scan_numbers", { rollId })),
 	/**
 	 *  Starts scanning the requested frames into the roll as a job. Each frame is stored as soon as the
 	 *  scanner finishes it, so a cancel or an error keeps the frames before it; progress and the
@@ -104,14 +106,14 @@ export const commands = {
 	 *  `library://changed`. One scan at a time, and none during a roll preview or an eject. Returns the
 	 *  job id at once.
 	 */
-	scanStart: (rollId: RollId, request: ScanRequest) => typedError<JobId, AppError_Serialize>(__TAURI_INVOKE("scan_start", { rollId, request })),
+	scanStart: (rollId: RollId, request: ScanRequest_Deserialize) => typedError<JobId, AppError_Serialize>(__TAURI_INVOKE("scan_start", { rollId, request })),
 	/**
 	 *  The whole roll as the scanner's framing thumbnail, made into a positive strip, with the number of
 	 *  frames the scanner found and the pitch they are evenly spaced at (strip pixels). Scans no frame
 	 *  and leaves the film in; it takes about a minute on the LS-50. Refused while a scan, another
 	 *  preview or an eject has the scanner; see `scan_preview_cancel`.
 	 */
-	scanPreview: (deviceId: string) => typedError<RollPreviewImage, AppError_Serialize>(__TAURI_INVOKE("scan_preview", { deviceId })),
+	scanPreview: (deviceId: string) => typedError<RollPreviewImage_Serialize, AppError_Serialize>(__TAURI_INVOKE("scan_preview", { deviceId })),
 	/**  Stops the running roll preview; false when none is running. */
 	scanPreviewCancel: () => __TAURI_INVOKE<boolean>("scan_preview_cancel"),
 	/**
@@ -1334,6 +1336,13 @@ export type FolderCheck_Serialize = {
 	free_bytes: number | null,
 };
 
+/**  A frame as the scanner found it. */
+export type FoundFrame = {
+	top: number,
+	/**  How far it runs along the film. */
+	length: number,
+};
+
 /**  One image position on a roll. The pixels live in source files; edits live in the Recipe. */
 export type Frame = Frame_Serialize | Frame_Deserialize;
 
@@ -1372,6 +1381,12 @@ export type FramePage_Serialize = {
 	total: number,
 	page: number,
 	page_size: number,
+};
+
+/**  A frame the user moved: its number and the address along the film where it is to start. */
+export type FramePosition = {
+	frame: number,
+	top: number,
 };
 
 /**  Which frames to list: one roll's or all, a page at a time (pages count from 0). */
@@ -2273,6 +2288,23 @@ export type Region = {
  */
 export type Roll = Roll_Serialize | Roll_Deserialize;
 
+/**
+ *  Where the frames of a previewed roll lie, so that they can be moved. All addresses are along
+ *  the film, 4000 per inch.
+ */
+export type RollFraming = {
+	/**  Goes back in [`ScanParams::preview_id`] with the positions made on this preview. */
+	preview_id: number,
+	/**  The frames as found, in the order of the roll. */
+	frames: FoundFrame[],
+	/**  The address of each column of the strip, never decreasing. */
+	column_addresses: number[],
+	/**  The earliest top a moved frame may have. */
+	first: number,
+	/**  The last address a frame may reach. */
+	end: number,
+};
+
 /**  Identifies a roll of film. */
 export type RollId = string;
 
@@ -2317,7 +2349,10 @@ export type RollInput_Serialize = {
 };
 
 /**  The roll as the contact sheet shows it. */
-export type RollPreviewImage = {
+export type RollPreviewImage = RollPreviewImage_Serialize | RollPreviewImage_Deserialize;
+
+/**  The roll as the contact sheet shows it. */
+export type RollPreviewImage_Deserialize = {
 	/**  How many frames the scanner found. */
 	frame_count: number,
 	/**
@@ -2329,6 +2364,25 @@ export type RollPreviewImage = {
 	strip_height: number,
 	/**  The strip as a positive, sRGB, JPEG. */
 	strip_jpeg: number[],
+	/**  Where the frames lie, to move them; `None` where the scanner cannot. */
+	framing?: RollFraming | null,
+};
+
+/**  The roll as the contact sheet shows it. */
+export type RollPreviewImage_Serialize = {
+	/**  How many frames the scanner found. */
+	frame_count: number,
+	/**
+	 *  The distance between the starts of two frames on the strip if they are evenly spaced: the
+	 *  strip's width divided by the frame count, in strip pixels.
+	 */
+	pitch: number | null,
+	strip_width: number,
+	strip_height: number,
+	/**  The strip as a positive, sRGB, JPEG. */
+	strip_jpeg: number[],
+	/**  Where the frames lie, to move them; `None` where the scanner cannot. */
+	framing: RollFraming | null,
 };
 
 /**
@@ -2444,17 +2498,43 @@ export type Roll_Serialize = {
 };
 
 /**
- *  What the UI asks a scan to do: frames `first_frame` to `last_frame` of the roll (counted from 1) on
+ *  What the UI asks a scan to do: these frames of the roll (counted from 1, ascending) on
  *  `device_id`. [`ScanRequest::params`] checks it.
  */
-export type ScanRequest = {
+export type ScanRequest = ScanRequest_Serialize | ScanRequest_Deserialize;
+
+/**
+ *  What the UI asks a scan to do: these frames of the roll (counted from 1, ascending) on
+ *  `device_id`. [`ScanRequest::params`] checks it.
+ */
+export type ScanRequest_Deserialize = {
 	device_id: string,
-	first_frame: number,
-	last_frame: number,
+	frames: number[],
 	dpi: number,
 	samples: number,
 	ir: boolean,
 	autofocus: boolean,
+	/**  The frames that were moved; empty to scan them as the scanner finds them. */
+	positions: FramePosition[],
+	/**  The preview the positions were made on. */
+	preview_id?: number | null,
+};
+
+/**
+ *  What the UI asks a scan to do: these frames of the roll (counted from 1, ascending) on
+ *  `device_id`. [`ScanRequest::params`] checks it.
+ */
+export type ScanRequest_Serialize = {
+	device_id: string,
+	frames: number[],
+	dpi: number,
+	samples: number,
+	ir: boolean,
+	autofocus: boolean,
+	/**  The frames that were moved; empty to scan them as the scanner finds them. */
+	positions: FramePosition[],
+	/**  The preview the positions were made on. */
+	preview_id: number | null,
 };
 
 /**

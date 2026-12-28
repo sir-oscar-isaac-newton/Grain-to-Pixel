@@ -25,8 +25,8 @@ pub use merge::{
     CLIP_LEVEL,
 };
 pub use scanner::{
-    CancelToken, DeviceInfo, RawScan, RollPreview, RollStrip, ScanMeta, ScanParams, ScannerSource,
-    DEFAULT_DPI, MAX_FRAMES, SAMPLE_COUNTS, SUPPORTED_DPI,
+    CancelToken, DeviceInfo, FoundFrame, RawScan, RollFraming, RollPreview, RollStrip, ScanMeta,
+    ScanParams, ScanPosition, ScannerSource, DEFAULT_DPI, MAX_FRAMES, SAMPLE_COUNTS, SUPPORTED_DPI,
 };
 pub use triplet::{
     group_triplets, CaptureTime, ExifFile, TripletCandidate, TripletFile, TripletProblem,

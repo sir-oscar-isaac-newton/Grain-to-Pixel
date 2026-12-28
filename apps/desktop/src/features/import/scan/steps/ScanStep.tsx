@@ -6,8 +6,10 @@ import { describeJob } from '../../../library/JobsPanel';
 import { useLibraryStore } from '../../../library/library-store';
 import styles from '../../import.module.css';
 import { StepSection } from '../../capture/steps/StepSection';
+import { formatFrameList } from '../frames';
 import { useScan } from '../ScanProvider';
 import { EjectFilm } from './EjectFilm';
+import { FrameNotes } from './FrameNotes';
 
 /**
  * Step "Scan": start the scan, follow its progress, cancel it, give the film back. Finish opens the
@@ -16,7 +18,7 @@ import { EjectFilm } from './EjectFilm';
 export function ScanStep() {
   const { t, i18n } = useTranslation();
   const scan = useScan();
-  const { ensureDevices, first, last } = scan;
+  const { ensureDevices, frames } = scan;
   const allJobs = useLibraryStore((s) => s.jobs);
   const dismissJob = useLibraryStore((s) => s.dismissJob);
   const jobs = allJobs.filter((j) => j.kind === 'scan');
@@ -27,7 +29,7 @@ export function ScanStep() {
   return (
     <StepSection id="import-scan" heading={t('import.steps.scan.heading')}>
       <p className={styles.muted}>{t('import.steps.scan.intro')}</p>
-      {scan.complete && <p className={styles.muted}>{t('import.scanner.complete')}</p>}
+      <FrameNotes />
       <div className={styles.buttons}>
         <HeldButton
           disabled={
@@ -37,13 +39,12 @@ export function ScanStep() {
             scan.ejecting ||
             !scan.valid ||
             !scan.roll ||
-            !scan.device ||
-            scan.complete
+            !scan.device
           }
           onClick={() => void scan.start()}
         >
           {scan.valid
-            ? t('import.scanner.start', { count: Number(last) - Number(first) + 1, first, last })
+            ? t('import.scanner.start', { count: frames.length })
             : t('import.scanner.startPlain')}
         </HeldButton>
         {scan.previewing && (
@@ -52,6 +53,11 @@ export function ScanStep() {
           </button>
         )}
       </div>
+      {scan.valid && (
+        <p className={styles.muted}>
+          {t('import.scanner.startList', { list: formatFrameList(frames) })}
+        </p>
+      )}
       {scan.previewing && <p className={styles.muted}>{t('import.scanner.previewing')}</p>}
       {scan.startError && <p role="alert">{scan.startError}</p>}
       <ProgressList

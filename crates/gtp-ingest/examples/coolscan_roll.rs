@@ -12,7 +12,7 @@
 //!
 //! Scans are at 4000 dpi with infrared unless a resolution is given, and read each pixel once
 //! unless `--samples` says otherwise. With `--top`, `scan` previews the roll first, as the app
-//! does, so that it scans from resumed frames. After a cancel it starts a short new scan by itself.
+//! does: a frame is only moved on a preview. After a cancel it starts a short new scan by itself.
 //! `samples` scans one frame at 1x and then at 2x and prints the means and the noise of each; the
 //! noise (median difference between horizontal neighbours) should be lower at 2x. No picture is
 //! written unless `--out <folder>` is given; the files are 16-bit TIFF.
@@ -251,12 +251,15 @@ fn scan(source: &CoolscanSource, args: &Args) -> Res<()> {
     params.positions = args.tops.clone();
 
     if !params.positions.is_empty() {
-        // Refused settings are told before the preview takes its time
+        // Refused settings are told before the preview takes its time; no preview has the number 0
+        params.preview_id = Some(0);
         params.validate().map_err(explained)?;
-        say("previewing the roll first, as the app does, so that the scan uses resumed frames");
-        source
+        say("previewing the roll first, as the app does: frames are moved on a preview");
+        let roll = source
             .preview(&device, &CancelToken::default())
             .map_err(explained)?;
+        let framing = roll.framing.ok_or("this preview cannot move frames")?;
+        params.preview_id = Some(framing.preview_id);
         say_tops(source, "preview");
     }
 

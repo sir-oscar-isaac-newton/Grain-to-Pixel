@@ -103,10 +103,23 @@ The author found the scanner with no driver set-up on a MacBook with an M1 Pro c
 1. Switch the scanner on, connect it by USB and load the roll.
 2. Open **Import**. Choose a roll (or **Create roll** for a new one). Under "Where do the frames come from?" choose **Scanner**.
 3. On the **Scanner** page the app shows "Scanner: …". If not, press **Look again**.
-4. On the **Frames** page you can press **Preview the roll** to see the whole roll. Then set **First frame** and **Last frame**. The app continues after the last frame already scanned into the roll.
+4. On the **Frames** page choose the frames to scan. At first the frames that are not yet scanned into the roll are ticked. You can type them in **Frames to scan**, for example `1-6, 9, 12`, or press **Tick all** or **Tick none**. Press **Preview the roll** to see the whole roll first; then you can also tick frames by their small pictures, and move them (see below). Without a preview, a frame that the film does not have stops the scan before the first frame.
 5. On the **Settings** page choose the **Resolution**, the **Samples per pixel** and whether to tick **Also scan the infrared (for dust removal)**.
-6. On the **Scan** page press **Scan**. The progress bar moves while a frame is being scanned. Each frame is stored as soon as it is scanned. If you cancel or an error happens, the frames before it stay in the roll, and you can continue from the next one. A cancel takes effect when the scanner has finished the movement it is making, so it can take a moment.
+6. On the **Scan** page press **Scan**. The progress bar moves while a frame is being scanned. Each frame is stored as soon as it is scanned. If you cancel or an error happens, the frames before it stay in the roll, and the frames still to do are ticked. After an error, preview the roll again before you move frames. A cancel takes effect when the scanner has finished the movement it is making, so it can take a moment.
 7. Press **Finish** when the roll is done.
+
+#### Moving frames after a preview
+
+The preview shows the roll as a strip with a box at each frame the scanner found. A solid box is a ticked frame, a dashed box is not ticked. The frame you are on is also shown enlarged, so you can see whether its edges are right and whether it is blank.
+
+- With the mouse, drag a box to move the frame.
+- With the keyboard, Tab to the strip. Left and Right choose a frame, Space ticks it, and Shift with Left or Right moves it by about a quarter of a millimetre.
+- Choose **All frames** under **Move** to move them all together instead of one.
+- **Frame … moved (mm)** takes a distance from where the frame was found. A plus is towards the end of the film.
+- **Spacing changed, per frame (mm)** puts each frame a little further from (or, with a minus, closer to) the one before it.
+- **Reset this frame** and **Reset all** go back to where the scanner found the frames.
+
+A frame cannot be moved off the film. The moves belong to that preview and are not kept with the roll: a new preview, an eject, another roll or a failed scan drops them. After a failed scan the frames you chose stay chosen. Some scanners do not say where the frames are; then you can choose frames but not move them.
 
 The film stays in the scanner after a scan, also after a cancel or an error, so that a roll can be scanned in parts. To get it back, press **Eject film** on the **Scanner** page or the **Scan** page. The button reads "Ejecting…" while the scanner works, and the app says "The film is out." when it is done. The app never ejects by itself. The roll preview disappears as soon as you press the button, because it belongs to the film you take out. If the app says that the film adapter cannot eject, take the film out by hand.
 

@@ -8,7 +8,7 @@ const modules = import.meta.glob<string>(
 );
 
 /** Custom properties that code sets on an element at runtime. */
-const RUNTIME = ['--swatch', '--track-gradient', '--pitch', '--picture-ratio'];
+const RUNTIME = ['--swatch', '--track-gradient', '--picture-ratio'];
 
 const NAMED_COLOURS = `aliceblue antiquewhite aqua aquamarine azure beige bisque black
   blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral
@@ -83,7 +83,7 @@ describe('the CSS modules', () => {
   it('may use tokens, their own properties and words that only look like colours', () => {
     const css = `/* #123 red */
       .red { --arrow: var(--text); color: var(--channel-r); white-space: nowrap; }
-      .a:focus { background: transparent; width: var(--pitch); border-color: currentColor; }`;
+      .a:focus { background: transparent; width: var(--swatch); border-color: currentColor; }`;
     expect(faults(css)).toEqual([]);
   });
 });

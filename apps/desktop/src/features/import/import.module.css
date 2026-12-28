@@ -144,41 +144,151 @@
   gap: var(--space-2);
 }
 
-.preview {
-  margin: var(--space-3) 0;
+.editor,
+.moveControls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
 }
 
-.previewScroll {
+.editor > p {
+  margin: 0;
+}
+
+.stripScroll {
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid;
   border-color: var(--edge-dark) var(--edge-light) var(--edge-light) var(--edge-dark);
 }
 
-/*
- * The strip at its own size, with a line where each frame starts if the frames are evenly spaced.
- * Each light line has a dark one beside it, so it reads over dark and bright film.
- */
-.previewStrip {
+/* The strip at its own size, so a box is placed in strip pixels. */
+.stripTrack {
   position: relative;
   display: inline-block;
   line-height: 0;
 }
 
-.previewStrip::after {
-  content: '';
+/*
+ * A frame on the strip. Every light line has a dark one beside it, so it reads over dark and bright
+ * film. A ticked frame has a solid line, one that is not a dashed line.
+ */
+.frameBox {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  cursor: pointer;
+  border: 1px dashed var(--mark-frame-line);
+  box-shadow:
+    0 0 0 1px var(--mark-guide-edge),
+    inset 0 0 0 1px var(--mark-guide-edge);
+}
+
+.frameBox[aria-selected='true'] {
+  border: 2px solid var(--mark-frame-line);
+}
+
+/* A second line, and not only a colour, says which frame is active. */
+.frameBox[data-active] {
+  border-color: var(--mark-focus);
+  outline: 1px solid var(--mark-focus);
+  outline-offset: -4px;
+  box-shadow:
+    0 0 0 1px var(--mark-guide-edge),
+    inset 0 0 0 4px var(--mark-guide-edge);
+}
+
+.stripBoxes {
   position: absolute;
   inset: 0;
+}
+
+/* Inside the scroll box, which would cut off a ring drawn outside. */
+.stripBoxes:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The list has the focus; its ring also shows which frame the keys are on. */
+.stripBoxes:focus-visible .frameBox[data-active] {
+  outline: 2px solid var(--mark-focus);
+  outline-offset: -5px;
+  box-shadow:
+    0 0 0 1px var(--mark-guide-edge),
+    inset 0 0 0 6px var(--mark-guide-edge);
+}
+
+.movable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.frameNumber {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 0 3px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--mark-badge-text);
+  background: var(--mark-badge);
+}
+
+/* One frame cut from the strip; it shrinks with a narrow window and keeps its shape. */
+.crop {
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: 0;
+  background: var(--canvas);
+}
+
+.crop img {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  max-width: none;
+}
+
+.cropFrame {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
   pointer-events: none;
-  background-image: repeating-linear-gradient(
-    to right,
-    transparent 0,
-    transparent calc(var(--pitch) - 2px),
-    var(--mark-guide-edge) calc(var(--pitch) - 2px),
-    var(--mark-guide-edge) calc(var(--pitch) - 1px),
-    var(--mark-pitch) calc(var(--pitch) - 1px),
-    var(--mark-pitch) var(--pitch)
-  );
+  border: 1px solid var(--mark-frame-line);
+  box-shadow:
+    0 0 0 1px var(--mark-guide-edge),
+    inset 0 0 0 1px var(--mark-guide-edge);
+}
+
+.enlarged {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.picture {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+}
+
+/* Thicker, not only another colour; the padding gives way to it. */
+.picture[data-active] {
+  padding: calc(var(--space-1) - 1px);
+  border: 2px solid var(--text);
 }
 
 .captureStatus,

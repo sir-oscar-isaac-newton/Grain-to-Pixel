@@ -50,6 +50,9 @@ import {
   type Recipe,
   type RollPreviewImage,
   type ScanRequest,
+  type FoundFrame,
+  type FramePosition,
+  type RollFraming,
   type Settings_Serialize,
   type SettingsPatch,
   type SkipReason,
@@ -98,6 +101,9 @@ export type {
   Look,
   PortInfo,
   RollPreviewImage,
+  RollFraming,
+  FoundFrame,
+  FramePosition,
   ScanRequest,
   SettingsPatch,
   SkipReason,
@@ -508,9 +514,9 @@ export async function scannerList(): Promise<DeviceInfo[]> {
   return unwrap(await commands.scannerList());
 }
 
-/** The frame number a scan of the roll should continue at: one after the last scanned (1 when none). */
-export async function scanResumePoint(roll: string): Promise<number> {
-  return unwrap(await commands.scanResumePoint(roll));
+/** The scanner frame numbers already scanned into the roll, each once and ascending. */
+export async function scanNumbers(roll: string): Promise<number[]> {
+  return unwrap(await commands.scanNumbers(roll));
 }
 
 /** Scans the requested frames into the roll as a job; each frame is stored as soon as it is done. */
@@ -518,7 +524,7 @@ export async function scanStart(roll: string, request: ScanRequest): Promise<str
   return unwrap(await commands.scanStart(roll, request));
 }
 
-/** The whole roll as the scanner's thumbnail (a positive strip) with the frame count and pitch. */
+/** The whole roll as the scanner's thumbnail (a positive strip), with where the frames lie. */
 export async function scanPreview(device: string): Promise<RollPreviewImage> {
   return unwrap(await commands.scanPreview(device));
 }

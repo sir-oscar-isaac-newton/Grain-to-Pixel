@@ -2028,7 +2028,7 @@ SCOPE: reading and a throwaway probe; no change to NkscanSource unless the decis
 NOTES: asked for together with the roll preview (H-12). H-13 applies the frame grid as far as this spike allows. The scanner reports the frame length in lines (5959 at 4000 dpi on 35 mm) and 36 detected frames on the author's roll. GitHub issue: #199.
 
 ## H-13
-title: Roll contact sheet with frame spacing adjustment
+title: Adjust the framing and choose the frames before a scan
 milestone: M4
 type: feature
 size: M
@@ -2036,21 +2036,23 @@ estimate: 1d
 deps: H-12, H-03, R-06, H-27
 adr: no
 spec: specification section 6
-desc: Before a roll is scanned, show the preview of the whole roll as a contact sheet, let the user move the frame grid when the detected frames are off, and choose which frames to scan. The grid is kept with the roll so that a resumed scan uses the same one.
+desc: The detected frames can be off, and not every frame is worth a scan. After the preview, show the found frames on the strip, let the user move them, and let them choose which frames to scan. The corrections belong to the preview they were made on and are not kept with the roll.
 ac:
-- The roll preview (H-12) is shown as a strip with a frame grid over it and one picture per frame; blank frames are easy to see
-- The grid can be moved as a whole, its pitch changed, and a single frame nudged, with the result shown at once; a reset returns to the detected positions
-- Frames can be ticked or unticked, and the scan job (H-03) gets the chosen frames and the adjusted positions
-- The adjusted grid is stored with the roll and used again when the scan is resumed
-- The grid reaches the scanner as far as the outcome of R-06 allows; where it cannot, the grid selects frames and the app crops, and the screen says so
-- Tests cover the grid maths (move, pitch, nudge, reset), the stored grid, the frame selection and the screen with mocked ipc and a fixture strip
+- The preview (H-12) shows the strip with a box at each found frame, a small picture and a tick per frame, and the current frame enlarged; blank frames are easy to see
+- One frame or all frames can be moved by dragging, by keys and with a position field, and the spacing can be changed, with the result shown at once; a reset returns one frame or all frames to the found positions; no frame can leave the film
+- Frames are chosen with the ticks, with Tick all and Tick none, or in a Frames box that takes a list such as 1-6, 9, 12; both stay in step. The box also works without a preview; a wrong list gives a clear message, and a frame that the film does not have stops the scan before the first frame
+- At first the frames that were not scanned into the roll yet are ticked
+- The scan job (H-03) gets the chosen frames and the changed positions, and its progress counts the chosen frames
+- Positions are only used with the preview they were made on; after an eject, a film change or a failed scan a new preview is needed, also when the scan is started a second time
+- Where the scanner gives no frame positions, the frames can still be chosen and the screen says that they cannot be moved
+- Tests cover the position maths (move, spacing, one frame, limits, reset), the frame list, the first ticks, the refusal of positions from another preview, and the screen with mocked ipc and a fixture strip
 - The screen passes vitest-axe, works by keyboard and follows docs/research/a11y.md
 tech:
-FILES: apps/desktop/src/features/scan (the contact sheet view and the grid editor), crates/gtp-catalog (the grid stored per roll), crates/gtp-app (the chosen frames and positions in the scan job), en.json.
-ROUTES: scan_start carries the chosen frames and positions; roll_set_frame_grid(roll_id, grid) and the grid in roll_list.
-MIGRATIONS: one, for the grid stored per roll.
-TESTS: grid maths, the migration, the screen with mocked ipc, the scan job with FixtureSource and a grid.
-NOTES: asked for after the roll preview (H-12): the frame detection can be off on some rolls. How far the grid can steer the scanner is decided by the spike R-06; write the proposal for this issue after R-06 is done. GitHub issue: #200.
+FILES: crates/gtp-ingest (scanner.rs, coolscan, fixture.rs), crates/gtp-catalog (the scanned frame numbers of a roll), crates/gtp-app/src/services (scan.rs, scan_preview.rs), apps/desktop/src-tauri/src/commands/ingest.rs, packages/ipc-types, apps/desktop/src/features/import/scan, fake-ipc.ts, en.json, docs/specification.md, docs/user-guide.md, docs/research/a11y.md.
+ROUTES: scan_start takes a list of frames, the changed positions and the id of the preview; the preview returns the found frames and that id; a new command lists the scanned frame numbers of a roll.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: asked for after the roll preview (H-12). R-06 and H-27 showed that the scanner can scan at a chosen position. Changed on 2026-12-26 with the owner's approval: the frame list and the first ticks were added, and storing the corrections with the roll was dropped as not needed. GitHub issue: #200.
 
 ## P-22
 title: Automatic colour balance

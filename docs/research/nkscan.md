@@ -119,8 +119,9 @@ cancel stops it at once.
 `gtp-app::services::scan_preview` turns the strip into a positive: the pipeline's automatic base and
 levels over the whole strip (no crop; the strip is the roll, rebate and all), rendered at full width
 and encoded as a JPEG. The strip comes back whole with the pitch of evenly spaced frames (strip
-width divided by the frame count; 143 px on the author's roll), so the contact sheet (H-13) can lay
-a grid over it and move the grid without asking the scanner again. The command is
+width divided by the frame count; 143 px on the author's roll) and, since H-13, with where each frame
+and each column of the strip lies on the film (`RollFraming`), so frames can be moved without asking
+the scanner again. The command is
 `scan_preview(device_id)`, with `scan_preview_cancel()`; one preview runs at a time.
 
 Run on the author's thumbnail (36 frames, 5149 x 96) the strip is a recognisable positive with a
@@ -161,8 +162,8 @@ it as it reads an import's.
 The scanner's frame number is kept with the frame (`frame.scan_number`, with `scan_info`: device,
 dpi, samples, autofocus, infrared), because `index_in_roll` is the order of storing, not the frame
 of the roll: scanning frames 5 to 9 alone gives indexes 1 to 5. `scan_resume_point(roll_id)` is the
-highest scanner number plus one (1 for a roll with none); frames imported from files have no
-number. One scan at a time, and no roll preview while a scan runs and no scan while one runs.
+highest scanner number plus one (1 for a roll with none); `scan_numbers(roll_id)` lists them all;
+frames imported from files have no number. One scan at a time, and no roll preview while a scan runs and no scan while one runs.
 
 Tested end to end with the fixture scanner. It ran on the LS-50 through the job with H-27 (last section).
 
@@ -279,7 +280,7 @@ On the Mac (no driver needed):
 
 - [ ] In the app: a roll preview and a scan of two frames with infrared
 
-Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The owner found that the scanner sounded normal and that the film sat properly. The owner then checked the app on Windows (a preview and a scan of two frames, a scan without film, the cable unplugged in the middle of a scan) and found it fine. On the Mac, the same day, the owner previewed the roll and scanned with infrared in the app and found it fine. A 2x scan in the app then looked stuck to the owner: there was noise and no visible movement. The checklist tool then scanned frame 2 on the same Mac at 4000 dpi with infrared at 2x: 5959 x 3946, 247 s, all 6 frames found (the PC took 228 s). So 2x works over the Mac's USB. The app showed no progress during a frame, which is the likely reason it looked stuck, and it now does. The owner then repeated the 2x scan in the app on the Mac, and it passed. The moving progress bar itself has not been seen on the scanner yet.
+Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The owner found that the scanner sounded normal and that the film sat properly. The owner then checked the app on Windows (a preview and a scan of two frames, a scan without film, the cable unplugged in the middle of a scan) and found it fine. On the Mac, the same day, the owner previewed the roll and scanned with infrared in the app and found it fine. A 2x scan in the app then looked stuck to the owner: there was noise and no visible movement. The checklist tool then scanned frame 2 on the same Mac at 4000 dpi with infrared at 2x: 5959 x 3946, 247 s, all 6 frames found (the PC took 228 s). So 2x works over the Mac's USB. The app showed no progress during a frame, which is the likely reason it looked stuck, and it now does. The owner then repeated the 2x scan in the app on the Mac, and it passed. The owner saw the progress bar move on the scanner on 2026-12-27, on Windows.
 
 | What | Result |
 |---|---|
@@ -314,3 +315,39 @@ The app, with the film loaded and other scanning programs closed (Windows with t
 - [ ] Press **Eject film** again with no film in the scanner: no error
 - [ ] Load another strip and preview it: the new frames are shown
 - [ ] Scan a frame of it: the progress bar moves during the frame (from H-27)
+
+## Moving frames (H-13)
+
+How the adapter does it, on top of what R-06 measured. None of it has been run on the scanner yet.
+
+- **The preview gives the geometry:** the top and length of each frame and the address of each column
+  of the strip (`column_addresses`, cut to the strip's width). It sends the scanner nothing extra.
+  There is none when the library gives fewer addresses than the strip has columns, or when the
+  measurement could not be kept, because the scan would then measure anew.
+- **Positions belong to one measurement.** Each measurement gets a number, which stays while the kept
+  frames resume. A scan with positions from another number is refused before the first frame: after an
+  eject, another film, a job that dropped the kept frames, and also on a second start.
+- **The start of the film.** The screen lets no frame start before the readings of the preview. The
+  scan reads the perforations again and may get slightly other values, so a frame asked for up to 64
+  addresses before the first reading starts at that reading. Further before is refused. The correction of 35 addresses and the limit at the end apply as before.
+- **Not stored with the roll.** The scan keeps where each frame was found, asked for and scanned in
+  `scan_info`.
+
+### Hardware checklist for H-13
+
+In the app, with a strip loaded and other scanning programs closed (Windows with the WinUSB driver).
+
+- [ ] Preview, move one frame, scan it: the picture is where it was put
+- [ ] Preview, move all frames (frame 1 towards the start as far as it goes), scan two: both are
+      where they were put
+- [ ] Preview, change the spacing, scan the first and the last frame: both are where they were put
+- [ ] Scan a list with gaps (for example 1, 3-4, 6): those frames arrive, under those numbers
+- [ ] Preview, move a frame, press **Eject film**: the preview and the move are gone at once. Load a
+      strip and preview it: all frames are where the scanner found them
+
+The film cannot be taken out without an eject, so the refusal of positions from another measurement
+is not on the list; the tests with the simulated scanner cover it. In the app a refused scan drops the
+moves, so a second start scans the chosen frames where the scanner finds them.
+
+Results of 2026-12-27 on Windows: the owner went through these five steps in the app and all passed.
+The progress bar moved during the scans.

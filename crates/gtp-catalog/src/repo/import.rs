@@ -111,6 +111,26 @@ impl Catalog {
         Ok(last.and_then(|n| u32::try_from(n).ok()))
     }
 
+    /// The scanner frame numbers among the roll's frames, each once and ascending.
+    pub fn scan_numbers(&self, roll: gtp_core::RollId) -> Result<Vec<u32>, AppError> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT scan_number FROM frame
+                 WHERE roll_id = ?1 AND scan_number IS NOT NULL ORDER BY scan_number",
+            )
+            .map_err(db_error)?;
+        let numbers = statement
+            .query_map(params![roll.to_string()], |row| row.get::<_, i64>(0))
+            .map_err(db_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_error)?;
+        Ok(numbers
+            .into_iter()
+            .filter_map(|n| u32::try_from(n).ok())
+            .collect())
+    }
+
     fn store_new_frame(
         &mut self,
         frame: &Frame,

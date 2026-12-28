@@ -6,7 +6,6 @@
 //! or an error keeps the frames done so far and the scan can resume from the next frame number.
 
 use std::collections::BTreeMap;
-use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -33,8 +32,8 @@ pub struct DeviceInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanParams {
     pub device_id: String,
-    /// First to last frame of the roll, counted from 1.
-    pub frames: RangeInclusive<u32>,
+    /// The frames of the roll to scan, counted from 1, in ascending order and each once.
+    pub frames: Vec<u32>,
     pub dpi: u32,
     /// Reads averaged per pixel (multi-sampling).
     pub samples: u8,
@@ -45,31 +44,35 @@ pub struct ScanParams {
     /// 1, to the address along the film where the frame is to start, 4000 per inch. A scanner that
     /// cannot move frames ignores it.
     pub positions: BTreeMap<u32, u32>,
+    /// The preview the positions were made on ([`RollFraming::preview_id`]); needed with them, as a
+    /// position means nothing on another measurement of the film.
+    pub preview_id: Option<u32>,
 }
 
 impl ScanParams {
     /// Parameters for `frames` on `device_id` with the usual settings: 4000 dpi, one sample, with
     /// infrared, no autofocus.
-    pub fn new(device_id: impl Into<String>, frames: RangeInclusive<u32>) -> Self {
+    pub fn new(device_id: impl Into<String>, frames: impl IntoIterator<Item = u32>) -> Self {
         Self {
             device_id: device_id.into(),
-            frames,
+            frames: frames.into_iter().collect(),
             dpi: DEFAULT_DPI,
             samples: 1,
             ir: true,
             autofocus: false,
             positions: BTreeMap::new(),
+            preview_id: None,
         }
     }
 
     /// How many frames this scan covers.
     pub fn frame_count(&self) -> u32 {
-        (self.frames.end() + 1).saturating_sub(*self.frames.start())
+        u32::try_from(self.frames.len()).unwrap_or(u32::MAX)
     }
 
-    /// `InvalidInput` for an empty device id, frames outside 1..=40 (or last before first), a
-    /// resolution that is not supported, a sample count that is not 1, 2, 4, 8 or 16, or a position
-    /// for a frame that is not scanned.
+    /// `InvalidInput` for an empty device id, no frames, frames outside 1..=40 or not in ascending
+    /// order, a resolution that is not supported, a sample count that is not 1, 2, 4, 8 or 16, a
+    /// position for a frame that is not scanned, or positions without the preview they belong to.
     pub fn validate(&self) -> Result<(), AppError> {
         let invalid = |message: &str, details: String| {
             Err(AppError::new(ErrorCode::InvalidInput, message).with_details(details))
@@ -77,11 +80,12 @@ impl ScanParams {
         if self.device_id.trim().is_empty() {
             return invalid("Choose a scanner.", "empty device id".into());
         }
-        let (first, last) = (*self.frames.start(), *self.frames.end());
-        if first < 1 || last > MAX_FRAMES || first > last {
+        let ascending = self.frames.windows(2).all(|pair| pair[0] < pair[1]);
+        let in_range = |frame: &u32| (1..=MAX_FRAMES).contains(frame);
+        if self.frames.is_empty() || !ascending || !self.frames.iter().all(in_range) {
             return invalid(
-                "Choose frames from 1 to 40, first before last.",
-                format!("frames {first}..={last}"),
+                "Choose frames from 1 to 40, each one once and in order.",
+                format!("frames {:?}", self.frames),
             );
         }
         if !SUPPORTED_DPI.contains(&self.dpi) {
@@ -99,7 +103,13 @@ impl ScanParams {
         if let Some(frame) = self.positions.keys().find(|f| !self.frames.contains(f)) {
             return invalid(
                 "A frame was moved that is not being scanned.",
-                format!("position for frame {frame}, frames {first}..={last}"),
+                format!("position for frame {frame}, frames {:?}", self.frames),
+            );
+        }
+        if !self.positions.is_empty() && self.preview_id.is_none() {
+            return invalid(
+                "Preview the roll again, then move the frames.",
+                "positions without a preview".into(),
             );
         }
         Ok(())
@@ -112,6 +122,19 @@ pub struct ScanMeta {
     pub device_id: String,
     pub samples: u8,
     pub autofocus: bool,
+    /// Where the frame lay on the film, where the scanner says.
+    pub position: Option<ScanPosition>,
+}
+
+/// The tops of a scanned frame: addresses along the film, 4000 per inch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct ScanPosition {
+    /// Where the scanner found the frame.
+    pub found: u32,
+    /// Where it was asked to start, if it was moved.
+    pub asked: Option<u32>,
+    /// Where the scanned rectangle started.
+    pub scanned: u32,
 }
 
 /// One scanned frame: 16-bit samples, row-major and interleaved.
@@ -143,6 +166,43 @@ pub struct RollPreview {
     /// How many frames the scanner found on the roll.
     pub frame_count: u32,
     pub strip: RollStrip,
+    /// What is needed to move frames; `None` where the scanner cannot move them.
+    pub framing: Option<RollFraming>,
+}
+
+/// Where the frames of a previewed roll lie, so that they can be moved. All addresses are along
+/// the film, 4000 per inch.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RollFraming {
+    /// Goes back in [`ScanParams::preview_id`] with the positions made on this preview.
+    pub preview_id: u32,
+    /// The frames as found, in the order of the roll.
+    pub frames: Vec<FoundFrame>,
+    /// The address of each column of the strip, never decreasing.
+    pub column_addresses: Vec<u32>,
+    /// The earliest top a moved frame may have.
+    pub first: u32,
+    /// The last address a frame may reach.
+    pub end: u32,
+}
+
+/// A frame as the scanner found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FoundFrame {
+    pub top: u32,
+    /// How far it runs along the film.
+    pub length: u32,
+}
+
+/// The refusal of positions that were made on a preview that no longer describes the film.
+pub(crate) fn stale_positions(details: impl Into<String>) -> AppError {
+    AppError::new(
+        ErrorCode::InvalidInput,
+        "The film may have moved since the frames were moved. Preview the roll again, then move them.",
+    )
+    .with_details(details)
 }
 
 /// Asks a running scan to stop. Cheap to clone; every clone sees the same flag.
@@ -223,6 +283,9 @@ mod tests {
         assert_eq!(p.frame_count(), 36);
         assert_eq!(ScanParams::new("x", 1..=40).validate(), Ok(()));
         assert_eq!(ScanParams::new("x", 7..=7).frame_count(), 1);
+        let gapped = ScanParams::new("x", [2, 7, 9]);
+        assert_eq!(gapped.validate(), Ok(()));
+        assert_eq!(gapped.frame_count(), 3);
     }
 
     // Reversed ranges are the point of this test.
@@ -235,6 +298,23 @@ mod tests {
         }
         assert_eq!(ScanParams::new("ls50", 40..=40).validate(), Ok(()));
         assert_eq!(ScanParams::new("ls50", 1..=1).validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_list_of_frames_is_not_empty_ascending_and_without_duplicates() {
+        for frames in [
+            vec![],
+            vec![2, 1],
+            vec![1, 3, 2],
+            vec![4, 4],
+            vec![1, 2, 2],
+            vec![0, 1],
+            vec![39, 41],
+        ] {
+            let p = ScanParams::new("ls50", frames.clone());
+            assert_eq!(code(&p), Some(ErrorCode::InvalidInput), "{frames:?}");
+        }
+        assert_eq!(ScanParams::new("ls50", [1, 6, 9, 40]).validate(), Ok(()));
     }
 
     #[test]
@@ -292,18 +372,33 @@ mod tests {
         assert_eq!(params().positions.len(), 0);
         let moved = |frame| ScanParams {
             positions: BTreeMap::from([(frame, 12_000)]),
-            ..ScanParams::new("ls50", 3..=5)
+            preview_id: Some(1),
+            ..ScanParams::new("ls50", [3, 5, 8])
         };
-        for frame in [3, 4, 5] {
+        for frame in [3, 5, 8] {
             assert_eq!(moved(frame).validate(), Ok(()), "{frame}");
         }
-        for frame in [0, 2, 6, 41] {
+        for frame in [0, 2, 4, 6, 41] {
             assert_eq!(
                 code(&moved(frame)),
                 Some(ErrorCode::InvalidInput),
                 "{frame}"
             );
         }
+    }
+
+    #[test]
+    fn positions_need_the_preview_they_were_made_on() {
+        let moved = ScanParams {
+            positions: BTreeMap::from([(1, 12_000)]),
+            ..params()
+        };
+        assert_eq!(code(&moved), Some(ErrorCode::InvalidInput));
+        let previewed = ScanParams {
+            preview_id: Some(1),
+            ..moved
+        };
+        assert_eq!(previewed.validate(), Ok(()));
     }
 
     #[test]

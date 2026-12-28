@@ -2,8 +2,8 @@
 //! scanner finishes is stored at once, the way an imported TIFF is (originals, hash, starting
 //! recipe, thumbnail, catalog row), so a cancel or an error on frame k keeps frames 1 to k-1. The
 //! scanner's own frame number is kept with each frame, so a scan can resume at the next one
-//! ([`scan_resume_point`]). The first scanned frame of a roll sets its film base, as any first frame
-//! does (L-10).
+//! ([`scan_resume_point`]) and the screen knows which frames are already there ([`scan_numbers`]).
+//! The first scanned frame of a roll sets its film base, as any first frame does (L-10).
 //!
 //! The job's progress moves while a frame is being scanned: each frame has an equal slice of it,
 //! the scanner's own progress fills the first [`SCAN_SHARE`] of that slice and storing the frame
@@ -38,32 +38,60 @@ pub fn scan_resume_point(library: &Library, roll: RollId) -> Result<u32, AppErro
     Ok(last.map_or(1, |n| n + 1))
 }
 
-/// What the UI asks a scan to do: frames `first_frame` to `last_frame` of the roll (counted from 1) on
+/// The scanner frame numbers already scanned into `roll`, each once and ascending.
+pub fn scan_numbers(library: &Library, roll: RollId) -> Result<Vec<u32>, AppError> {
+    library.read(|c| c.get_roll(roll))?;
+    library.read(|c| c.scan_numbers(roll))
+}
+
+/// A frame the user moved: its number and the address along the film where it is to start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FramePosition {
+    pub frame: u32,
+    pub top: u32,
+}
+
+/// What the UI asks a scan to do: these frames of the roll (counted from 1, ascending) on
 /// `device_id`. [`ScanRequest::params`] checks it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ScanRequest {
     pub device_id: String,
-    pub first_frame: u32,
-    pub last_frame: u32,
+    pub frames: Vec<u32>,
     pub dpi: u32,
     pub samples: u8,
     pub ir: bool,
     pub autofocus: bool,
+    /// The frames that were moved; empty to scan them as the scanner finds them.
+    pub positions: Vec<FramePosition>,
+    /// The preview the positions were made on.
+    pub preview_id: Option<u32>,
 }
 
 impl ScanRequest {
-    /// The checked scan parameters; `InvalidInput` for anything [`ScanParams::validate`] refuses.
+    /// The checked scan parameters; `InvalidInput` for a frame that is moved twice and for anything
+    /// [`ScanParams::validate`] refuses.
     pub fn params(&self) -> Result<ScanParams, AppError> {
+        let mut positions = BTreeMap::new();
+        for moved in &self.positions {
+            if positions.insert(moved.frame, moved.top).is_some() {
+                return Err(AppError::new(
+                    ErrorCode::InvalidInput,
+                    "A frame can only be moved to one place.",
+                )
+                .with_details(format!("two positions for frame {}", moved.frame)));
+            }
+        }
         let params = ScanParams {
             device_id: self.device_id.clone(),
-            frames: self.first_frame..=self.last_frame,
+            frames: self.frames.clone(),
             dpi: self.dpi,
             samples: self.samples,
             ir: self.ir,
             autofocus: self.autofocus,
-            // No screen moves frames yet (H-13)
-            positions: BTreeMap::new(),
+            positions,
+            preview_id: self.preview_id,
         };
         params.validate()?;
         Ok(params)
@@ -72,14 +100,17 @@ impl ScanRequest {
 
 /// How a frame was scanned, kept with it as JSON.
 fn scan_info(scan: &RawScan, ir: bool) -> String {
-    serde_json::json!({
+    let mut info = serde_json::json!({
         "device": scan.meta.device_id,
         "dpi": scan.dpi,
         "samples": scan.meta.samples,
         "autofocus": scan.meta.autofocus,
         "ir": ir,
-    })
-    .to_string()
+    });
+    if let Some(position) = scan.meta.position {
+        info["position"] = serde_json::json!(position);
+    }
+    info.to_string()
 }
 
 /// Scans `params.frames` of `roll` with `scanner`, storing each frame as it completes. `look` is the
@@ -258,7 +289,9 @@ mod tests {
 
     use gtp_core::testing::synthetic::{self, Params, Pattern};
     use gtp_core::{JobId, JobResult};
-    use gtp_ingest::{DeviceInfo, FixtureSource, RollPreview, FIXTURE_DEVICE_ID};
+    use gtp_ingest::{
+        DeviceInfo, FixtureSource, RollPreview, ScanMeta, ScanPosition, FIXTURE_DEVICE_ID,
+    };
     use gtp_io::{from_f32_linear, merge_rgbi, write_tiff16, Compression};
 
     use super::*;
@@ -339,7 +372,7 @@ mod tests {
 
         fn scan(
             &self,
-            frames: std::ops::RangeInclusive<u32>,
+            frames: impl IntoIterator<Item = u32>,
             ctx: &JobCtx,
         ) -> Result<ImportResult, AppError> {
             scan_roll(
@@ -386,7 +419,7 @@ mod tests {
             progress: &dyn Fn(f32),
             _: &CancelToken,
         ) -> Result<(), AppError> {
-            let mut frames = p.frames.clone();
+            let mut frames = p.frames.iter().copied();
             for act in &self.script {
                 match act {
                     Act::Says(share) => progress(*share),
@@ -424,7 +457,7 @@ mod tests {
     /// The progress of a scan of `frames` with a scanner that follows `script`.
     fn progress_of(
         label: &str,
-        frames: std::ops::RangeInclusive<u32>,
+        frames: impl IntoIterator<Item = u32>,
         script: Vec<Act>,
     ) -> Vec<f32> {
         let s = Setup::new(label, 1);
@@ -507,6 +540,29 @@ mod tests {
         );
         assert_close(&got[..2], &[0.0, 0.95 / 6.0]);
         assert_eq!(got.last(), Some(&1.0));
+        assert!(got.windows(2).all(|w| w[0] < w[1]), "{got:?}");
+    }
+
+    #[test]
+    fn progress_of_a_list_with_gaps_counts_places_not_frame_numbers() {
+        use Act::{Frame, Says};
+        let got = progress_of(
+            "progress-gaps",
+            [2, 7, 9],
+            vec![
+                Says(0.0),
+                Says(1.0 / 6.0),
+                Frame,
+                Says(0.5),
+                Frame,
+                Says(5.0 / 6.0),
+                Frame,
+                Says(1.0),
+            ],
+        );
+        assert_close(&got[..2], &[0.0, 0.95 / 6.0]);
+        assert_eq!(got.last(), Some(&1.0));
+        assert!(got.iter().all(|f| *f <= 1.0), "{got:?}");
         assert!(got.windows(2).all(|w| w[0] < w[1]), "{got:?}");
     }
 
@@ -701,11 +757,11 @@ mod tests {
 
     #[test]
     fn a_scanner_error_on_frame_k_keeps_the_frames_before_it_and_is_counted() {
-        // Three scans in the folder, four asked for: frame 4 is missing.
+        // The fourth file of the folder is no picture, so frame 4 fails when it is reached.
         let s = Setup::new("error", 3);
+        std::fs::write(s.source.dir().join("0004.tif"), b"not a picture").unwrap();
         let (ctx, _) = JobCtx::standalone();
-        let err = s.scan(1..=4, &ctx).unwrap_err();
-        assert_eq!(err.code, ErrorCode::ScanFailed);
+        s.scan(1..=4, &ctx).unwrap_err();
         assert_eq!(s.frames().len(), 3);
         assert_eq!(scan_resume_point(&s.library, s.roll).unwrap(), 4);
         assert_eq!(counters::read(&s.library).unwrap().scans_failed, 1);
@@ -745,32 +801,103 @@ mod tests {
     }
 
     #[test]
+    fn the_scanned_numbers_are_those_of_the_roll_and_a_gapped_list_keeps_its_own() {
+        let s = Setup::new("numbers", 4);
+        assert!(scan_numbers(&s.library, s.roll).unwrap().is_empty());
+        let (ctx, _) = JobCtx::standalone();
+        assert_eq!(s.scan([2, 4], &ctx).unwrap().frames.len(), 2);
+        let (ctx, _) = JobCtx::standalone();
+        s.scan([1, 4], &ctx).unwrap();
+        assert_eq!(scan_numbers(&s.library, s.roll).unwrap(), [1, 2, 4]);
+        let err = scan_numbers(&s.library, RollId::new()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn where_a_frame_lay_is_kept_with_it_only_when_the_scanner_says() {
+        let mut scan = RawScan {
+            width: 1,
+            height: 1,
+            rgb16: vec![0; 3],
+            ir16: None,
+            dpi: 4000,
+            meta: ScanMeta {
+                device_id: "d".into(),
+                samples: 1,
+                autofocus: false,
+                position: None,
+            },
+        };
+        let info = |scan: &RawScan| -> serde_json::Value {
+            serde_json::from_str(&scan_info(scan, false)).unwrap()
+        };
+        assert!(info(&scan).get("position").is_none());
+        scan.meta.position = Some(ScanPosition {
+            found: 1_000,
+            asked: Some(1_200),
+            scanned: 1_235,
+        });
+        assert_eq!(
+            info(&scan)["position"],
+            serde_json::json!({"found": 1000, "asked": 1200, "scanned": 1235})
+        );
+    }
+
+    #[test]
     fn a_request_becomes_checked_parameters() {
         let ok = ScanRequest {
             device_id: "usb:1".into(),
-            first_frame: 2,
-            last_frame: 5,
+            frames: vec![2, 3, 5],
             dpi: 2000,
             samples: 4,
             ir: false,
             autofocus: true,
+            positions: vec![FramePosition {
+                frame: 3,
+                top: 9_000,
+            }],
+            preview_id: Some(7),
         };
         let p = ok.params().unwrap();
         assert_eq!(
             (p.frames, p.dpi, p.samples, p.ir, p.autofocus),
-            (2..=5, 2000, 4, false, true)
+            (vec![2, 3, 5], 2000, 4, false, true)
         );
+        assert_eq!(p.positions, BTreeMap::from([(3, 9_000)]));
+        assert_eq!(p.preview_id, Some(7));
+        let moved = |frames: &[u32]| {
+            frames
+                .iter()
+                .map(|&frame| FramePosition { frame, top: 9_000 })
+                .collect()
+        };
         for bad in [
             ScanRequest {
-                first_frame: 0,
+                frames: vec![],
                 ..ok.clone()
             },
             ScanRequest {
-                last_frame: 41,
+                frames: vec![0, 3],
                 ..ok.clone()
             },
             ScanRequest {
-                first_frame: 6,
+                frames: vec![3, 41],
+                ..ok.clone()
+            },
+            ScanRequest {
+                frames: vec![5, 3],
+                ..ok.clone()
+            },
+            ScanRequest {
+                positions: moved(&[3, 3]),
+                ..ok.clone()
+            },
+            ScanRequest {
+                positions: moved(&[4]),
+                ..ok.clone()
+            },
+            ScanRequest {
+                preview_id: None,
                 ..ok.clone()
             },
             ScanRequest {

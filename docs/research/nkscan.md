@@ -280,7 +280,7 @@ On the Mac (no driver needed):
 
 - [ ] In the app: a roll preview and a scan of two frames with infrared
 
-Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The owner found that the scanner sounded normal and that the film sat properly. The owner then checked the app on Windows (a preview and a scan of two frames, a scan without film, the cable unplugged in the middle of a scan) and found it fine. On the Mac, the same day, the owner previewed the roll and scanned with infrared in the app and found it fine. A 2x scan in the app then looked stuck to the owner: there was noise and no visible movement. The checklist tool then scanned frame 2 on the same Mac at 4000 dpi with infrared at 2x: 5959 x 3946, 247 s, all 6 frames found (the PC took 228 s). So 2x works over the Mac's USB. The app showed no progress during a frame, which is the likely reason it looked stuck, and it now does. The owner then repeated the 2x scan in the app on the Mac, and it passed. The moving progress bar itself has not been seen on the scanner yet.
+Results of 2026-12-26 on Windows with a strip of 6 frames, run for the owner with the checklist tool. The owner found that the scanner sounded normal and that the film sat properly. The owner then checked the app on Windows (a preview and a scan of two frames, a scan without film, the cable unplugged in the middle of a scan) and found it fine. On the Mac, the same day, the owner previewed the roll and scanned with infrared in the app and found it fine. A 2x scan in the app then looked stuck to the owner: there was noise and no visible movement. The checklist tool then scanned frame 2 on the same Mac at 4000 dpi with infrared at 2x: 5959 x 3946, 247 s, all 6 frames found (the PC took 228 s). So 2x works over the Mac's USB. The app showed no progress during a frame, which is the likely reason it looked stuck, and it now does. The owner then repeated the 2x scan in the app on the Mac, and it passed. The owner saw the progress bar move on the scanner on 2026-12-27, on Windows.
 
 | What | Result |
 |---|---|
@@ -342,5 +342,12 @@ In the app, with a strip loaded and other scanning programs closed (Windows with
       where they were put
 - [ ] Preview, change the spacing, scan the first and the last frame: both are where they were put
 - [ ] Scan a list with gaps (for example 1, 3-4, 6): those frames arrive, under those numbers
-- [ ] Preview, move a frame, take the film out and put another strip in, start the scan: it is refused
-      before any frame, and refused again when started a second time
+- [ ] Preview, move a frame, press **Eject film**: the preview and the move are gone at once. Load a
+      strip and preview it: all frames are where the scanner found them
+
+The film cannot be taken out without an eject, so the refusal of positions from another measurement
+is not on the list; the tests with the simulated scanner cover it. In the app a refused scan drops the
+moves, so a second start scans the chosen frames where the scanner finds them.
+
+Results of 2026-12-27 on Windows: the owner went through these five steps in the app and all passed.
+The progress bar moved during the scans.

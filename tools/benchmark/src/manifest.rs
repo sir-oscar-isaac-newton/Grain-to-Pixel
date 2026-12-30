@@ -21,6 +21,19 @@ pub enum Source {
     Scan(PathBuf),
 }
 
+/// Which part of the R-08 measurement (`benchmark points`) a pair belongs to; the other commands
+/// ignore it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub enum Set {
+    /// The set the pass mark is judged on.
+    #[default]
+    First,
+    /// Further frames: learned from and scored, but no part of the pass mark.
+    More,
+    /// Untouched test frames: nothing is ever learned from them.
+    Test,
+}
+
 /// One reference pair.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pair {
@@ -30,6 +43,8 @@ pub struct Pair {
     pub source: Source,
     /// The reference render (a 16-bit sRGB TIFF).
     pub reference: PathBuf,
+    /// The pair's set; [`Set::First`] when the manifest names none.
+    pub set: Set,
 }
 
 impl Pair {
@@ -90,6 +105,8 @@ struct RawPair {
     #[serde(default)]
     scan: Option<String>,
     reference: String,
+    #[serde(default)]
+    set: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -169,7 +186,19 @@ pub fn parse(text: &str, folder: &Path) -> Result<Manifest, AppError> {
                 ))
             }
         };
+        let set = match pair.set.as_deref() {
+            None | Some("first") => Set::First,
+            Some("more") => Set::More,
+            Some("test") => Set::Test,
+            Some(other) => {
+                return Err(invalid(
+                    "A pair's set is first, more or test.",
+                    format!("{}: {other}", pair.name),
+                ))
+            }
+        };
         let entry = Pair {
+            set,
             roll: pair.roll.unwrap_or_else(|| DEFAULT_ROLL.to_owned()),
             reference: resolve(&pair.reference),
             name: pair.name,
@@ -547,6 +576,30 @@ mod tests {
                 .code,
             ErrorCode::NotFound
         );
+    }
+
+    #[test]
+    fn a_pair_names_its_set_or_is_of_the_first() {
+        let dir = folder("set");
+        for name in ["r", "g", "b", "p"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let with = |set: &str| {
+            format!(
+                r#"{{"pairs":[{{"name":"a",{set}"red":"r","green":"g","blue":"b","reference":"p"}}]}}"#
+            )
+        };
+        for (text, want) in [
+            ("", Set::First),
+            (r#""set":"first","#, Set::First),
+            (r#""set":"more","#, Set::More),
+            (r#""set":"test","#, Set::Test),
+        ] {
+            assert_eq!(parse(&with(text), &dir).unwrap().pairs[0].set, want);
+        }
+        let err = parse(&with(r#""set":"Test","#), &dir).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert!(err.details.unwrap_or_default().contains("a: Test"));
     }
 
     #[test]

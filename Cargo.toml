@@ -26,3 +26,7 @@ dbg_macro = "deny"
 # close to the shipped app instead of an unoptimized database.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# The benchmark's tests fit curves and matrices, which takes about a minute unoptimized.
+[profile.dev.package.gtp-benchmark]
+opt-level = 2

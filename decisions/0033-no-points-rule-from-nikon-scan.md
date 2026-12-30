@@ -1,6 +1,6 @@
 # 0033. No automatic points rule from Nikon Scan yet
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-30
 
 ## Context

@@ -1,5 +1,7 @@
 //! Quality harness (Q-01): the CIEDE2000 colour difference, image comparison, and golden-image
-//! regression tests of the whole pipeline; and (Q-02) the report against reference renders. The command-line front end is `src/main.rs`.
+//! regression tests of the whole pipeline; (Q-02) the report against reference renders; and (R-08) the
+//! measurement of how Nikon Scan sets the points of a colour negative. The command-line front end is
+//! `src/main.rs`.
 
 pub mod delta_e;
 pub mod diff;
@@ -7,6 +9,7 @@ pub mod fit;
 pub mod fixture;
 pub mod golden;
 pub mod manifest;
+pub mod points;
 pub mod register;
 pub mod report;
 

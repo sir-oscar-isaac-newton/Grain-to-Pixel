@@ -14,6 +14,22 @@
 //! `--balance` sets the automatic colour balance (P-22): `off` (the default), one of the two per-frame
 //! estimators, or `roll_median`, the median over each roll of the grey-world axes.
 //!
+//! `benchmark points --manifest <file> [--cache <folder>] [--renders <folder>
+//! [--renders-only <text,...>]] [--exclude-stock <name>]... [--json <file>]`
+//!
+//! How Nikon Scan sets the black and white points of a colour negative (R-08), from pairs of raw
+//! LS-50 scans and Nikon Scan's positives: fits a model of its conversion with one stock left out at
+//! a time and scores the best points, today's points and seven candidate rules on the held-out
+//! frames, holds the candidates against the pass mark, then prints what Nikon Scan keeps fixed.
+//! `--cache` keeps what is read from the files; `--renders` writes today's picture, the best rule's
+//! and Nikon Scan's side by side, of every pair or of those whose name contains one of the texts of
+//! `--renders-only`. Both folders must be outside the repository or ignored by git.
+//! `--exclude-stock` leaves a stock out altogether; `--json` writes the report's numbers.
+//!
+//! In the manifest of this command a pair may name its `set`: `first` (the default, on which the
+//! pass mark is judged), `more`, or `test` (nothing is learned from these; they need a roll of
+//! their own). A roll named `<stock> / <anything>` belongs to the stock.
+//!
 //! `benchmark manifest (--triplets <folder> | --scans <folder>) --references <folder> --out <file>
 //! [--format <f>]`
 //!
@@ -45,6 +61,7 @@ use gtp_benchmark::fit::{self, FitReport, Score};
 use gtp_benchmark::fixture::{self, DEFAULT_FRAMES, DEFAULT_ROLLS};
 use gtp_benchmark::golden::default_dir;
 use gtp_benchmark::manifest;
+use gtp_benchmark::points;
 use gtp_benchmark::report::{self, Balance, Report, MIN_SCORE};
 use gtp_benchmark::{bless, check, Outcome, CASES, MAX_DELTA_E};
 use gtp_core::Look;
@@ -52,6 +69,7 @@ use gtp_core::Look;
 const USAGE: &str = "usage: benchmark golden [--bless] [--dir <folder>] [--maps <folder>]\n       \
                      benchmark report --manifest <file> [--maps <folder>] [--look neutral|film_log|frontier] [--balance off|grey_world|near_neutral|roll_median]\n       \
                      benchmark fit --manifest <file> [--holdout <n>] [--percentiles <low,high>]...\n       \
+                     benchmark points --manifest <file> [--cache <folder>] [--renders <folder> [--renders-only <text,...>]] [--exclude-stock <name>]... [--json <file>]\n       \
                      benchmark manifest (--triplets <folder> | --scans <folder>) --references <folder> --out <file> [--format <f>]\n       \
                      benchmark fixture --dir <folder> [--frames <n>] [--rolls <n>]";
 
@@ -73,6 +91,7 @@ enum Command {
         /// The levels percentiles to fit with; empty means the four defaults.
         percentiles: Vec<(f32, f32)>,
     },
+    Points(points::Options),
     Manifest {
         /// The folder of camera files (`false`) or of LS-50 scans (`true`).
         scans: bool,
@@ -181,6 +200,39 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
                 holdout,
                 percentiles,
             })
+        }
+        Some("points") => {
+            let (mut manifest, mut cache, mut renders, mut json) = (None, None, None, None);
+            let mut exclude_stock = Vec::new();
+            let mut renders_only: Vec<String> = Vec::new();
+            while let Some(arg) = args.next() {
+                let mut value = || args.next().ok_or(USAGE);
+                match arg.as_str() {
+                    "--manifest" => manifest = Some(value()?.into()),
+                    "--cache" => cache = Some(value()?.into()),
+                    "--renders" => renders = Some(value()?.into()),
+                    "--exclude-stock" => exclude_stock.push(value()?),
+                    "--json" => json = Some(value()?.into()),
+                    "--renders-only" => renders_only.extend(
+                        value()?
+                            .split(',')
+                            .filter(|part| !part.is_empty())
+                            .map(String::from),
+                    ),
+                    other => return Err(format!("unknown argument {other:?}\n{USAGE}")),
+                }
+            }
+            if !renders_only.is_empty() && renders.is_none() {
+                return Err(format!("--renders-only needs --renders\n{USAGE}"));
+            }
+            Ok(Command::Points(points::Options {
+                manifest: manifest.ok_or_else(|| format!("--manifest is required\n{USAGE}"))?,
+                cache,
+                renders,
+                renders_only,
+                exclude_stock,
+                json,
+            }))
         }
         Some("manifest") => {
             let (mut triplets, mut scans, mut references, mut out) = (None, None, None, None);
@@ -471,6 +523,19 @@ fn run() -> Result<bool, Box<dyn Error>> {
             print_report(&report, &mut std::io::stdout().lock())?;
             Ok(true)
         }
+        Command::Points(options) => {
+            let started = Instant::now();
+            let mut note = |line: &str| {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "[{:>6.1} s] {line}",
+                    started.elapsed().as_secs_f32()
+                );
+            };
+            points::run(&options, &mut std::io::stdout().lock(), &mut note)
+                .map_err(|err| format!("{}: {}", err.message, err.details.unwrap_or_default()))?;
+            Ok(true)
+        }
         Command::Golden { bless, dir, maps } => golden(bless, dir, maps),
         Command::Fixture { dir, frames, rolls } => {
             let started = Instant::now();
@@ -659,6 +724,44 @@ mod tests {
             "m.json"
         ])
         .is_err());
+    }
+
+    #[test]
+    fn parses_the_points_command() {
+        let Ok(Command::Points(options)) = args(&["points", "--manifest", "m.json"]) else {
+            unreachable!("points should parse");
+        };
+        assert_eq!(options.manifest, PathBuf::from("m.json"));
+        assert!(options.cache.is_none() && options.renders.is_none() && options.json.is_none());
+        assert!(options.exclude_stock.is_empty() && options.renders_only.is_empty());
+        assert!(args(&["points", "--manifest", "m", "--renders-only", "a"]).is_err());
+        let Ok(Command::Points(options)) = args(&[
+            "points",
+            "--manifest",
+            "m",
+            "--cache",
+            "c",
+            "--renders",
+            "r",
+            "--exclude-stock",
+            "Vision3 500T",
+            "--exclude-stock",
+            "Ektar100 C41",
+            "--json",
+            "j",
+            "--renders-only",
+            "C41 0,/ A 0001",
+        ]) else {
+            unreachable!("points with options should parse");
+        };
+        assert_eq!(options.cache, Some(PathBuf::from("c")));
+        assert_eq!(options.renders, Some(PathBuf::from("r")));
+        assert_eq!(options.json, Some(PathBuf::from("j")));
+        assert_eq!(options.exclude_stock, ["Vision3 500T", "Ektar100 C41"]);
+        assert_eq!(options.renders_only, ["C41 0", "/ A 0001"]);
+        assert!(args(&["points"]).is_err(), "a manifest is required");
+        assert!(args(&["points", "--manifest", "m", "--cache"]).is_err());
+        assert!(args(&["points", "--manifest", "m", "--fast"]).is_err());
     }
 
     #[test]

@@ -36,5 +36,6 @@ Architecture Decision Records (ADRs), numbered, immutable once accepted (superse
 | [0030](0030-tuned-editing-constants.md) | Editing tools tuned on real scans: strong split toning hues are limited, red and orange of the mixer move lower, and the colour noise amount blends in one fixed filter | Accepted |
 | [0031](0031-daylight-correction.md) | A daylight correction for tungsten film shifts the red and blue densities before the inversion, fading out at the film base; automatic levels set it to 0 | Accepted |
 | [0032](0032-nkscan-as-a-library.md) | The scanner is driven by the nkscan library inside the app instead of its command line, so that a frame can be scanned where the user puts it; its dust cleaner is not used | Accepted |
+| [0033](0033-no-points-rule-from-nikon-scan.md) | No rule for the automatic points comes close enough to Nikon Scan to be built; leaving the holder strips out of the levels of scans is recommended as an issue of its own | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, add a row above.

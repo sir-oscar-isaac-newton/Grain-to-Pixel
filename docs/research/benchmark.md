@@ -235,11 +235,10 @@ What the numbers say:
   frames the farthest (22.8 and 23.8); the offset is steady within a stock and between frames of it,
   which is what a missing white balance or a missing per-stock calibration looks like, not a scene
   effect (see P-22, which keeps this as a separate question).
-- **The Vision3 500T base looks wrong.** It measured `0.92 0.85 0.62`, nothing like the C41 stocks'
-  (`0.87 0.50 0.34` and `0.92 0.49 0.30`) or the 250D's (`0.99 0.38 0.23` in a separate check), and
-  the frame's base confidence was only 0.69. A base that is too light in green and blue would explain
-  the 500T frame's different cast (a\* -8, b\* +3). Pick the base of that roll by hand in Develop
-  and re-run before reading anything into its numbers.
+- **The Vision3 500T base looks unlike the others, but it is right.** It measured `0.92 0.85 0.62`, far
+  from the C41 stocks' (`0.87 0.50 0.34` and `0.92 0.49 0.30`) and the 250D's (`0.99 0.38 0.23` in a
+  separate check), with a confidence of only 0.69. R-08 checked it: it is the true rebate, and the
+  green and blue of these scans were probably exposed higher.
 
 ## Automatic colour balance (P-22)
 
@@ -490,3 +489,61 @@ Only frames 01 and 02 changed (crop gap, median / p95 ΔE). The lines of the oth
 - **Without a flat field** (Frontier and Neutral, balance off) the reports are identical before and after: 10.7 / 23.1 and 17.3 / 44.8. The search by rebate was not confident on 01 and 02 there.
 - **Scans.** A trial of the rule on the reference scans with a frame hint (the 645 aspect) took their crop gap from 2.0 to 3.5 % to 8.1 to 8.9 %, so they are left out of it.
 - **Real import.** Frames 01 and 02 were also imported by the app's import code into a temporary 645 roll with the flat field. Both crops start 8.2 % in from the left and are 87.4 % wide and 97.0 % high, and the thumbnails show no carrier. On a 35 mm roll, which has no frame size to go by, they keep the full width as before.
+
+## How Nikon Scan sets the points (R-08)
+
+Measured on 2026-12-29 with `benchmark points`, on raw LS-50 scans and Nikon Scan 4's positives of the same frames. The question: which automatic rule for the black and white points comes closest to Nikon Scan on a film stock it was not built from? The outcome is in [ADR 0033](../../decisions/0033-no-points-rule-from-nikon-scan.md): **no rule passes.**
+
+```text
+benchmark points --manifest manifest.json --cache <folder> [--renders <folder>] [--json <file>]
+```
+
+**How it works.** Scan and positive are lined up and averaged over a grid 60 cells wide; clipped and uneven cells are left out. The model of Nikon Scan is the app's inversion with black and white points per channel, one tone curve and one matrix whose rows sum to 1, so greys stay grey. Curve, matrix and the constants of the rules are learned with one stock left out at a time, and the frames of that stock are scored. A frame's number is the median CIEDE2000 (D50) of its cells. It is not comparable with the per-pixel numbers above. The tone curve is there for scoring only.
+
+**Pairs.** The first 12 (Q-09), 72 more frames of Vision3 250D on two rolls (70 scored), and 30 new C-41 frames, six each of Ektacolor 160, Ektacolor 400, Ektar 100, Gold 200 and Ultramax 400. The rules and settings were frozen before the 30 were read, and nothing was learned from them. All 30 pairs were checked by their film grain. Ektacolor 160 new 0003 and 0005 repeat pictures of the first 12; without them the medians of today's points and of R5 are the same to 0.1.
+
+**The rules.** R1 to R4 were planned; R5 to R7 were added after the first run on the 12 pairs.
+
+- R1: black at a learned distance from the film base, fixed proportions of the three ranges, one overall range per frame.
+- R2: R1 moved so that the cells closest to neutral become grey.
+- R3: a blend of R1 and today's points.
+- R4: today's points with the balance of the channels shared by the roll.
+- R5: the 0.5 and 99.5 percentiles of the picture without the holder strips, with one learned shift and scale for all frames.
+- R6: R5 with the proportions pulled towards a constant. The learned pull was 0, so it equals R5.
+- R7: R5 with the balance shared by the roll.
+
+Median / worst frame, stock left out. "Scaled" gives today's points a learned shift and scale too, so that they are not marked down for the scale of the curve.
+
+| Row | First 12 | 70 of 250D | **30 new** | 30 new, app's matrix |
+|---|---|---|---|---|
+| Best points per frame (ceiling) | 1.0 / 1.3 | 0.9 / 1.4 | 0.8 / 1.5 | 2.2 / 6.3 |
+| Today's, as the app has them | 22.6 / 58.1 | 28.5 / 61.9 | 28.6 / 61.1 | 29.1 / 60.9 |
+| Today's, scaled | 15.9 / 26.1 | 16.7 / 36.0 | 16.9 / 31.2 | 21.6 / 36.4 |
+| R1 | 12.0 / 21.3 | 13.6 / 23.8 | 12.4 / 21.3 | 14.6 / 24.1 |
+| R2 | 10.7 / 18.3 | 12.3 / 22.8 | 11.4 / 22.2 | 12.7 / 24.0 |
+| R3 | 12.7 / 21.1 | 13.6 / 23.8 | 12.0 / 21.9 | 15.1 / 24.1 |
+| R4 | 16.5 / 25.8 | 15.9 / 35.9 | 16.8 / 31.3 | 21.1 / 36.3 |
+| **R5** (R6 is the same) | 5.2 / 13.1 | 6.5 / 23.8 | **6.9 / 13.0** | 8.0 / 15.2 |
+| R7 | 6.2 / 11.9 | 6.9 / 27.4 | 7.8 / 15.6 | 9.8 / 19.8 |
+| Picture without the holder, no shift or scale | 9.0 / 16.2 | 8.7 / 21.4 | 9.8 / 19.2 | 11.7 / 19.9 |
+
+The mark: median at most 5, worst frame better than today's (scaled), no frame more than 2 worse than today's. R5 misses only the median; its largest loss on the 30 is 0.3. R1 to R3 also lose more than 2 on some frames.
+
+R5 on the 30 by stock (median / worst): Gold 200 4.3 / 7.2, Ektar 100 4.5 / 9.7, Ektacolor 160 6.2 / 8.9, Ektacolor 400 8.2 / 9.0, Ultramax 400 9.5 / 13.0.
+
+What the numbers say:
+
+- **The holder strips are the main fault of today's points.** The crop of a scan includes the opaque strips of the film holder, by the owner's decision ([ADR 0025](../../decisions/0025-levels-on-film-only.md)). They put today's white at about 2.2 in density, where the picture needs 0.9 to 1.2. Leaving them out, with nothing else changed, takes the 30 frames from 28.6 to 9.8.
+- **What is left is mostly the balance of the channels.** With red and blue shifted per frame to fit, Ektacolor 400 goes from 8.2 to 2.8; with the exposure too, Ektacolor 400 and Ultramax reach about 2. On the 250D frames the worst are scenes with a strong cast of their own, which Nikon Scan keeps and percentiles per channel take out. R7 keeps more of it but does worse on other scenes.
+- **What Nikon Scan keeps:** the proportions of the ranges, per process. Green to red is 1.17 on C-41 (1.16 to 1.18 over three stocks) and 1.04 on ECN-2 (0.99 to 1.10); green to blue is 0.92 and 1.01. **What it changes** from frame to frame is the overall range (exposure) and the black points: their distance from the film base differs by stock and frame, so it is no fixed offset. The absolute distances also depend on where the model's curve is pinned.
+- **Fixed proportions alone are not enough.** R1 has them and fails on all three sets.
+- **The matrix.** The fitted one lowers the ceiling (0.8 against 2.2). With R5 it is closer on only 17 of the 30 frames, so it is no clear gain without better points.
+- **Without the tone curve the order changes.** In a rough check outside the tool, with the app's matrix and linear tones, today's gave 19.0, the picture without the holder 22.4 and R5 26.1: the picture came out much too bright. With one exposure fitted per frame it was 13.7 for today's and 9.4 for R5. These scores do not show how the app's own picture would look.
+
+How far to trust it:
+
+- The scores and the tool's constants for R5 were calculated again with separate code and agree. No test pair and no pair of the scored stock was in the learning.
+- Resampling the 30 frames puts R5's median between 4.8 and 8.0.
+- The limit for uneven cells was chosen after the first results and then frozen. On the 30, R5 fails at the tighter limit (5.5) and with none (7.5) too.
+- Red is clipped in the clear film of Gold 200 and close to it on others. The black points it moves are too few and move too little to change the outcome.
+- The new pairs are all C-41 from one scanner. The holder is left out by a fixed margin of the crop, not found.

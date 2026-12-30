@@ -1397,6 +1397,15 @@
       "number": 200,
       "title": "Adjust the framing and choose the frames before a scan",
       "branch": "feat/issue-200-frame-positions",
+      "status": "completed",
+      "pr": 464,
+      "commit": "47116c1"
+    },
+    {
+      "id": "R-08",
+      "number": 449,
+      "title": "Spike: how Nikon Scan sets the points of a colour negative",
+      "branch": "research/issue-449-nikon-scan-points",
       "status": "in_progress",
       "pr": null,
       "commit": null

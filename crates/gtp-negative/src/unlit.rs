@@ -67,6 +67,9 @@ const STRIP: usize = 2;
 pub(crate) const BARE_LIGHT: f32 = -0.15;
 /// Two bands this close in level are one carrier.
 const PAIR_LEVEL: f32 = 0.35;
+/// The two strips of a scanner's film holder may be this far apart in level: more stray light can
+/// reach one than the other.
+const HOLDER_PAIR_LEVEL: f32 = 0.6;
 /// The soft edge of a band is followed at most this many cells ...
 const EDGE_REACH: usize = 6;
 /// ... while the level falls by more than this from cell to cell ...
@@ -110,6 +113,32 @@ impl EdgeMask {
             cells: masked,
         };
         mask.usable()
+    }
+
+    /// The part of the mask over the `width` by `height` pixels whose top left one is at `at`, or
+    /// `None` as in [`Self::usable`].
+    fn cut(&self, at: [u32; 2], width: u32, height: u32) -> Option<Self> {
+        let [left, top] = at.map(|v| v as usize);
+        let (width, height) = (width as usize, height as usize);
+        let inside = |x: usize, y: usize| x < self.width && y < self.height && self.covers(x, y);
+        let masked = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| inside(left + x, top + y))
+            .collect();
+        Self::of_pixels(width, height, masked)
+    }
+
+    /// What `a` or `b` covers, or `None` as in [`Self::usable`]. Both are masks of the same crop.
+    pub fn joined(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        let (a, b) = match (a, b) {
+            (Some(a), Some(b)) => (a, b),
+            (a, b) => return a.or(b),
+        };
+        let masked = (0..a.width * a.height)
+            .map(|at| (at % a.width, at / a.width))
+            .map(|(x, y)| a.covers(x, y) || b.covers(x, y))
+            .collect();
+        Self::of_pixels(a.width, a.height, masked)
     }
 
     /// The mask, or `None` when it masks nothing or leaves less than [`MIN_KEPT`] of the crop.
@@ -469,6 +498,37 @@ fn masked_depths(grid: &Grid, side: Side, band: &Band) -> Vec<usize> {
 /// the crop has cut it off, and lit film beyond a side of the crop shows that it has no carrier.
 /// Both pictures are normalized by the film base. Samples that are not finite are ignored.
 pub fn unlit_edges(crop: &ImageF32, whole: &ImageF32, at: [u32; 2]) -> Option<EdgeMask> {
+    search(crop, whole, at, |_| PAIR_LEVEL)
+}
+
+/// The strips of the scanner's film holder that lie in the crop of `size` pixels, its top left one
+/// at `at`, of the scan `whole`, or `None` as for [`unlit_edges`]. The holder covers both long sides
+/// of every scan, so it is looked for in the whole scan, where a dense picture never reaches the
+/// edge, and only the part of it inside the crop is masked: a crop without it is left as it is. On
+/// the long sides the two strips may differ more in level than a camera's carrier.
+pub fn holder_edges(whole: &ImageF32, at: [u32; 2], size: [u32; 2]) -> Option<EdgeMask> {
+    let mask = search(whole, whole, [0, 0], |side| {
+        let long = match side {
+            Side::Left | Side::Right => whole.height > whole.width,
+            Side::Top | Side::Bottom => whole.width > whole.height,
+        };
+        if long {
+            HOLDER_PAIR_LEVEL
+        } else {
+            PAIR_LEVEL
+        }
+    })?;
+    mask.cut(at, size[0], size[1])
+}
+
+/// The search of [`unlit_edges`]; `pair_level` is how far apart in level the band of a side and
+/// the one across from it may be.
+fn search(
+    crop: &ImageF32,
+    whole: &ImageF32,
+    at: [u32; 2],
+    pair_level: impl Fn(Side) -> f32,
+) -> Option<EdgeMask> {
     let usable = |image: &ImageF32| image.channels == 3 && image.width > 0 && image.height > 0;
     if !usable(crop) || !usable(whole) {
         return None;
@@ -487,7 +547,6 @@ pub fn unlit_edges(crop: &ImageF32, whole: &ImageF32, at: [u32; 2]) -> Option<Ed
     let (width, height) = (crop.width as usize, crop.height as usize);
     let (left, top) = (at[0] as usize, at[1] as usize);
     let rect = [left, top, left + width, top + height];
-    let alike = |a: &Band, b: &Band| (a.level - b.level).abs() <= PAIR_LEVEL;
     let mut mask = EdgeMask {
         width,
         height,
@@ -497,12 +556,13 @@ pub fn unlit_edges(crop: &ImageF32, whole: &ImageF32, at: [u32; 2]) -> Option<Ed
     };
     for (side, band) in Side::ALL.into_iter().zip(&bands) {
         let Some(band) = band else { continue };
+        let alike = |other: &Band| (band.level - other.level).abs() <= pair_level(side);
         let across = Side::ALL
             .into_iter()
             .zip(&bands)
             .find_map(|(s, b)| b.as_ref().filter(|_| s == side.opposite()));
-        let vouched = across.is_some_and(|other| alike(band, other))
-            || find_band(&around, side.opposite()).is_some_and(|other| alike(band, &other));
+        let vouched = across.is_some_and(alike)
+            || find_band(&around, side.opposite()).is_some_and(|other| alike(&other));
         if !vouched || lit_beyond(whole, side, rect, cell, reference) {
             continue;
         }

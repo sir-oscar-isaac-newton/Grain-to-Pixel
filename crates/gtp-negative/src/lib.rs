@@ -22,4 +22,4 @@ pub use invert::{
     DEFAULT_LOW_PERCENTILE,
 };
 pub use normalize::{normalize, EPSILON};
-pub use unlit::{unlit_edges, EdgeMask};
+pub use unlit::{holder_edges, unlit_edges, EdgeMask};

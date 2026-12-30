@@ -7,8 +7,9 @@ use gtp_core::recipe::{Crop, Geometry, Invert};
 use gtp_core::{AppError, FilmFormat, FilmType, FrameKind, ImageF32, Look, Recipe, Roll};
 use gtp_negative::{
     auto_film_base_lit, auto_levels, auto_levels_combined, clear_edges, detect_camera_frame,
-    detect_frame_with, normalize, unlit_edges, BaseEstimate, EdgeMask, FrameDetection, FrameHint,
-    DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE, MIN_CONFIDENCE, REBATE_TOLERANCE,
+    detect_frame_with, holder_edges, normalize, unlit_edges, BaseEstimate, EdgeMask,
+    FrameDetection, FrameHint, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE, MIN_CONFIDENCE,
+    REBATE_TOLERANCE,
 };
 
 use gtp_edit::BalanceMethod;
@@ -239,10 +240,11 @@ fn find_frame(
 }
 
 /// What the automatic levels and balance of a frame leave out, if anything: the unlit carrier of a
-/// camera capture (ADR 0025), or the scanner light past the film at the sides of a scan (ADR 0028).
-/// A scan is searched only with a film base that can be relied on (`trusted_base`, the base in use
-/// when it was set by hand or measured with a confidence of at least [`FILM_BASE_MIN_CONFIDENCE`],
-/// else `None`), since that light is told from film by being brighter than the base and near white.
+/// camera capture (ADR 0025), or the film holder's strips down the long sides of a scan (ADR 0034)
+/// and the scanner light past the film at its sides (ADR 0028). That light is searched for only with
+/// a film base that can be relied on (`trusted_base`, the base in use when it was set by hand or
+/// measured with a confidence of at least [`FILM_BASE_MIN_CONFIDENCE`], else `None`), since it is
+/// told from film by being brighter than the base and near white.
 /// `cropped` is what `crop` cuts out of `whole`, both normalized by the film base in use.
 pub(crate) fn levels_mask(
     kind: FrameKind,
@@ -251,12 +253,14 @@ pub(crate) fn levels_mask(
     crop: &Crop,
     trusted_base: Option<[f32; 3]>,
 ) -> Option<EdgeMask> {
+    let [left, top, ..] = gtp_edit::crop_edges(whole.width, whole.height, crop);
+    let at = [left as u32, top as u32];
     match kind {
-        FrameKind::RgbTriplet => {
-            let [left, top, ..] = gtp_edit::crop_edges(whole.width, whole.height, crop);
-            unlit_edges(cropped, whole, [left as u32, top as u32])
-        }
-        FrameKind::ScanRgbIr => clear_edges(cropped, trusted_base?),
+        FrameKind::RgbTriplet => unlit_edges(cropped, whole, at),
+        FrameKind::ScanRgbIr => EdgeMask::joined(
+            holder_edges(whole, at, [cropped.width, cropped.height]),
+            trusted_base.and_then(|base| clear_edges(cropped, base)),
+        ),
     }
 }
 

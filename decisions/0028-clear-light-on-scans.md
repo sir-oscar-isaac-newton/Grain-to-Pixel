@@ -1,6 +1,6 @@
 # 0028. Clear scanner light is left out of a scan's automatic levels
 
-- Status: Accepted
+- Status: Accepted; amended by [0034](0034-holder-strips-out-of-scan-levels.md): the holder strips are left out too
 - Date: 2026-12-23
 
 ## Context

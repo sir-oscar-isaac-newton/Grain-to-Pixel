@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gtp_core::recipe::Invert;
 use gtp_core::testing::synthetic::{self, Params, Pattern};
 pub(crate) use gtp_core::testing::TempDir;
 use gtp_core::{Frame, FrameId, FrameKind, ImageF32, Recipe, RollId, SourceFile, SourceRole};
@@ -20,6 +21,16 @@ pub(crate) struct Fixture {
     pub(crate) service: Arc<DevelopService>,
     /// Last, so the folder goes after the library has closed its database.
     _temp: TempDir,
+}
+
+/// How far above the measured white point, in density, a scan's automatic white point is put
+/// (ADR 0034). Written out here, so a change of the app's value shows in the tests.
+pub(crate) const SCAN_MARGIN: f32 = 0.10;
+
+/// The automatic points a scan gets for the measured `levels`.
+pub(crate) fn with_scan_margin(mut levels: Invert) -> Invert {
+    levels.white = levels.white.map(|white| white + SCAN_MARGIN);
+    levels
 }
 
 /// The film base of [`sprocket_scan`].

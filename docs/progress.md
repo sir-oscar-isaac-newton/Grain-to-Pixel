@@ -1406,6 +1406,15 @@
       "number": 449,
       "title": "Spike: how Nikon Scan sets the points of a colour negative",
       "branch": "research/issue-449-nikon-scan-points",
+      "status": "completed",
+      "pr": 465,
+      "commit": "c4d5205"
+    },
+    {
+      "id": "P-47",
+      "number": 466,
+      "title": "Leave the holder strips out of a scan's automatic levels",
+      "branch": "feat/issue-466-holder-strips",
       "status": "in_progress",
       "pr": null,
       "commit": null

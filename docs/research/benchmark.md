@@ -347,7 +347,7 @@ All other runs and the speed benches equal the tables above within run-to-run no
 
 Decisions:
 
-1. ΔE2000 against another converter is a regression guard, not a quality target. It mostly measures a difference of look, and casts are dominated by lightness. The guards are the four rows above, and the number of compared frames must not drop (for LS-50 with the Frontier look the guard is 8 of 12 since [ADR 0027](../../decisions/0027-compared-frames-guard.md)). The quality gate is the author's blind side-by-side check. The reference set is private, so the guards cannot run in CI. They are a manual step before each release that touches the pipeline.
+1. ΔE2000 against another converter is a regression guard, not a quality target. It mostly measures a difference of look, and casts are dominated by lightness. The guards are the four rows above, and the number of compared frames must not drop (for LS-50 with the Frontier look the guard is 8 of 12 since [ADR 0027](../../decisions/0027-compared-frames-guard.md)). The two guards of the LS-50 scans were set again in P-47, see "After P-47". The quality gate is the author's blind side-by-side check. The reference set is private, so the guards cannot run in CI. They are a manual step before each release that touches the pipeline.
 2. The "at most 3 after manual tweaks" figure is dropped.
 3. The section 11 budget values stay unchanged, and the reference machine stays the 4-core/8 GB 2020-class laptop. The desktop numbers are recorded as measured. Still open before release: the run on the reference laptop, and the budgets not measured at all (cold start, idle memory, installer size, export encode and write, full-resolution dust removal, peak export memory, guided capture, colour switch, grid scrolling at 5,000 frames, search over 50,000 frames).
 
@@ -547,3 +547,20 @@ How far to trust it:
 - The limit for uneven cells was chosen after the first results and then frozen. On the 30, R5 fails at the tighter limit (5.5) and with none (7.5) too.
 - Red is clipped in the clear film of Gold 200 and close to it on others. The black points it moves are too few and move too little to change the outcome.
 - The new pairs are all C-41 from one scanner. The holder is left out by a fixed margin of the crop, not found.
+
+## After P-47
+
+Measured on 2026-12-30, on the machine of Q-03, with the four runs of "Why the limits moved". Scans now leave the strips of the film holder out of the automatic levels and colour balance, and their white points get a margin of 0.10 in density ([ADR 0034](../../decisions/0034-holder-strips-out-of-scan-levels.md)). "Before" is "After P-43".
+
+| Set and look | Before | After P-47 | Guard before | Guard now | Compared frames |
+|---|---|---|---|---|---|
+| Triplets, Frontier | 9.2 / 21.4 | 9.2 / 21.4 | <= 10 / <= 25 | unchanged | 15 of 15 |
+| Triplets, Neutral | 17.4 / 44.1 | 17.4 / 44.1 | <= 18 / <= 46 | unchanged | 15 of 15 |
+| LS-50, Neutral | 15.7 / 26.1 | **22.5 / 37.0** | <= 17 / <= 29 | <= 24 / <= 39 | 11 of 12 |
+| LS-50, Frontier | 22.9 / 48.3 | 15.9 / 27.2 | <= 24 / <= 50 | <= 17 / <= 29 | 12 of 12 (was 8) |
+
+- **Neutral no longer holds its old limit, so the owner approved new ones for the scans** (2026-12-30): Neutral is loosened, Frontier is tightened and now asks for all 12 frames. Both leave about the room the old ones had. The camera limits stay.
+- **Why Neutral moved.** Its picture is now 10 to 27 brighter in L* than Nikon Scan's. Neutral is linear, Nikon Scan has a tone curve, and the strips used to darken Neutral enough to hide the difference.
+- **Frontier, which has a tone curve, is the fairer comparison, and it is much closer.** All 12 frames now register, also the four that were too dark to be matched before.
+
+On 114 LS-50 scans (12 rolls, the 12 above among them) the strips are found on every one, on both long sides, and no picture is taken for a strip. The white points were compared with a cut read by eye, the same for all scans (28 px from the left and 34 px from the right of about 1060). They agree within 0.02 in density on 96. On these 18 they are lower, by at most 0.09: Ektacolor160 0002; Ektacolor400 0003; Vision3 250D, roll A 0006, 0011, 0013, 0017 and 0022, roll B 0048 and 0067; and, of the new pairs of R-08, Ektacolor160 0001, 0002, 0004 and 0005, Ektacolor400 0002, Ektar100 0005, Gold200 0002, and Ultramax400 0003 and 0005.

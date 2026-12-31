@@ -228,7 +228,7 @@ pub(super) fn store_merged(
         }
         warnings.extend(aperture_warning(&flat, picked));
     }
-    let (recipe, input, _) =
+    let (recipe, input) =
         analyse_for_import(library, roll, image, light, look, FrameKind::RgbTriplet)?;
     progress(4.0);
     ctx.check_cancelled()?;
@@ -1030,7 +1030,7 @@ mod tests {
             .unwrap()
             .color_balance
             .is_none());
-        assert!(result.warnings.is_empty() && result.rebalanced.is_empty());
+        assert!(result.warnings.is_empty());
         for id in &result.frames {
             assert_eq!(axes(&s, *id), [0.0; 3]);
         }

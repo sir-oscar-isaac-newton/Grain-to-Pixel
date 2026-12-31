@@ -38,16 +38,6 @@ pub struct Analysis {
     pub balance: Option<[f32; 3]>,
 }
 
-/// Writes the colour axes `[red_cyan, green_magenta, blue_yellow]` of a roll's balance into
-/// `recipe`, leaving its other colour settings as they are.
-pub fn apply_balance_axes(recipe: &mut Recipe, axes: [f32; 3]) {
-    [
-        recipe.color.red_cyan,
-        recipe.color.green_magenta,
-        recipe.color.blue_yellow,
-    ] = axes;
-}
-
 /// Analyzes a scan on a [`PREVIEW_EDGE`] proxy: film base (the roll's, or measured), frame
 /// detection (see `find_frame`), auto levels on the cropped frame normalized by the base used, then
 /// a render of the resulting recipe for the histogram.
@@ -111,6 +101,7 @@ pub fn analyze_with_levels(
 
 /// [`analyze_with_levels`] that also estimates the colour axes (automatic colour balance, P-22)
 /// from the inverted frame with `balance`. A frame the method cannot judge keeps the axes at 0.
+/// The app does not use it (P-48, ADR 0035): the benchmark tool measures the methods with it.
 pub fn analyze_with_balance(
     input: &PipelineInput,
     hint: Option<FrameHint>,
@@ -124,50 +115,26 @@ pub fn analyze_with_balance(
         look,
         percentiles,
         balance,
-        None,
         FilmType::ColorNegative,
     )
 }
 
-/// [`analyze_with_look`] whose automatic recipe carries the colour axes `axes` (a roll's stored
-/// balance, P-22) when given, so the histogram shows them; the axes are not estimated again.
-pub fn analyze_with_axes(
-    input: &PipelineInput,
-    hint: Option<FrameHint>,
-    look: Look,
-    axes: Option<[f32; 3]>,
-) -> Result<Analysis, AppError> {
-    let percentiles = LevelsPercentiles::DEFAULT;
-    let film_type = FilmType::ColorNegative;
-    analyze_inner(
-        input,
-        hint,
-        look,
-        percentiles,
-        BalanceMethod::Off,
-        axes,
-        film_type,
-    )
-}
-
-/// [`analyze_with_balance`] and [`analyze_with_axes`] for a frame of a roll of `film_type` (ADR
-/// 0017): `balance` estimates the colour axes and `axes` gives a roll's stored ones, as there.
+/// [`analyze_with_look`] for a frame of a roll of `film_type` (ADR 0017). The automatic recipe
+/// leaves the colour axes at 0.
 ///
-/// A colour roll is analyzed exactly as by those. For a black-and-white roll ([`FilmType::BwSilver`]
+/// A colour roll is analyzed exactly as by that. For a black-and-white roll ([`FilmType::BwSilver`]
 /// or [`FilmType::BwChromogenic`]) the automatic recipe carries the combined inversion (the weights
 /// and one pair of points from the combined density, see `gtp_negative::auto_levels_combined`) and
-/// `mono` on; the colour axes and the saturation stay at their defaults, `balance` and `axes` are
-/// not used, and the returned balance is `None`.
+/// `mono` on; the saturation stays at its default.
 pub fn analyze_for_film(
     input: &PipelineInput,
     hint: Option<FrameHint>,
     look: Look,
-    balance: BalanceMethod,
-    axes: Option<[f32; 3]>,
     film_type: FilmType,
 ) -> Result<Analysis, AppError> {
     let percentiles = LevelsPercentiles::DEFAULT;
-    analyze_inner(input, hint, look, percentiles, balance, axes, film_type)
+    let balance = BalanceMethod::Off;
+    analyze_inner(input, hint, look, percentiles, balance, film_type)
 }
 
 /// The film base the scan is normalized by for frame detection. Detection compares with fixed
@@ -265,8 +232,8 @@ pub(crate) fn levels_mask(
 }
 
 /// How far above the measured white point, in density, the automatic white point of a scan is put
-/// (ADR 0034). Without the film holder's strips the brightest parts of the picture end up at white,
-/// and the roll's colour balance pushes many of them past it; this leaves them room.
+/// (ADR 0034). Without the film holder's strips the brightest parts of the picture end up at white;
+/// this leaves them room.
 const SCAN_WHITE_MARGIN: f32 = 0.10;
 
 /// The automatic black and white points of `cropped`, a frame of the kind `kind`, without what
@@ -303,7 +270,6 @@ fn analyze_inner(
     look: Look,
     percentiles: LevelsPercentiles,
     balance: BalanceMethod,
-    axes: Option<[f32; 3]>,
     film_type: FilmType,
 ) -> Result<Analysis, AppError> {
     let black_and_white = film_type.is_black_and_white();
@@ -341,14 +307,11 @@ fn analyze_inner(
     auto_recipe.geometry.crop = frame.rect;
     auto_recipe.base.rgb = base.rgb;
     auto_recipe.invert = levels;
-    // A black-and-white frame has no colour balance: the axes stay neutral and nothing estimates
-    // them.
-    let mut found = axes.filter(|_| !black_and_white);
     auto_recipe.mono.enabled = black_and_white;
-    if let Some(axes) = found {
-        apply_balance_axes(&mut auto_recipe, axes);
-    }
-    if balance != BalanceMethod::Off && !black_and_white {
+    let mut found = None;
+    // Only `analyze_with_balance` asks for an estimate, and it is for colour film: a
+    // black-and-white frame has no colour balance (ADR 0017).
+    if balance != BalanceMethod::Off {
         let mut inverted = cropped.clone();
         gtp_negative::invert(&mut inverted, &auto_recipe.invert)?;
         // The inversion makes a number of every sample, so the masked ones are left out again.
@@ -790,34 +753,15 @@ mod tests {
         .unwrap()
     }
 
-    fn analyze_as(
-        s: &Synthetic,
-        film_type: FilmType,
-        balance: BalanceMethod,
-        axes: Option<[f32; 3]>,
-    ) -> Analysis {
-        analyze_for_film(
-            &input_of(s, None),
-            None,
-            Look::Neutral,
-            balance,
-            axes,
-            film_type,
-        )
-        .unwrap()
+    fn analyze_as(s: &Synthetic, film_type: FilmType) -> Analysis {
+        analyze_for_film(&input_of(s, None), None, Look::Neutral, film_type).unwrap()
     }
 
     #[test]
     fn a_black_and_white_roll_gets_the_combined_inversion_mono_and_neutral_colour() {
         let s = bw_scan();
         for film_type in [FilmType::BwSilver, FilmType::BwChromogenic] {
-            // The roll's colour balance and a method that would estimate one are both ignored.
-            let a = analyze_as(
-                &s,
-                film_type,
-                BalanceMethod::GreyWorld,
-                Some([20.0, -10.0, 5.0]),
-            );
+            let a = analyze_as(&s, film_type);
             let invert = a.auto_recipe.invert;
             let weights = invert.combine.expect("the combined inversion");
             assert!(
@@ -850,34 +794,17 @@ mod tests {
     #[test]
     fn a_colour_roll_is_analyzed_exactly_as_before() {
         let s = scan(600, 400, 40);
-        let before = analyze_with_axes(
-            &input_of(&s, None),
-            None,
-            Look::Neutral,
-            Some([5.0, 0.0, -5.0]),
-        )
-        .unwrap();
-        let now = analyze_as(
-            &s,
-            FilmType::ColorNegative,
-            BalanceMethod::Off,
-            Some([5.0, 0.0, -5.0]),
-        );
+        let before = analyze(&input_of(&s, None)).unwrap();
+        let now = analyze_as(&s, FilmType::ColorNegative);
         assert_eq!(now, before);
         assert_eq!(now.auto_recipe.invert.combine, None);
         assert!(!now.auto_recipe.mono.enabled);
-        let estimated = analyze_with_balance(
-            &input_of(&s, None),
-            None,
-            Look::Neutral,
-            LevelsPercentiles::DEFAULT,
-            BalanceMethod::GreyWorld,
-        )
-        .unwrap();
+        let color = now.auto_recipe.color;
         assert_eq!(
-            analyze_as(&s, FilmType::ColorNegative, BalanceMethod::GreyWorld, None),
-            estimated
+            [color.red_cyan, color.green_magenta, color.blue_yellow],
+            [0.0; 3]
         );
+        assert_eq!(now.balance, None);
     }
 
     /// The width of a test carrier, in pixels.
@@ -1111,15 +1038,7 @@ mod tests {
                 kind: FrameKind::ScanRgbIr,
             };
             for film_type in [FilmType::ColorNegative, FilmType::BwSilver] {
-                let a = analyze_for_film(
-                    &input,
-                    None,
-                    Look::Neutral,
-                    BalanceMethod::Off,
-                    None,
-                    film_type,
-                )
-                .unwrap();
+                let a = analyze_for_film(&input, None, Look::Neutral, film_type).unwrap();
                 assert_eq!(a.base.confidence, 0.0, "{value}");
                 assert!(a.base.rgb.iter().all(|v| v.is_finite() && *v > 0.0));
             }
@@ -1547,15 +1466,7 @@ mod tests {
         for sides in [LEFT_RIGHT, ALL_SIDES] {
             let c = carried(&s, sides, 0.0, Edge::default());
             let analyse = |input: &PipelineInput| {
-                analyze_for_film(
-                    input,
-                    None,
-                    Look::Neutral,
-                    BalanceMethod::Off,
-                    None,
-                    FilmType::BwSilver,
-                )
-                .unwrap()
+                analyze_for_film(input, None, Look::Neutral, FilmType::BwSilver).unwrap()
             };
             let a = analyse(&c.input);
             let want = auto_levels_combined(
@@ -1957,8 +1868,7 @@ mod tests {
         let strip = |_: usize, y: usize| y >= 192;
         let input = scan_with(300, 200, |x, y| strip(x, y).then_some(CLEAR));
         let combined = |input: &PipelineInput| {
-            let method = BalanceMethod::Off;
-            analyze_for_film(input, None, Look::Neutral, method, None, FilmType::BwSilver)
+            analyze_for_film(input, None, Look::Neutral, FilmType::BwSilver)
                 .unwrap()
                 .auto_recipe
                 .invert
@@ -2129,17 +2039,10 @@ mod tests {
     fn a_black_and_white_scan_gets_one_pair_of_points_from_its_picture_between_the_strips() {
         for portrait in [false, true] {
             let input = in_holder(portrait, [2.4, 2.4], false);
-            let got = analyze_for_film(
-                &input,
-                None,
-                Look::Neutral,
-                BalanceMethod::Off,
-                None,
-                FilmType::BwSilver,
-            )
-            .unwrap()
-            .auto_recipe
-            .invert;
+            let got = analyze_for_film(&input, None, Look::Neutral, FilmType::BwSilver)
+                .unwrap()
+                .auto_recipe
+                .invert;
             let want = auto_levels_combined(
                 &without(&input, on_holder(portrait)),
                 DEFAULT_LOW_PERCENTILE,

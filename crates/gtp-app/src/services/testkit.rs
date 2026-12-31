@@ -9,7 +9,7 @@ pub(crate) use gtp_core::testing::TempDir;
 use gtp_core::{Frame, FrameId, FrameKind, ImageF32, Recipe, RollId, SourceFile, SourceRole};
 use gtp_io::{from_f32_linear, write_tiff16, Compression};
 
-use crate::library_fs::originals_rel;
+use crate::library_fs::{originals_rel, thumb_rel};
 use crate::services::develop::DevelopService;
 use crate::services::library::Library;
 use crate::services::roll_frame::{roll_create, RollInput};
@@ -31,6 +31,33 @@ pub(crate) const SCAN_MARGIN: f32 = 0.10;
 pub(crate) fn with_scan_margin(mut levels: Invert) -> Invert {
     levels.white = levels.white.map(|white| white + SCAN_MARGIN);
     levels
+}
+
+/// A colour balance a library kept from before P-48: the app stores and applies none (ADR 0035).
+pub(crate) const STORED_BALANCE: [f32; 3] = [7.0, -3.0, 5.0];
+
+/// Puts [`STORED_BALANCE`] on `roll`, as an earlier version did.
+pub(crate) fn store_balance(library: &Library, roll: RollId) {
+    library
+        .write(|c| c.store_roll_color_balance(roll, STORED_BALANCE))
+        .unwrap();
+}
+
+/// The colour balance stored on `roll`.
+pub(crate) fn balance_of(library: &Library, roll: RollId) -> Option<[f32; 3]> {
+    library.read(|c| c.get_roll(roll)).unwrap().color_balance
+}
+
+/// The colour axes `[red_cyan, green_magenta, blue_yellow]` of `recipe`.
+pub(crate) fn axes_of(recipe: &Recipe) -> [f32; 3] {
+    let color = &recipe.color;
+    [color.red_cyan, color.green_magenta, color.blue_yellow]
+}
+
+/// The pixels of the stored thumbnail of `frame`.
+pub(crate) fn thumb_pixels(library: &Library, frame: FrameId) -> Vec<u8> {
+    let jpeg = std::fs::read(library.resolve(&thumb_rel(frame)).unwrap()).unwrap();
+    jpeg_decoder::Decoder::new(&jpeg[..]).decode().unwrap()
 }
 
 /// The film base of [`sprocket_scan`].

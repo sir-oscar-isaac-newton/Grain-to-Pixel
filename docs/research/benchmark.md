@@ -242,6 +242,8 @@ What the numbers say:
 
 ## Automatic colour balance (P-22)
 
+The app applied `roll_median` to scans until P-48 took it out (see "After P-48"); the tool keeps all four settings.
+
 Four settings of the report, one per estimator of [decision 0011](../../decisions/0011-colour-balance.md):
 
 ```text
@@ -250,7 +252,7 @@ benchmark report --manifest <file> --look neutral|frontier --balance off|grey_wo
 
 `off` is the report as before. `grey_world` and `near_neutral` correct each frame by itself;
 `roll_median` takes, per roll of the manifest, the median over its frames of their grey-world axes
-(`roll_balance`, the function the app uses) and writes it into every frame of the roll. All write
+(`roll_balance`) and writes it into every frame of the roll. All write
 the three colour axes of the automatic recipe. The manifests are the author's private ones:
 `samples/private/reference/manifest-flat.json` (the 15 triplets, flat field applied) and
 `manifest-ls50-all.json` (the LS-50 scans).
@@ -564,3 +566,39 @@ Measured on 2026-12-30, on the machine of Q-03, with the four runs of "Why the l
 - **Frontier, which has a tone curve, is the fairer comparison, and it is much closer.** All 12 frames now register, also the four that were too dark to be matched before.
 
 On 114 LS-50 scans (12 rolls, the 12 above among them) the strips are found on every one, on both long sides, and no picture is taken for a strip. The white points were compared with a cut read by eye, the same for all scans (28 px from the left and 34 px from the right of about 1060). They agree within 0.02 in density on 96. On these 18 they are lower, by at most 0.09: Ektacolor160 0002; Ektacolor400 0003; Vision3 250D, roll A 0006, 0011, 0013, 0017 and 0022, roll B 0048 and 0067; and, of the new pairs of R-08, Ektacolor160 0001, 0002, 0004 and 0005, Ektacolor400 0002, Ektar100 0005, Gold200 0002, and Ultramax400 0003 and 0005.
+
+## After P-48
+
+Measured on 2026-12-30, on the machine of Q-03, with the four runs of "Why the limits moved", but **from now on `--balance off` for the scans too**. The app no longer applies a colour balance to scans ([ADR 0035](../../decisions/0035-no-roll-balance.md)). "Before" is "After P-47".
+
+| Set and look | Before | After P-48 | Guard before | Guard now | Compared frames |
+|---|---|---|---|---|---|
+| Triplets, Frontier | 9.2 / 21.4 | 9.2 / 21.4 | <= 10 / <= 25 | unchanged | 15 of 15 |
+| Triplets, Neutral | 17.4 / 44.1 | 17.4 / 44.1 | <= 18 / <= 46 | unchanged | 15 of 15 |
+| LS-50, Neutral | 22.5 / 37.0 | 21.2 / 36.6 | <= 24 / <= 39 | <= 23 / <= 39 | 11 of 12 |
+| LS-50, Frontier | 15.9 / 27.2 | **11.7 / 25.2** | <= 17 / <= 29 | <= 13 / <= 27 | 12 of 12 |
+
+The owner approved the tighter limits (2026-12-30).
+
+On 114 LS-50 scans (Neutral look), the cast is the distance of the picture's mean a\* and b\* from Nikon Scan's, averaged over the roll. "Clipped" counts scans with a channel at 255 in more than 1 % of the picture. Both leave out a border of 5 %:
+
+| Roll | Scans | Cast, balance on | Cast, off | Clipped, on | Clipped, off |
+|---|---|---|---|---|---|
+| Ektacolor160 | 2 | 5.0 | **8.1** | 1 | 0 |
+| Ektacolor160, R-08 | 6 | 8.7 | **9.9** | 0 | 0 |
+| Ektacolor400 | 3 | 14.0 | 9.8 | 2 | 0 |
+| Ektacolor400, R-08 | 6 | 17.4 | 9.9 | 4 | 0 |
+| Ektar100 | 1 | 11.7 | 4.1 | 1 | 0 |
+| Ektar100, R-08 | 6 | 7.9 | 3.9 | 1 | 1 |
+| Gold200, R-08 | 6 | 23.4 | 3.5 | 6 | 2 |
+| Ultramax400, R-08 | 6 | 21.4 | 12.0 | 6 | 0 |
+| Vision3 250D | 4 | 14.1 | 5.3 | 3 | 0 |
+| Vision3 250D, roll A | 36 | 20.0 | 12.1 | 11 | 6 |
+| Vision3 250D, roll B | 36 | 14.0 | 7.8 | 26 | 3 |
+| Vision3 500T | 2 | 10.6 | 7.4 | 1 | 0 |
+| **All** | **114** | **16.1** | **9.1** | **62** | **12** |
+
+- **Worse in cast, 8 scans:** Ultramax400 0006 of R-08 (9.4 to 23.2); Ektacolor160 0002 (5.8 to 9.6) and 0001 (4.3 to 6.7); of the R-08 roll 0005 (6.6 to 9.6), 0004 (9.0 to 11.0), 0001 (14.6 to 16.0), 0002 (7.6 to 8.2) and 0003 (6.7 to 7.1).
+- **Worse in clipping and over 1 %, 10 scans** (share of the worst channel): Ektar100 0003 of R-08 (7.3 to 7.7 %); 250D roll A 0036 (2.2 to 5.3 %), 0010 (0.3 to 3.3 %), 0008 (0.7 to 2.0 %), 0005 (1.0 to 1.8 %), 0006 (1.5 to 1.8 %) and 0031 (0.9 to 1.4 %); roll B 0055 (1.1 to 2.8 %), 0052 (1.4 to 2.6 %) and 0041 (0.7 to 1.2 %). All ten have less cast than before.
+- The scans were measured again with the finished code: all 114 give the figures of "off" exactly.
+- A balance per frame gives a mean cast of 17.7, one per roll from near-neutral areas 15.6.

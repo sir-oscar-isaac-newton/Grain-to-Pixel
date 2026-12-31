@@ -1,6 +1,6 @@
 # 0011. One colour balance per roll of scanner frames, the median of their mid-tone estimates
 
-- Status: Accepted (the author approved the design, issue P-22 / GitHub #204)
+- Status: Superseded by [0035](0035-no-roll-balance.md): scans get no automatic colour balance (the author approved the design, issue P-22 / GitHub #204)
 - Date: 2026-11-05
 
 ## Context

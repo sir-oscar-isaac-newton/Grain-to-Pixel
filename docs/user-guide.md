@@ -177,6 +177,8 @@ The app measures the film base, the colour of clear film, at the edge of the pic
 
 If a frame from an earlier version is black, open it in Develop and press **Re-run auto levels**.
 
+Earlier versions also gave the scans of a roll one automatic colour balance. The app no longer does this, because the colours come out better without it. To bring an older scan in line, press **Re-run auto levels** on it: this also sets the three colour balance sliders to 0, unless you have moved them.
+
 ## Tungsten film in daylight
 
 Tungsten film such as Vision3 500T looks blue when it was shot in daylight without a filter. To correct it, take a frame of the same film that already looks neutral, and use **Apply settings** to copy its **Film base** and **Levels** to the blue frame. Then, in Develop, raise **Daylight correction** under **Levels**: 100 does what an 85C filter on the camera would have done. Copy the levels first, because automatic levels already hide part of the blue, and **Re-run auto levels** sets the slider back to 0.

@@ -2420,6 +2420,7 @@ export type Roll_Deserialize = {
 	 *  A colour balance an earlier version stored for the roll's scanner frames: the colour axes
 	 *  `[red_cyan, green_magenta, blue_yellow]` (P-22). Since P-48 nothing in the app writes or
 	 *  applies it (ADR 0035); a stored one stays in the library.
+	 *  The Develop view tells by it which frames still carry it, to clear it with new automatic levels.
 	 */
 	color_balance?: [(number | null), (number | null), (number | null)] | null,
 	/**  RFC 3339 timestamp. */
@@ -2476,6 +2477,7 @@ export type Roll_Serialize = {
 	 *  A colour balance an earlier version stored for the roll's scanner frames: the colour axes
 	 *  `[red_cyan, green_magenta, blue_yellow]` (P-22). Since P-48 nothing in the app writes or
 	 *  applies it (ADR 0035); a stored one stays in the library.
+	 *  The Develop view tells by it which frames still carry it, to clear it with new automatic levels.
 	 */
 	color_balance: [(number | null), (number | null), (number | null)] | null,
 	/**  RFC 3339 timestamp. */

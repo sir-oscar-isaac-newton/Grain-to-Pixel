@@ -1424,6 +1424,15 @@
       "number": 469,
       "title": "Leave the roll colour balance off for scans",
       "branch": "feat/issue-469-no-roll-balance",
+      "status": "completed",
+      "pr": 471,
+      "commit": "6631c30"
+    },
+    {
+      "id": "R-09",
+      "number": 455,
+      "title": "Spike: nkscan's dust cleaner compared with ours",
+      "branch": "research/issue-455-dust-cleaning",
       "status": "in_progress",
       "pr": null,
       "commit": null

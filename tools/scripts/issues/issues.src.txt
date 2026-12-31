@@ -3614,6 +3614,35 @@ MIGRATIONS: none; a negative writes no export_log row.
 TESTS: as in ac.
 NOTES: approved by the owner on 2026-12-26, with these choices: the values exactly as scanned, not brightened with a gamma; the infrared as a second file, not a fourth channel; camera captures included. The file carries no colour profile that would claim more than is known. Out of scope: viewing the negative in Develop, and any change to scanning.
 
+## P-47
+title: Leave the holder strips out of a scan's automatic levels
+milestone: M6
+type: feature
+size: M
+estimate: 1d
+deps: P-42, R-08
+adr: yes
+spec: specification section 4.2 (invert); rules/colour-pipeline.md; ADR 0025, ADR 0028, ADR 0033
+desc: Every LS-50 scan has the opaque strips of the film holder down both long sides. They are denser than the picture, so they set the automatic white point and the picture comes out dark and flat. Camera captures already leave the film carrier out of their levels; do the same for scans. This reverses the owner's choice in P-40.
+ac:
+- The automatic points and colour balance of a scan are measured without the holder strips; the crop, picture, histogram and export still show them
+- Clear scanner light is still left out (P-42), also when a scan has both
+- On the owner's scans, the white points match a manual cut of the strips to within 0.02 density; every scan where the strips are missed, or picture is taken for a strip, is listed
+- Brightness and highlight clipping are measured in the app's own render, before and after, with the Neutral and Frontier looks. No channel clips more than 1 % of the picture area, without the strips
+- If the pictures come out too bright, one fixed margin is added above the white point, the same for all scans; the owner picks it from pictures made by the app, and it can be zero
+- The owner compares before and after pictures from the app, privately, before the merge
+- A scan with no strips in its crop gets the same levels as before, bit for bit, unless a margin is chosen; its colour balance can still move with its roll
+- Camera captures do not change. Scans already imported change only when Auto levels is run again
+- The quality limits of the benchmark are run again; one that no longer holds is explained, and changed only with the owner's approval
+- Tests use artificial images: strips on both sides, with clear light, a dense sky at the edge, no strips, and black and white
+- An ADR that amends 0025 and 0028; the specification, the colour rules and docs/research/benchmark.md are updated
+tech:
+FILES: crates/gtp-app/src/pipeline/analyze.rs (levels_mask), crates/gtp-negative/src/unlit.rs and clear_light.rs (joining the two masks), tools/benchmark, docs/specification.md, rules/colour-pipeline.md, docs/research/benchmark.md, decisions.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-30, from R-08, with these choices: one fixed margin above the white point is allowed, and all scans are included, black and white too, since a strip is never picture. There is no real black-and-white scan among the samples, so that part is tested on artificial images only. The detection made for camera carriers (unlit_edges) came within 0.011 of a manual cut on the first 12 scans. In R-08 leaving out the strips took the median difference from Nikon Scan from 28.6 to 9.8, but with Nikon Scan's tone curve in the score; a rough check without it came out too bright, so the app's own render decides. The scans and renders stay local and are never committed. Out of scope: the crop, a colour matrix, a Nikon Scan curve, and balance per film stock.
+
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
 milestone: M6

@@ -349,6 +349,7 @@ mod tests {
     };
     use crate::services::import::import_tiffs;
     use crate::services::roll_frame::{roll_create, roll_update, RollInput};
+    use crate::services::testkit::with_scan_margin;
     use crate::services::thumbnails::ThumbnailService;
 
     const W: u32 = 200;
@@ -522,8 +523,9 @@ mod tests {
         )
     }
 
-    /// The width of the carrier down both sides of [`in_a_carrier`].
-    const CARRIER: u32 = 30;
+    /// The width of the carrier down both sides of [`in_a_carrier`]: narrow enough to pass for a
+    /// scanner's holder too.
+    const CARRIER: u32 = 14;
 
     /// One triplet of a negative with an opaque film carrier down both sides, which lets a little
     /// light through. The top and bottom of the rebate stay in view.
@@ -640,7 +642,7 @@ mod tests {
     }
 
     #[test]
-    fn every_service_leaves_the_carrier_out_of_a_triplet_and_not_out_of_a_scan() {
+    fn every_service_leaves_the_carrier_out_of_a_triplet_and_of_a_scan() {
         let s = in_a_carrier("carrier");
         let id = run(&s, &s.files).unwrap().frames[0];
         let stored = |id| s.lib().read(|c| c.load_recipe(id)).unwrap();
@@ -685,7 +687,8 @@ mod tests {
             assert_of_the_film(&s, id, &fitted, context);
         }
 
-        // The very same picture from a scanner keeps the carrier, which sets its white points.
+        // The very same picture from a scanner loses the carrier as its holder's strips, and its
+        // white points get the margin.
         set_film_type(&s, FilmType::ColorNegative);
         let sources = s.lib().read(|c| c.sources_of(id)).unwrap();
         let merged = read_scan(s.lib(), &sources, None).unwrap();
@@ -704,10 +707,35 @@ mod tests {
             ),
         ] {
             let film = film_only(&s, scan, &recipe);
+            let want = with_scan_margin(film);
+            for c in 0..3 {
+                assert!(
+                    (recipe.invert.white[c] - want.white[c]).abs() <= 0.02,
+                    "{context}: {:?}, film {film:?}",
+                    recipe.invert
+                );
+            }
+            // With the whole crop, the carrier would set the white points.
+            let mut whole = read_scan(
+                s.lib(),
+                &s.lib().read(|c| c.sources_of(scan)).unwrap(),
+                None,
+            )
+            .unwrap();
+            gtp_negative::normalize(&mut whole, recipe.base.rgb).unwrap();
+            let geometry = Geometry {
+                crop: recipe.geometry.crop,
+                ..Geometry::default()
+            };
+            let counted = gtp_negative::auto_levels(
+                &gtp_edit::apply_geometry(&whole, &geometry).unwrap(),
+                gtp_negative::DEFAULT_LOW_PERCENTILE,
+                gtp_negative::DEFAULT_HIGH_PERCENTILE,
+            )
+            .unwrap();
             assert!(
-                recipe.invert.white[0] > film.white[0] + 0.5,
-                "{context}: {:?}, film {film:?}",
-                recipe.invert
+                counted.white[0] > film.white[0] + 0.5,
+                "{context}: {counted:?}, film {film:?}"
             );
         }
     }

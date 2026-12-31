@@ -60,7 +60,7 @@ pub(crate) fn adapt(
     let trusted_base = base_trusted.then_some(next.base.rgb);
     let mask = levels_mask(input.kind, &frame, &whole, &crop, trusted_base);
     let percentiles = LevelsPercentiles::DEFAULT;
-    next.invert = frame_levels(&frame, mask.as_ref(), film_type, percentiles)?;
+    next.invert = frame_levels(input.kind, &frame, mask.as_ref(), film_type, percentiles)?;
     next.mono.enabled = film_type.is_black_and_white();
     Ok(Some(next.clamped()))
 }
@@ -114,7 +114,7 @@ mod tests {
     use super::*;
     use crate::library_fs::originals_rel;
     use crate::services::roll_frame::{roll_set_film_base, roll_update, RollInput};
-    use crate::services::testkit::Fixture;
+    use crate::services::testkit::{with_scan_margin, Fixture};
 
     /// A black-and-white picture (the same wedge in every channel) with noise.
     fn params() -> Params {
@@ -306,7 +306,8 @@ mod tests {
     #[test]
     fn a_camera_captures_levels_are_found_without_its_carrier_in_both_directions() {
         let (camera, film) = in_carrier(FrameKind::RgbTriplet);
-        let (scanner, _) = in_carrier(FrameKind::ScanRgbIr);
+        let mut whole = (*camera.rgb).clone();
+        normalize(&mut whole, camera.film_base.unwrap()).unwrap();
         // No crop, so the carrier is in the frame the recipe is fitted on.
         let colour = Recipe::default();
         let mut combined = Recipe::default();
@@ -321,21 +322,77 @@ mod tests {
                 auto_levels
             };
             let want = measure(&film, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap();
-            let fitted = |input| adapt(&saved, film_type, input).unwrap().unwrap().invert;
-            let (got, scanned) = (fitted(&camera), fitted(&scanner));
+            let got = adapt(&saved, film_type, &camera).unwrap().unwrap().invert;
+            let counted = measure(&whole, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap();
             for c in 0..3 {
                 assert!(
                     (got.black[c] - want.black[c]).abs() <= 0.05
                         && (got.white[c] - want.white[c]).abs() <= 0.05,
                     "{film_type:?}: {got:?} vs {want:?}"
                 );
-                // A scan is measured as it is, carrier and all.
+                // With the whole frame, the carrier would set the white point.
                 assert!(
-                    scanned.white[c] > want.white[c] + 0.3,
-                    "{film_type:?}: {scanned:?}"
+                    counted.white[c] > want.white[c] + 0.3,
+                    "{film_type:?}: {counted:?}"
                 );
             }
             assert_eq!(got.combine.is_some(), film_type.is_black_and_white());
+        }
+    }
+
+    /// A scan of the [`in_carrier`] film with the holder's strips, 30 pixels deep, down both of
+    /// its long sides, the top and the bottom; and the film alone, normalized.
+    fn between_strips() -> (PipelineInput, ImageF32) {
+        let (across, film) = in_carrier(FrameKind::ScanRgbIr);
+        let (w, h) = (film.width as usize, film.height as usize);
+        let base = across.film_base.unwrap();
+        let strip = base.map(|b| b * 0.0003).repeat(w * 30);
+        let carried = w + 100;
+        let mut data = strip.clone();
+        for row in across.rgb.data.chunks_exact(carried * 3) {
+            data.extend_from_slice(&row[50 * 3..(50 + w) * 3]);
+        }
+        data.extend_from_slice(&strip);
+        let image = ImageF32::new(w as u32, h as u32 + 60, 3, data).unwrap();
+        let input = PipelineInput {
+            rgb: std::sync::Arc::new(image),
+            ..across
+        };
+        (input, film)
+    }
+
+    #[test]
+    fn a_fitted_scan_leaves_the_holder_strips_out_and_adds_the_margin_in_both_directions() {
+        let (long, film) = between_strips();
+        // The same film with its strips down the short sides, and the capture of it.
+        let (short, _) = in_carrier(FrameKind::ScanRgbIr);
+        let (camera, _) = in_carrier(FrameKind::RgbTriplet);
+        let colour = Recipe::default();
+        let mut combined = Recipe::default();
+        combined.invert.combine = Some([0.2, 0.5, 0.3]);
+        for (saved, film_type) in [
+            (colour, FilmType::BwSilver),
+            (combined, FilmType::ColorNegative),
+        ] {
+            let measure = if film_type.is_black_and_white() {
+                auto_levels_combined
+            } else {
+                auto_levels
+            };
+            let want = with_scan_margin(
+                measure(&film, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap(),
+            );
+            let fitted = |input| adapt(&saved, film_type, input).unwrap().unwrap().invert;
+            let got = fitted(&long);
+            for c in 0..3 {
+                assert!(
+                    (got.black[c] - want.black[c]).abs() <= 0.02
+                        && (got.white[c] - want.white[c]).abs() <= 0.02,
+                    "{film_type:?}: {got:?} vs {want:?}"
+                );
+            }
+            // Bit for bit the capture's points, plus the margin.
+            assert_eq!(fitted(&short), with_scan_margin(fitted(&camera)));
         }
     }
 
@@ -412,7 +469,7 @@ mod tests {
         let fitted = adapt(&Recipe::default(), FilmType::BwSilver, &dark_base)
             .unwrap()
             .unwrap();
-        assert_eq!(fitted.invert, want.unwrap());
+        assert_eq!(fitted.invert, with_scan_margin(want.unwrap()));
     }
 
     #[test]

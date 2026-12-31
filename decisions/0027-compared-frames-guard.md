@@ -1,6 +1,6 @@
 # 0027. Eight compared frames for LS-50 scans with the Frontier look
 
-- Status: Accepted
+- Status: Superseded by [0034](0034-holder-strips-out-of-scan-levels.md), which sets the guards of the LS-50 scans again
 - Date: 2026-12-22
 
 ## Context

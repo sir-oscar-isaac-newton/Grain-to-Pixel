@@ -7,8 +7,9 @@ use gtp_core::recipe::{Crop, Geometry, Invert};
 use gtp_core::{AppError, FilmFormat, FilmType, FrameKind, ImageF32, Look, Recipe, Roll};
 use gtp_negative::{
     auto_film_base_lit, auto_levels, auto_levels_combined, clear_edges, detect_camera_frame,
-    detect_frame_with, normalize, unlit_edges, BaseEstimate, EdgeMask, FrameDetection, FrameHint,
-    DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE, MIN_CONFIDENCE, REBATE_TOLERANCE,
+    detect_frame_with, holder_edges, normalize, unlit_edges, BaseEstimate, EdgeMask,
+    FrameDetection, FrameHint, DEFAULT_HIGH_PERCENTILE, DEFAULT_LOW_PERCENTILE, MIN_CONFIDENCE,
+    REBATE_TOLERANCE,
 };
 
 use gtp_edit::BalanceMethod;
@@ -239,10 +240,11 @@ fn find_frame(
 }
 
 /// What the automatic levels and balance of a frame leave out, if anything: the unlit carrier of a
-/// camera capture (ADR 0025), or the scanner light past the film at the sides of a scan (ADR 0028).
-/// A scan is searched only with a film base that can be relied on (`trusted_base`, the base in use
-/// when it was set by hand or measured with a confidence of at least [`FILM_BASE_MIN_CONFIDENCE`],
-/// else `None`), since that light is told from film by being brighter than the base and near white.
+/// camera capture (ADR 0025), or the film holder's strips down the long sides of a scan (ADR 0034)
+/// and the scanner light past the film at its sides (ADR 0028). That light is searched for only with
+/// a film base that can be relied on (`trusted_base`, the base in use when it was set by hand or
+/// measured with a confidence of at least [`FILM_BASE_MIN_CONFIDENCE`], else `None`), since it is
+/// told from film by being brighter than the base and near white.
 /// `cropped` is what `crop` cuts out of `whole`, both normalized by the film base in use.
 pub(crate) fn levels_mask(
     kind: FrameKind,
@@ -251,18 +253,27 @@ pub(crate) fn levels_mask(
     crop: &Crop,
     trusted_base: Option<[f32; 3]>,
 ) -> Option<EdgeMask> {
+    let [left, top, ..] = gtp_edit::crop_edges(whole.width, whole.height, crop);
+    let at = [left as u32, top as u32];
     match kind {
-        FrameKind::RgbTriplet => {
-            let [left, top, ..] = gtp_edit::crop_edges(whole.width, whole.height, crop);
-            unlit_edges(cropped, whole, [left as u32, top as u32])
-        }
-        FrameKind::ScanRgbIr => clear_edges(cropped, trusted_base?),
+        FrameKind::RgbTriplet => unlit_edges(cropped, whole, at),
+        FrameKind::ScanRgbIr => EdgeMask::joined(
+            holder_edges(whole, at, [cropped.width, cropped.height]),
+            trusted_base.and_then(|base| clear_edges(cropped, base)),
+        ),
     }
 }
 
-/// The automatic black and white points of `cropped` without what `mask` covers: per channel, or
-/// from the combined density for a black-and-white film.
+/// How far above the measured white point, in density, the automatic white point of a scan is put
+/// (ADR 0034). Without the film holder's strips the brightest parts of the picture end up at white,
+/// and the roll's colour balance pushes many of them past it; this leaves them room.
+const SCAN_WHITE_MARGIN: f32 = 0.10;
+
+/// The automatic black and white points of `cropped`, a frame of the kind `kind`, without what
+/// `mask` covers: per channel, or from the combined density for a black-and-white film. The white
+/// points of a scan get [`SCAN_WHITE_MARGIN`] on top, whether or not anything was left out.
 pub(crate) fn frame_levels(
+    kind: FrameKind,
     cropped: &ImageF32,
     mask: Option<&EdgeMask>,
     film_type: FilmType,
@@ -279,7 +290,11 @@ pub(crate) fn frame_levels(
     } else {
         auto_levels
     };
-    measure(frame, percentiles.low, percentiles.high)
+    let mut levels = measure(frame, percentiles.low, percentiles.high)?;
+    if kind == FrameKind::ScanRgbIr {
+        levels.white = levels.white.map(|white| white + SCAN_WHITE_MARGIN);
+    }
+    Ok(levels)
 }
 
 fn analyze_inner(
@@ -320,7 +335,7 @@ fn analyze_inner(
     };
     let trusted_base = base_trusted.then_some(base.rgb);
     let mask = levels_mask(input.kind, &cropped, &normalized, &frame.rect, trusted_base);
-    let levels = frame_levels(&cropped, mask.as_ref(), film_type, percentiles)?;
+    let levels = frame_levels(input.kind, &cropped, mask.as_ref(), film_type, percentiles)?;
 
     let mut auto_recipe = Recipe::default();
     auto_recipe.geometry.crop = frame.rect;
@@ -383,7 +398,9 @@ mod tests {
     use gtp_core::ErrorCode;
 
     use super::*;
-    use crate::services::testkit::{sprocket_scan, SPROCKET_PICTURE};
+    use crate::services::testkit::{
+        sprocket_scan, with_scan_margin, SCAN_MARGIN, SPROCKET_PICTURE,
+    };
 
     fn scan(width: u32, height: u32, rebate: u32) -> Synthetic {
         synthetic::negative(
@@ -732,7 +749,7 @@ mod tests {
                 "black {c}"
             );
             assert!(
-                (a.auto_recipe.invert.white[c] - s.truth.white[c]).abs() < 0.02,
+                (a.auto_recipe.invert.white[c] - (s.truth.white[c] + SCAN_MARGIN)).abs() < 0.02,
                 "white {c}"
             );
         }
@@ -1375,9 +1392,9 @@ mod tests {
             let a = analyze(&c.input).unwrap();
             let off = apart(&a.auto_recipe.invert, &film_levels(&c, &a));
             assert!(off <= 0.05, "{edge:?}: {off}");
-            let scanned = analyze(&as_scan(&c.input)).unwrap();
+            let whole = levels_of(&levels_crop(&c.input, &a));
             assert!(
-                apart(&scanned.auto_recipe.invert, &film_levels(&c, &scanned)) > 0.3,
+                apart(&whole, &film_levels(&c, &a)) > 0.3,
                 "{edge:?}: the carrier would set the levels"
             );
         }
@@ -1438,8 +1455,18 @@ mod tests {
         }
     }
 
+    /// What [`analyze`] of `input` read as a scan should find when it leaves out what the capture's
+    /// `camera` analysis leaves out: the same but for the margin, which the histogram follows.
+    fn as_scanned(input: &PipelineInput, camera: &Analysis) -> Analysis {
+        let mut want = camera.clone();
+        want.auto_recipe.invert = with_scan_margin(want.auto_recipe.invert);
+        let preview = rendered(&as_scan(input), &want);
+        want.histogram = histogram(&to_rgba8_srgb(&preview).unwrap());
+        want
+    }
+
     #[test]
-    fn a_capture_without_a_carrier_is_analyzed_bit_for_bit_as_a_scan() {
+    fn a_capture_without_a_carrier_is_analyzed_as_a_scan_but_for_the_margin() {
         let hint = FrameHint {
             aspect: 4.0 / 3.0,
             size: None,
@@ -1461,13 +1488,14 @@ mod tests {
             for hint in [None, Some(hint)] {
                 let camera = analyze_with(&input, hint).unwrap();
                 let scanned = analyze_with(&as_scan(&input), hint).unwrap();
-                assert_eq!(camera, scanned, "picture {n}, hint {}", hint.is_some());
+                let want = as_scanned(&input, &camera);
+                assert_eq!(scanned, want, "picture {n}, hint {}", hint.is_some());
             }
         }
     }
 
     #[test]
-    fn a_scan_with_dark_holder_strips_keeps_the_levels_of_the_whole_crop() {
+    fn a_scan_with_dark_holder_strips_gets_the_levels_of_its_picture() {
         // The LS-50 holder: an unlit strip down both long sides of the scan.
         let s = picture(Pattern::Blobs, 0);
         let mut image = s.image.clone();
@@ -1481,20 +1509,25 @@ mod tests {
             ..input_of(&s, None)
         };
         let a = analyze(&input).unwrap();
-        let today = auto_levels(
-            &levels_crop(&input, &a),
-            DEFAULT_LOW_PERCENTILE,
-            DEFAULT_HIGH_PERCENTILE,
-        )
-        .unwrap();
-        assert_eq!(a.auto_recipe.invert, today);
-        // The same strips on a camera capture would be left out, so the test can tell.
+        let r = a.frame.rect;
+        assert!(r.y == 0.0 && r.h == 1.0, "the crop keeps the strips: {r:?}");
+        // The strips with the margin the mask takes in.
+        let film = without(&input, |_, y| !(15..h - 15).contains(&y));
+        let picture = levels_of(&crop_of(&film, &a));
+        assert_close(&a.auto_recipe.invert, &with_scan_margin(picture), "strips");
+        // The whole crop would give other points, so the test can tell.
+        assert!(apart(&levels_of(&levels_crop(&input, &a)), &picture) > 0.2);
+        // Bit for bit what a camera capture, which leaves the same strips out, gets.
         let camera = analyze(&PipelineInput {
             kind: FrameKind::RgbTriplet,
             ..input.clone()
         })
         .unwrap();
-        assert!(apart(&camera.auto_recipe.invert, &today) > 0.2);
+        assert_eq!(a.frame.rect, camera.frame.rect);
+        assert_eq!(
+            a.auto_recipe.invert,
+            with_scan_margin(camera.auto_recipe.invert)
+        );
     }
 
     #[test]
@@ -1504,7 +1537,8 @@ mod tests {
         // rebate between.
         let c = carried(&bw_scan(), LEFT_RIGHT, 0.01, Edge::default());
         let camera = analyze(&c.input).unwrap();
-        assert_eq!(camera, analyze(&as_scan(&c.input)).unwrap());
+        let scanned = analyze(&as_scan(&c.input)).unwrap();
+        assert_eq!(scanned, as_scanned(&c.input, &camera));
     }
 
     #[test]
@@ -1539,9 +1573,14 @@ mod tests {
                     "{sides:?}: {weights:?} vs {wanted:?}"
                 );
             }
-            // Read as a scan, the carrier sets the white point.
-            let scanned = analyse(&as_scan(&c.input));
-            assert!(apart(&scanned.auto_recipe.invert, &want) > 0.3);
+            // With the whole crop, the carrier would set the white point.
+            let whole = auto_levels_combined(
+                &levels_crop(&c.input, &a),
+                DEFAULT_LOW_PERCENTILE,
+                DEFAULT_HIGH_PERCENTILE,
+            )
+            .unwrap();
+            assert!(apart(&whole, &want) > 0.3);
         }
     }
 
@@ -1632,7 +1671,7 @@ mod tests {
         }
     }
 
-    /// The same scan with a base that is only a guess: measured as every scan was before.
+    /// The same scan with a base that is only a guess: no clear light is searched for.
     fn guessed(input: &PipelineInput) -> PipelineInput {
         PipelineInput {
             film_base_trusted: false,
@@ -1667,8 +1706,8 @@ mod tests {
         }
     }
 
-    /// The levels of `input` are those without the pixels `drop` names, and would not be with a
-    /// guessed base.
+    /// The levels of the scan `input` are those without the pixels `drop` names, plus the margin,
+    /// and would not be with a guessed base.
     fn assert_left_out(
         input: &PipelineInput,
         drop: impl Fn(usize, usize) -> bool,
@@ -1678,7 +1717,7 @@ mod tests {
         assert_eq!(a.frame.rect, Crop::default(), "{context}");
         assert_close(
             &a.auto_recipe.invert,
-            &levels_of(&without(input, drop)),
+            &with_scan_margin(levels_of(&without(input, drop))),
             context,
         );
         let before = analyze(&guessed(input)).unwrap().auto_recipe.invert;
@@ -1689,12 +1728,16 @@ mod tests {
         a
     }
 
-    /// The levels of `input` are those of the whole scan, bit for bit.
+    /// The levels of `input` are those of the whole frame, bit for bit, a scan's with the margin.
     fn assert_counted(input: &PipelineInput, context: &str) {
         let a = analyze(input).unwrap();
         assert_eq!(a.frame.rect, Crop::default(), "{context}");
         let whole = levels_of(&without(input, |_, _| false));
-        assert_eq!(a.auto_recipe.invert, whole, "{context}");
+        let want = match input.kind {
+            FrameKind::ScanRgbIr => with_scan_margin(whole),
+            FrameKind::RgbTriplet => whole,
+        };
+        assert_eq!(a.auto_recipe.invert, want, "{context}");
     }
 
     #[test]
@@ -1730,13 +1773,14 @@ mod tests {
         let a = analyze(&input).unwrap();
         assert_eq!(a.frame.rect, Crop::default());
         let a = a.auto_recipe.invert;
-        assert_close(&a, &levels_of(&without(&input, strip)), "blue only");
+        let film = with_scan_margin(levels_of(&without(&input, strip)));
+        assert_close(&a, &film, "blue only");
         let whole = levels_of(&without(&input, |_, _| false));
         assert!(whole.black[2] < a.black[2] - 0.1, "{whole:?}");
     }
 
     #[test]
-    fn the_dark_holder_strips_beside_a_clear_strip_still_count() {
+    fn the_dark_holder_strips_are_left_out_together_with_a_clear_strip() {
         let holder = |x: usize| !(8..292).contains(&x);
         let strip = move |x: usize, y: usize| !holder(x) && y >= 192;
         let input = scan_with(300, 200, |x, y| {
@@ -1746,16 +1790,18 @@ mod tests {
                 strip(x, y).then_some(CLEAR)
             }
         });
-        let a = assert_left_out(&input, strip, "holder");
+        let both = |x: usize, y: usize| holder(x) || strip(x, y);
+        let a = assert_left_out(&input, both, "holder");
+        // With the holder's strips counted the white point would be theirs, near 2.4.
         assert!(
-            a.auto_recipe.invert.white[0] > 2.3,
+            a.auto_recipe.invert.white[0] < 1.7,
             "{:?}",
             a.auto_recipe.invert
         );
     }
 
     #[test]
-    fn a_scan_without_a_strip_is_measured_bit_for_bit_as_before() {
+    fn a_scan_without_a_strip_is_measured_bit_for_bit_from_all_of_it() {
         let input = scan_with(300, 200, |_, _| None);
         let with = |input: &PipelineInput| {
             let grey_world = BalanceMethod::GreyWorld;
@@ -1806,8 +1852,8 @@ mod tests {
                 let mask = levels_mask(kind, &frame, &frame, &Crop::default(), Some(base));
                 let film = FilmType::ColorNegative;
                 let percentiles = LevelsPercentiles::DEFAULT;
-                let got = frame_levels(&frame, mask.as_ref(), film, percentiles).unwrap();
-                assert_eq!(got, whole, "{context}");
+                let got = frame_levels(kind, &frame, mask.as_ref(), film, percentiles).unwrap();
+                assert_eq!(got, with_scan_margin(whole), "{context}");
             }
         }
         // The same through the analysis, with 30 % at the top, which the detection keeps.
@@ -1853,7 +1899,7 @@ mod tests {
         let mut frame = (*guess.rgb).clone();
         normalize(&mut frame, a.base.rgb).unwrap();
         let whole = levels_of(&crop_of(&frame, &a));
-        assert_eq!(a.auto_recipe.invert, whole);
+        assert_eq!(a.auto_recipe.invert, with_scan_margin(whole));
         assert!(whole.black[2] < -0.15, "{whole:?}");
 
         // Rebate on three sides, the light right after the picture: the measured base is good.
@@ -1922,7 +1968,7 @@ mod tests {
         let film = without(&input, strip);
         let want =
             auto_levels_combined(&film, DEFAULT_LOW_PERCENTILE, DEFAULT_HIGH_PERCENTILE).unwrap();
-        assert_close(&got, &want, "black and white");
+        assert_close(&got, &with_scan_margin(want), "black and white");
         assert!(combined(&guessed(&input)).black[0] < got.black[0] - 0.1);
     }
 
@@ -1937,6 +1983,263 @@ mod tests {
         assert!(preview.data[199 * 300 * 3..].iter().all(|v| *v == 0.0));
         assert_eq!(a.histogram.red.iter().sum::<u32>(), 300 * 200);
         assert!(a.histogram.red[0] >= 300 * 8, "{}", a.histogram.red[0]);
+    }
+
+    /// A 300 x 200 scan, or 200 x 300 when `portrait`, with a strip of the holder 8 pixels deep
+    /// down both long sides, at the densities `strips`. Between them 12-pixel patches of densities
+    /// 0.2 to 0.92, and clear light in the last 8 pixels before one short side when `light`.
+    fn in_holder(portrait: bool, strips: [f32; 2], light: bool) -> PipelineInput {
+        let (width, height) = if portrait { (200, 300) } else { (300, 200) };
+        scan_with(width, height, |x, y| {
+            let (along, across) = if portrait { (y, x) } else { (x, y) };
+            let density = if across < 8 {
+                strips[0]
+            } else if across >= 192 {
+                strips[1]
+            } else if light && along >= 292 {
+                return Some(CLEAR);
+            } else {
+                0.2 + 0.08 * ((x / 12 * 7 + y / 12 * 3) % 10) as f32
+            };
+            Some([10f32.powf(-density); 3])
+        })
+    }
+
+    /// Whether a pixel of an [`in_holder`] scan is on a strip of the holder.
+    fn on_holder(portrait: bool) -> impl Fn(usize, usize) -> bool {
+        move |x, y| !(8..192).contains(&if portrait { x } else { y })
+    }
+
+    #[test]
+    fn the_holder_strips_down_the_long_sides_are_left_out_and_the_margin_added() {
+        for portrait in [false, true] {
+            let input = in_holder(portrait, [2.4, 2.4], false);
+            let holder = on_holder(portrait);
+            let picture = levels_of(&without(&input, &holder));
+            let whole = levels_of(&without(&input, |_, _| false));
+            assert!(whole.white[0] > picture.white[0] + 1.0, "{whole:?}");
+            // The holder is found whether or not the base can be relied on.
+            for input in [input.clone(), guessed(&input)] {
+                let a = analyze(&input).unwrap();
+                assert_eq!(a.frame.rect, Crop::default(), "portrait {portrait}");
+                assert_close(
+                    &a.auto_recipe.invert,
+                    &with_scan_margin(picture),
+                    &format!("portrait {portrait}"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_guessed_base_leaves_the_holder_out_but_not_the_clear_light() {
+        for portrait in [false, true] {
+            let input = in_holder(portrait, [2.4, 2.4], true);
+            let holder = on_holder(portrait);
+            let light = |x: usize, y: usize| !holder(x, y) && (if portrait { y } else { x }) >= 292;
+            let both = |x: usize, y: usize| holder(x, y) || light(x, y);
+            for (input, want) in [
+                (input.clone(), levels_of(&without(&input, both))),
+                (guessed(&input), levels_of(&without(&input, &holder))),
+            ] {
+                let a = analyze(&input).unwrap();
+                assert_eq!(a.frame.rect, Crop::default(), "portrait {portrait}");
+                assert_close(
+                    &a.auto_recipe.invert,
+                    &with_scan_margin(want),
+                    &format!("portrait {portrait}, trusted {}", input.film_base_trusted),
+                );
+            }
+            // The two differ, so the light is what the trusted base takes out.
+            let trusted = levels_of(&without(&input, both));
+            let counted = levels_of(&without(&input, &holder));
+            assert!(counted.black[1] < trusted.black[1] - 0.1, "{counted:?}");
+        }
+    }
+
+    #[test]
+    fn holder_strips_about_half_a_density_apart_are_found_and_further_apart_not() {
+        for portrait in [false, true] {
+            let near = in_holder(portrait, [2.4, 1.9], false);
+            let picture = levels_of(&without(&near, on_holder(portrait)));
+            let got = analyze(&near).unwrap().auto_recipe.invert;
+            assert_close(
+                &got,
+                &with_scan_margin(picture),
+                &format!("portrait {portrait}"),
+            );
+            // Not one holder: both strips count.
+            let far = in_holder(portrait, [2.4, 1.6], false);
+            assert_counted(&far, &format!("portrait {portrait}"));
+        }
+    }
+
+    /// The points of a scan for `crop` of `input`, and its mask, as the fitting of a saved recipe
+    /// finds them; the second image is the crop.
+    fn cropped_points(input: &PipelineInput, crop: Crop) -> (Option<EdgeMask>, ImageF32, Invert) {
+        let whole = without(input, |_, _| false);
+        let geometry = Geometry {
+            crop,
+            ..Geometry::default()
+        };
+        let cropped = gtp_edit::apply_geometry(&whole, &geometry).unwrap();
+        let kind = input.kind;
+        let mask = levels_mask(kind, &cropped, &whole, &crop, input.film_base);
+        let film = FilmType::ColorNegative;
+        let percentiles = LevelsPercentiles::DEFAULT;
+        let points = frame_levels(kind, &cropped, mask.as_ref(), film, percentiles).unwrap();
+        (mask, cropped, points)
+    }
+
+    #[test]
+    fn a_dense_sky_beside_the_holder_is_picture_with_and_without_the_strips_in_the_crop() {
+        for sky in [1.2, 1.7, 1.85, 2.0, 2.1] {
+            // The sky runs along one long side of the picture, right up to the holder.
+            let input = scan_with(300, 200, |x, y| {
+                if !(8..192).contains(&y) {
+                    Some(HOLDER)
+                } else {
+                    let density = if y < 60 {
+                        sky
+                    } else {
+                        0.2 + 0.08 * ((x / 12 * 7 + y / 12 * 3) % 10) as f32
+                    };
+                    Some([10f32.powf(-density); 3])
+                }
+            });
+            let (mask, _, got) = cropped_points(&input, Crop::default());
+            assert!(mask.is_some(), "sky {sky}");
+            let picture = levels_of(&without(&input, |_, y| !(8..192).contains(&y)));
+            assert!((picture.white[0] - sky).abs() < 0.01, "{picture:?}");
+            assert_close(&got, &with_scan_margin(picture), &format!("sky {sky}"));
+
+            // A crop from row 20 to row 180 holds no strip: nothing of it is left out.
+            let inside = Crop {
+                y: 0.1,
+                h: 0.8,
+                ..Crop::default()
+            };
+            let (mask, cropped, got) = cropped_points(&input, inside);
+            assert_eq!(mask, None, "sky {sky}");
+            assert_eq!(got, with_scan_margin(levels_of(&cropped)), "sky {sky}");
+        }
+    }
+
+    #[test]
+    fn a_black_and_white_scan_gets_one_pair_of_points_from_its_picture_between_the_strips() {
+        for portrait in [false, true] {
+            let input = in_holder(portrait, [2.4, 2.4], false);
+            let got = analyze_for_film(
+                &input,
+                None,
+                Look::Neutral,
+                BalanceMethod::Off,
+                None,
+                FilmType::BwSilver,
+            )
+            .unwrap()
+            .auto_recipe
+            .invert;
+            let want = auto_levels_combined(
+                &without(&input, on_holder(portrait)),
+                DEFAULT_LOW_PERCENTILE,
+                DEFAULT_HIGH_PERCENTILE,
+            )
+            .unwrap();
+            assert_close(
+                &got,
+                &with_scan_margin(want),
+                &format!("portrait {portrait}"),
+            );
+            assert!(got.black[0] == got.black[1] && got.black[1] == got.black[2]);
+            assert!(got.white[0] == got.white[1] && got.white[1] == got.white[2]);
+            let (weights, wanted) = (got.combine.unwrap(), want.combine.unwrap());
+            for channel in 0..3 {
+                assert!(
+                    (weights[channel] - wanted[channel]).abs() <= 0.01,
+                    "{weights:?} vs {wanted:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_grey_world_balance_of_a_scan_between_holder_strips_is_that_of_its_picture() {
+        // Small enough that the balance reads every pixel.
+        let input = scan_with(200, 150, |_, y| (!(8..142).contains(&y)).then_some(HOLDER));
+        let got = analyze_with_balance(
+            &input,
+            None,
+            Look::Neutral,
+            LevelsPercentiles::DEFAULT,
+            BalanceMethod::GreyWorld,
+        )
+        .unwrap()
+        .balance
+        .expect("a balance");
+        // The strips with the soft edge and margin the mask takes in.
+        let holder = |_: usize, y: usize| !(15..135).contains(&y);
+        // The balance of the picture alone, inverted with `levels`.
+        let balance_at = |levels: &Invert| {
+            let mut inverted = without(&input, holder);
+            let picture: Vec<bool> = inverted.data.iter().map(|v| v.is_finite()).collect();
+            gtp_negative::invert(&mut inverted, levels).unwrap();
+            for (sample, picture) in inverted.data.iter_mut().zip(picture) {
+                if !picture {
+                    *sample = f32::NAN;
+                }
+            }
+            let start = Recipe::default().color;
+            let color =
+                gtp_edit::balance_color(&inverted, BalanceMethod::GreyWorld, &start).unwrap();
+            [color.red_cyan, color.green_magenta, color.blue_yellow]
+        };
+        let off =
+            |a: [f32; 3], b: [f32; 3]| (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0, f32::max);
+        let want = balance_at(&with_scan_margin(levels_of(&without(&input, holder))));
+        assert!(off(got, want) < 0.5, "{got:?} vs {want:?}");
+        // The points of the whole scan would give another balance, so the test can tell.
+        let whole = balance_at(&levels_of(&without(&input, |_, _| false)));
+        assert!(off(whole, want) > 2.0, "{whole:?} vs {want:?}");
+    }
+
+    #[test]
+    fn the_preview_and_the_histogram_still_show_the_holder_strips() {
+        let input = in_holder(false, [2.4, 2.4], false);
+        let a = analyze(&input).unwrap();
+        assert_eq!(a.frame.rect, Crop::default());
+        let preview = rendered(&input, &a);
+        assert_eq!((preview.width, preview.height), (300, 200));
+        assert!(preview.data.iter().all(|v| v.is_finite()));
+        // The holder is denser than the white point, so it is white.
+        let strip = 300 * 8 * 3;
+        let strips = preview.data[..strip]
+            .iter()
+            .chain(&preview.data[preview.data.len() - strip..]);
+        assert!(strips.into_iter().all(|v| *v >= 0.999));
+        assert_eq!(a.histogram, histogram(&to_rgba8_srgb(&preview).unwrap()));
+        assert_eq!(a.histogram.red.iter().sum::<u32>(), 300 * 200);
+        assert!(a.histogram.red[255] >= 300 * 16, "{}", a.histogram.red[255]);
+    }
+
+    #[test]
+    fn a_camera_capture_gets_no_margin() {
+        for strips in [[2.4, 2.4], [0.5, 0.5]] {
+            let input = PipelineInput {
+                kind: FrameKind::RgbTriplet,
+                ..in_holder(false, strips, false)
+            };
+            let a = analyze(&input).unwrap();
+            let whole = without(&input, |_, _| false);
+            let mut cropped = crop_of(&whole, &a);
+            let kind = FrameKind::RgbTriplet;
+            let mask = levels_mask(kind, &cropped, &whole, &a.frame.rect, input.film_base);
+            assert_eq!(mask.is_some(), strips[0] > 1.0, "{strips:?}");
+            if let Some(mask) = mask {
+                mask.apply(&mut cropped);
+            }
+            assert_eq!(a.auto_recipe.invert, levels_of(&cropped), "{strips:?}");
+        }
     }
 
     #[test]

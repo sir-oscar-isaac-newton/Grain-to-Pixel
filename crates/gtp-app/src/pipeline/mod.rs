@@ -60,8 +60,8 @@ pub struct PipelineInput {
     /// `None` when `rgb` is the full scan. A render uses it to know its scale.
     pub full_long_edge: Option<u32>,
     /// How the frame was captured. The automatic values leave the unlit carrier out of a camera
-    /// capture (ADR 0025) and clear scanner light out of a scan (ADR 0028). There is no default,
-    /// so no caller picks the wrong one.
+    /// capture (ADR 0025), and the film holder (ADR 0034) and clear scanner light (ADR 0028) out of a
+    /// scan. There is no default, so no caller picks the wrong one.
     pub kind: FrameKind,
 }
 

@@ -3671,6 +3671,35 @@ MIGRATIONS: none; the columns of migration 0008 stay.
 TESTS: as in ac.
 NOTES: approved by the owner on 2026-12-31 with these choices: a stored balance is ignored for Auto levels and new frames, and the code leaves the app but stays in the benchmark tool. Measured on 114 LS-50 scans after P-47, balance on against off: mean distance of the average a*, b* from Nikon Scan 16.1 against 9.1; scans with a channel clipped in more than 1 % of the picture (Neutral) 62 against 12; benchmark Neutral 22.5 / 37.0 against 21.2 / 36.6, Frontier 15.9 / 27.2 against 11.7 / 25.2. 10 of 12 rolls have less cast without it; both Ektacolor 160 rolls have more (5 to 8 and 9 to 10). Balancing every frame by itself (17.7) or from near-neutral areas (15.6) is no real improvement. The scans and renders stay local and are never committed. Out of scope: colours per film stock, a colour matrix, a Nikon Scan curve.
 
+## P-49
+title: Use nkscan's dust cleaner for colour scans
+milestone: M6
+type: feature
+size: M
+estimate: 1d
+deps: R-09, P-13, U-12
+adr: yes
+spec: specification section 4.1 (recipe) and 4.2 (IR dust removal); ADR 0032; docs/research/dust-cleaning.md
+desc: In the blind comparison of R-09 the owner preferred nkscan's dust cleaner on 8 of 12 sheets, and it left 0.9 % of the visible dust against 79.8 % for ours at the app's settings. Use it for colour negative scans with an infrared plane, and keep ours for the rest.
+ac:
+- Colour negative scans with an infrared plane use nkscan's cleaner by default in the preview, thumbnails and exports; frames with saved edits switch to it too
+- The Dust panel offers a choice between nkscan's cleaner and ours; Sensitivity and Grow show only for ours, and choosing ours brings back the frame's saved values
+- The cleaner runs on the scan at full size before the preview is made smaller, so the preview shows what the export gives
+- Black-and-white rolls, silver or chromogenic, never use nkscan's cleaner, whatever the recipe says
+- When nkscan's cleaner refuses a scan, or would rewrite far more than a colour negative needs, ours runs instead and the Dust panel says so; the limit comes from the scans of R-09
+- With dust removal off, in the recipe or the settings, the picture is untouched
+- Scans at 2000 dpi and lower are tried; where the cleaner does badly, ours runs at that size
+- Opening and exporting a frame stay within the budgets of specification section 11, measured before and after
+- The owner compares before and after pictures from the app, privately, before the merge
+- Tests: an old recipe without the new field, both cleaners, black-and-white rolls, a refusal, too much rewritten, dust removal off, preview against export, and the panel
+- An ADR; the specification is updated; the pull request says that frames already edited change slightly
+tech:
+FILES: crates/gtp-ingest (a small wrapper round nkscan::dust; the library stays a dependency of this crate only), crates/gtp-core/src/recipe (which cleaner), crates/gtp-app/src/pipeline and services (develop.rs, export.rs, thumbnails.rs), packages/ipc-types, apps/desktop/src/features/develop (panels/DustPanel.tsx, recipe-parts.ts), apps/desktop/src/shared/i18n/en.json, docs/specification.md, decisions.
+ROUTES: none new, unless the panel needs one to learn that ours ran instead.
+MIGRATIONS: none; the new recipe field is optional and a recipe without it means nkscan's cleaner.
+TESTS: as in ac, with fake planes; no scanner.
+NOTES: approved by the owner on 2026-12-31 with these choices: frames already edited switch too, and the panel lets the owner choose the cleaner. From R-09 (nkscan 0.22.0, LS-50, normal quality): it does not refuse silver black-and-white film but damages it, so the film type of the roll must block it; it rewrites 25 to 40 % of a colour negative, mostly grain, keeps about 80 % of the finest texture and darkens the picture by about 0.5 L*; a 4000 dpi frame takes 110 to 136 ms plus 33 to 47 ms to turn the planes, and 92 to 128 MiB. Its planes must run along the film from left to right, so scans that are taller than wide are turned first. The scans and pictures stay local and are never committed. Out of scope: nkscan's fine quality, cleaning during a scan, slides, manual retouching, and long hairs that our cleaner takes for the holder.
+
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
 milestone: M6

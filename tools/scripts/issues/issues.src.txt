@@ -3643,6 +3643,34 @@ MIGRATIONS: none.
 TESTS: as in ac.
 NOTES: approved by the owner on 2026-12-30, from R-08, with these choices: one fixed margin above the white point is allowed, and all scans are included, black and white too, since a strip is never picture. There is no real black-and-white scan among the samples, so that part is tested on artificial images only. The detection made for camera carriers (unlit_edges) came within 0.011 of a manual cut on the first 12 scans. In R-08 leaving out the strips took the median difference from Nikon Scan from 28.6 to 9.8, but with Nikon Scan's tone curve in the score; a rough check without it came out too bright, so the app's own render decides. The scans and renders stay local and are never committed. Out of scope: the crop, a colour matrix, a Nikon Scan curve, and balance per film stock.
 
+## P-48
+title: Leave the roll colour balance off for scans
+milestone: M6
+type: feature
+size: S
+estimate: 0.5d
+deps: P-47
+adr: yes
+spec: specification section 4.2 (colour); rules/colour-pipeline.md; ADR 0011, ADR 0034
+desc: Scans get one automatic colour balance per roll (P-22). It was chosen while the film holder's strips still set the white points. Since P-47 the points alone give better colours: the balance now adds casts and pushes channels past white. Stop applying it.
+ac:
+- New scans, Auto levels, and thumbnails and exports of a scan without a saved recipe leave the three colour axes at 0, also on a roll with a stored balance
+- Saved recipes do not change, and the colour sliders work as before
+- The app no longer estimates or stores a roll balance, and its warning "no colour balance for the roll" is gone; balances already stored stay in the library, unused
+- The benchmark tool keeps its balance methods, so they can be measured again
+- The cast against Nikon Scan and the clipping are measured again on the owner's 114 scans, with the balance on and off; every roll or scan that gets worse is listed
+- The quality limits of the benchmark are run again with the balance off for scans; they are changed only with the owner's approval
+- The owner compares before and after pictures from the app, privately, before the merge
+- Camera captures and black-and-white rolls do not change
+- Tests: import, scan job, Auto levels, thumbnail and export, each also on a roll with a stored balance; a saved recipe with axes set is kept
+- An ADR that replaces 0011; the specification, the colour rules and docs/research/benchmark.md are updated
+tech:
+FILES: crates/gtp-app/src/services (import.rs, scan.rs, roll_balance.rs, develop.rs, export.rs, thumbnails.rs), crates/gtp-core and packages/ipc-types (the BalanceSkipped warning), apps/desktop/src/shared/i18n/en.json, tools/benchmark, docs/specification.md, rules/colour-pipeline.md, docs/research/benchmark.md, decisions.
+ROUTES: none new; the warning kind balance_skipped goes.
+MIGRATIONS: none; the columns of migration 0008 stay.
+TESTS: as in ac.
+NOTES: approved by the owner on 2026-12-31 with these choices: a stored balance is ignored for Auto levels and new frames, and the code leaves the app but stays in the benchmark tool. Measured on 114 LS-50 scans after P-47, balance on against off: mean distance of the average a*, b* from Nikon Scan 16.1 against 9.1; scans with a channel clipped in more than 1 % of the picture (Neutral) 62 against 12; benchmark Neutral 22.5 / 37.0 against 21.2 / 36.6, Frontier 15.9 / 27.2 against 11.7 / 25.2. 11 of 12 rolls have less cast without it; the two older Ektacolor 160 scans go from 5 to 8. Balancing every frame by itself (17.7) or from near-neutral areas (15.6) is no real improvement. The scans and renders stay local and are never committed. Out of scope: colours per film stock, a colour matrix, a Nikon Scan curve.
+
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
 milestone: M6

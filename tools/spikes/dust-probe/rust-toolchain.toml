@@ -1,0 +1,5 @@
+# nkscan 0.22 needs a newer Rust than the workspace (R-09, like nkscan-probe). Only this folder uses it.
+[toolchain]
+channel = "1.101.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,34 @@
+# A one-off measurement for R-09 (docs/research/dust-cleaning.md). Outside the workspace on
+# purpose, like nkscan-probe: it must not become part of any build or CI run.
+[package]
+name = "dust-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Compares the app's dust removal with nkscan's on stored LS-50 scans (R-09)"
+
+[workspace]
+
+[dependencies]
+gtp-app = { path = "../../../crates/gtp-app" }
+gtp-core = { path = "../../../crates/gtp-core" }
+gtp-edit = { path = "../../../crates/gtp-edit" }
+gtp-io = { path = "../../../crates/gtp-io" }
+nkscan = { version = "=0.22.0", default-features = false }
+png = "0.18"
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+dbg_macro = "deny"
+
+[profile.release]
+debug = false

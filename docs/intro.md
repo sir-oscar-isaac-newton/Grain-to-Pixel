@@ -166,7 +166,7 @@ pub struct AppError { pub code: ErrorCode, pub message: String, pub details: Opt
 | How the AI works issue by issue | [workflow.md](workflow.md) |
 | Backlog (68 issues, prompts, JSON) | [issues.md](issues.md), [issues_upload_instructions.md](issues_upload_instructions.md) |
 | Decisions | [decisions/](../decisions/README.md) (ADRs 0001 to 0005) |
-| Hardware research notes | [research/nkscan.md](research/nkscan.md), [research/scanlight-capture.md](research/scanlight-capture.md) |
+| Hardware research notes | [research/nkscan.md](research/nkscan.md), [research/scanlight-capture.md](research/scanlight-capture.md), [research/dust-cleaning.md](research/dust-cleaning.md) |
 | Colour maths invariants | [rules/colour-pipeline.md](../rules/colour-pipeline.md) |
 | Crate responsibilities | [crates/README.md](../crates/README.md) |
 | Backlog tooling | [tools/scripts/issues/](../tools/scripts/issues/build-issues.mjs), [tools/scripts/github/upload-issues.ps1](../tools/scripts/github/upload-issues.ps1) |

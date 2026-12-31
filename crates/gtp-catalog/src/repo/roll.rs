@@ -239,6 +239,9 @@ impl Catalog {
     /// none; a stored one is never overwritten. Returns the roll as stored and whether this call
     /// stored it. The check and the write are one statement. `update_roll` leaves the balance alone,
     /// so editing a roll's details never loses it.
+    ///
+    /// Nothing in the app calls this since P-48 (ADR 0035): balances stored before stay in the
+    /// library, unused. It remains for the tests, which put such a balance on a roll.
     pub fn store_roll_color_balance(
         &mut self,
         id: RollId,

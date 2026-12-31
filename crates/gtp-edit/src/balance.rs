@@ -14,6 +14,8 @@
 //!
 //! One correction for a whole roll: [`roll_balance`], the median over the frames of their axes.
 //!
+//! The app applies none of this since P-48 (ADR 0035): the benchmark tool measures the methods.
+//!
 //! A frame that cannot be judged gets no correction (`None`): too few usable pixels, too few near
 //! neutral ones, or a cast beyond [`MAX_BALANCE_AXIS`] of the slider range.
 

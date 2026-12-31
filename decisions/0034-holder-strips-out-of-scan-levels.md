@@ -1,6 +1,6 @@
 # 0034. A scan's automatic levels leave out the film holder, with a margin above white
 
-- Status: Accepted
+- Status: Accepted; guards of the scans (point 7) set again by [0035](0035-no-roll-balance.md), which also takes the roll's colour balance out of the app, so what is said of it below no longer holds
 - Date: 2026-12-30
 
 ## Context

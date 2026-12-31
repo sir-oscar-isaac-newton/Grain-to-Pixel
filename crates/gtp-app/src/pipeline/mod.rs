@@ -26,9 +26,8 @@ use std::sync::Arc;
 use gtp_core::{AppError, ErrorCode, FrameKind, ImageF32, Recipe};
 
 pub use analyze::{
-    analyze, analyze_for_film, analyze_with, analyze_with_axes, analyze_with_balance,
-    analyze_with_levels, analyze_with_look, apply_balance_axes, frame_hint, Analysis,
-    LevelsPercentiles,
+    analyze, analyze_for_film, analyze_with, analyze_with_balance, analyze_with_levels,
+    analyze_with_look, frame_hint, Analysis, LevelsPercentiles,
 };
 pub(crate) use analyze::{frame_levels, levels_mask};
 pub use display::{histogram, to_rgba8_srgb, Histogram};
@@ -581,8 +580,6 @@ mod tests {
             &input_of(&s, None),
             None,
             gtp_core::Look::Neutral,
-            gtp_edit::BalanceMethod::Off,
-            None,
             gtp_core::FilmType::BwSilver,
         )
         .unwrap();

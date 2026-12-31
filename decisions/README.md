@@ -14,7 +14,7 @@ Architecture Decision Records (ADRs), numbered, immutable once accepted (superse
 | [0008](0008-film-log-look.md) | The Film log look: a log start for editing | Accepted |
 | [0009](0009-frontier-look.md) | The Frontier-style look, fitted to Trichroma Lab | Accepted |
 | [0010](0010-flat-field.md) | A flat field per roll, applied when a camera frame is read | Accepted |
-| [0011](0011-colour-balance.md) | One colour balance per roll of scanner frames, the median of their mid-tone estimates | Accepted |
+| [0011](0011-colour-balance.md) | One colour balance per roll of scanner frames, the median of their mid-tone estimates | Superseded by 0035 |
 | [0012](0012-colour-mixer.md) | The colour mixer works in Oklch, with eight smoothly weighted hue bands | Accepted; cube root superseded by 0022, red and orange bands amended by 0030 |
 | [0013](0013-noise-reduction.md) | Noise reduction is a guided filter in Oklab, between the inversion and the colour stage | Accepted; luminance method superseded by 0020, colour amount amended by 0030 |
 | [0014](0014-detail-view.md) | The detail view renders the whole picture at full size and cuts regions from one cached copy | Accepted |
@@ -37,6 +37,7 @@ Architecture Decision Records (ADRs), numbered, immutable once accepted (superse
 | [0031](0031-daylight-correction.md) | A daylight correction for tungsten film shifts the red and blue densities before the inversion, fading out at the film base; automatic levels set it to 0 | Accepted |
 | [0032](0032-nkscan-as-a-library.md) | The scanner is driven by the nkscan library inside the app instead of its command line, so that a frame can be scanned where the user puts it; its dust cleaner is not used | Accepted |
 | [0033](0033-no-points-rule-from-nikon-scan.md) | No rule for the automatic points comes close enough to Nikon Scan to be built; leaving the holder strips out of the levels of scans is recommended as an issue of its own | Accepted |
-| [0034](0034-holder-strips-out-of-scan-levels.md) | A scan's automatic levels and balance leave out the film holder's strips, and its white points get a margin of 0.10 in density | Accepted |
+| [0034](0034-holder-strips-out-of-scan-levels.md) | A scan's automatic levels and balance leave out the film holder's strips, and its white points get a margin of 0.10 in density | Accepted; guards set again by 0035 |
+| [0035](0035-no-roll-balance.md) | Scans get no automatic colour balance; a balance stored on a roll is ignored | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, add a row above.

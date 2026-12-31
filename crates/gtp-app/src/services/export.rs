@@ -24,7 +24,7 @@ use gtp_core::{
     AppError, ErrorCode, ExportResult, ExportedFile, FailedExport, FlatField, Frame, FrameId,
     ImageF32, Look, Recipe, Roll, SourceFile,
 };
-use gtp_edit::{apply_sharpen, BalanceMethod, Curve};
+use gtp_edit::{apply_sharpen, Curve};
 use gtp_io::{encode_jpeg, encode_jpeg_grey, encode_tiff16, encode_tiff16_grey, JPEG_QUALITY};
 
 use crate::jobs::JobCtx;
@@ -41,7 +41,6 @@ use crate::services::export_metadata;
 use crate::services::export_negative::{read_negative, read_negative_ir, write_negative};
 use crate::services::film_recipe;
 use crate::services::library::Library;
-use crate::services::roll_balance::with_frame_balance;
 
 /// Most frames one export may name.
 pub const MAX_FRAMES: usize = 10_000;
@@ -538,18 +537,15 @@ fn export_one(
     let recipe: Recipe = match saved {
         // Fitted to the roll's film type first (ADR 0017).
         Some(recipe) => film_recipe::fit(library, frame_id, recipe, roll.film_type, proxy)?,
+        // Never edited: the automatic recipe.
         None => {
-            // Never edited: the automatic recipe.
-            let auto = analyze_for_film(
+            analyze_for_film(
                 &proxy()?,
                 crate::pipeline::frame_hint(&roll),
                 Look::Neutral,
-                BalanceMethod::Off,
-                None,
                 roll.film_type,
             )?
-            .auto_recipe;
-            with_frame_balance(library, frame_id, auto)?
+            .auto_recipe
         }
     };
     let input = PipelineInput {
@@ -682,7 +678,8 @@ mod tests {
 
     use super::*;
     use crate::jobs::{CancelFlag, JobSink};
-    use crate::services::testkit::Fixture;
+    use crate::services::develop::save_recipe;
+    use crate::services::testkit::{axes_of, balance_of, store_balance, Fixture, STORED_BALANCE};
 
     fn parts(index: u32) -> NameParts<'static> {
         NameParts {
@@ -1194,6 +1191,44 @@ mod tests {
         .unwrap();
         let written = std::fs::read_dir(&out).unwrap().next().unwrap().unwrap();
         written.path()
+    }
+
+    #[test]
+    fn a_stored_balance_changes_no_export_and_a_saved_recipe_keeps_its_axes() {
+        let without = Fixture::new("export-no-balance");
+        let with = Fixture::new("export-stored-balance");
+        store_balance(&with.library, with.roll);
+        let a = without.frame(1, 600, 420);
+        let b = with.frame(1, 600, 420);
+
+        // Without a saved recipe.
+        let auto = pixels(&export_to(&without, a, "auto"));
+        assert_eq!(pixels(&export_to(&with, b, "auto")), auto);
+        assert_eq!(without.stored(a), None);
+        assert_eq!(with.stored(b), None);
+
+        // It is the automatic recipe, whose colour axes are 0, that was rendered.
+        let mut saved = without
+            .service
+            .analyze(&without.library, a, None)
+            .unwrap()
+            .auto_recipe;
+        assert_eq!(axes_of(&saved), [0.0; 3]);
+        save_recipe(&without.library, a, saved.clone()).unwrap();
+        assert_eq!(pixels(&export_to(&without, a, "zero")), auto);
+
+        // Colour axes the user saved are rendered as saved.
+        saved.color.red_cyan = 30.0;
+        saved.color.blue_yellow = -20.0;
+        save_recipe(&without.library, a, saved.clone()).unwrap();
+        save_recipe(&with.library, b, saved.clone()).unwrap();
+        let edited = pixels(&export_to(&without, a, "edited"));
+        assert_ne!(edited, auto);
+        assert_eq!(pixels(&export_to(&with, b, "edited")), edited);
+        assert_eq!(with.stored(b), Some(saved));
+
+        assert_eq!(balance_of(&without.library, without.roll), None);
+        assert_eq!(balance_of(&with.library, with.roll), Some(STORED_BALANCE));
     }
 
     #[test]

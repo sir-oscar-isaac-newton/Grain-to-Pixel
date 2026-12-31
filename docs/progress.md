@@ -1415,6 +1415,15 @@
       "number": 466,
       "title": "Leave the holder strips out of a scan's automatic levels",
       "branch": "feat/issue-466-holder-strips",
+      "status": "completed",
+      "pr": 468,
+      "commit": "d12b3c0"
+    },
+    {
+      "id": "P-48",
+      "number": 469,
+      "title": "Leave the roll colour balance off for scans",
+      "branch": "feat/issue-469-no-roll-balance",
       "status": "in_progress",
       "pr": null,
       "commit": null

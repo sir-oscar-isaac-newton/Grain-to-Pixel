@@ -263,53 +263,6 @@ fn a_rolls_colour_balance_is_stored_once_and_survives_editing_the_roll() {
 }
 
 #[test]
-fn the_colour_axes_are_written_only_into_recipes_that_were_never_edited() {
-    let dir = TempDir::new("colour-axes");
-    let mut cat = Catalog::open(&dir.db()).unwrap();
-    let r = cat.insert_roll(&roll("R")).unwrap();
-    let mut recipe = Recipe::default();
-    recipe.tone.exposure_ev = 0.5;
-    let untouched = cat
-        .insert_imported_frame(&frame(r.id, 1), &[], &recipe)
-        .unwrap();
-    let edited = cat
-        .insert_imported_frame(&frame(r.id, 2), &[], &recipe)
-        .unwrap();
-    cat.save_recipe(edited.id, &recipe).unwrap();
-    assert!(cat.get_frame(edited.id).unwrap().edited_at.is_some());
-
-    let changed = cat
-        .set_unedited_color_axes(&[untouched.id, edited.id], [3.0, -1.0, 2.0])
-        .unwrap();
-    assert_eq!(changed, vec![untouched.id]);
-    let after = cat.load_recipe(untouched.id).unwrap().unwrap();
-    assert_eq!(
-        [
-            after.color.red_cyan,
-            after.color.green_magenta,
-            after.color.blue_yellow
-        ],
-        [3.0, -1.0, 2.0]
-    );
-    assert_eq!(
-        after.tone.exposure_ev, 0.5,
-        "the rest of the recipe is kept"
-    );
-    assert!(
-        cat.get_frame(untouched.id).unwrap().edited_at.is_none(),
-        "the automatic recipe changed, the frame is not edited"
-    );
-    let theirs = cat.load_recipe(edited.id).unwrap().unwrap();
-    assert_eq!(theirs.color.red_cyan, 0.0, "an edited frame is left alone");
-
-    // The same axes again change nothing.
-    assert!(cat
-        .set_unedited_color_axes(&[untouched.id], [3.0, -1.0, 2.0])
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
 fn replacing_a_recipe_keeps_edited_as_it_was_and_never_overwrites_a_newer_edit() {
     let dir = TempDir::new("replace-recipe");
     let mut cat = Catalog::open(&dir.db()).unwrap();

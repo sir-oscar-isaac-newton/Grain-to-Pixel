@@ -10,8 +10,7 @@
 //!    channels, not through the file grouping (ADR 0004, amendment 6);
 //! 3. the temperature and supply warnings of the sequence are attached to the stored frame.
 //!
-//! A captured frame gets no colour balance (it stays a `RgbTriplet`, see P-22). A job that fails or
-//! is cancelled stores nothing: no frame row, no files, no staging folder.
+//! A job that fails or is cancelled stores nothing: no frame row, no files, no staging folder.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;

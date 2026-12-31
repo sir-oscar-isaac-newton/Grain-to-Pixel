@@ -492,6 +492,20 @@ export function withFittedBase(recipe: Recipe, auto: Recipe): Recipe {
   return withBase(recipe, { source: 'roll', rgb: baseOf(auto).rgb });
 }
 
+/**
+ * `recipe` without the colour balance an older version of the app gave the whole roll: the three
+ * colour axes go to 0 when they are exactly the roll's `stored` one (ADR 0035). Axes the user moved,
+ * and every other colour setting, stay.
+ */
+export function withoutRollBalance(
+  recipe: Recipe,
+  stored: ReadonlyArray<number | null> | null | undefined,
+): Recipe {
+  const { red_cyan, green_magenta, blue_yellow } = colourOf(recipe);
+  const same = [red_cyan, green_magenta, blue_yellow].every((axis, i) => axis === stored?.[i]);
+  return same ? withColour(recipe, { red_cyan: 0, green_magenta: 0, blue_yellow: 0 }) : recipe;
+}
+
 /** The recipe with one channel of the black or white point set. */
 export function withLevel(
   recipe: Recipe,

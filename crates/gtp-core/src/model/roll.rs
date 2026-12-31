@@ -181,9 +181,10 @@ pub struct Roll {
     /// pictures did not say.
     #[serde(default)]
     pub flat_field_f_number: Option<ExposureRatio>,
-    /// The automatic colour balance of the roll's scanner frames: the colour axes
-    /// `[red_cyan, green_magenta, blue_yellow]` of their recipes (P-22). `None` until a frame was
-    /// judged; the first one stored stays. Camera triplets do not use it.
+    /// A colour balance an earlier version stored for the roll's scanner frames: the colour axes
+    /// `[red_cyan, green_magenta, blue_yellow]` (P-22). Since P-48 nothing in the app writes or
+    /// applies it (ADR 0035); a stored one stays in the library.
+    /// The Develop view tells by it which frames still carry it, to clear it with new automatic levels.
     #[serde(default)]
     pub color_balance: Option<[f32; 3]>,
     /// RFC 3339 timestamp.

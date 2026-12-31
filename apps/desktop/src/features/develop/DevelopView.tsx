@@ -83,6 +83,7 @@ import {
   withGeometry,
   withCurve,
   withAutoLevels,
+  withoutRollBalance,
   withLevels,
   isBlackAndWhite,
   type BaseSetting,
@@ -493,14 +494,18 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
     viewport.pan(delta);
   };
 
-  /** Finds the levels again, for the film base in use, and replaces the black and white points. */
+  /**
+   * Finds the levels again, for the film base in use, and replaces the black and white points. A
+   * balance an older version gave the roll goes with the old points it was made for (ADR 0035).
+   */
   const autoLevels = async () => {
     if (!recipe) return;
     setWorking(true);
     try {
       const analysis = await developAnalyze(frame.id, pickedBase(recipe), null);
       const auto = analysis.auto_recipe;
-      setAnswer(withFittedBase(withAutoLevels(recipe, auto), auto));
+      const fitted = withFittedBase(withAutoLevels(recipe, auto), auto);
+      setAnswer(withoutRollBalance(fitted, roll?.color_balance));
       setNotice({ tone: 'info', text: t('develop.levels.autoDone') });
     } catch (error) {
       setNotice({

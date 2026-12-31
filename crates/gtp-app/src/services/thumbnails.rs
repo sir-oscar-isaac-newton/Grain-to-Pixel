@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 
 use gtp_core::recipe::OutputSpace;
 use gtp_core::{AppError, ErrorCode, FrameId, Look};
-use gtp_edit::BalanceMethod;
 use gtp_io::encode_jpeg;
 
 use crate::jobs::LibraryEvents;
@@ -27,7 +26,6 @@ use crate::services::develop::{together, DevelopService};
 use crate::services::film_recipe;
 use crate::services::import::{THUMB_EDGE, THUMB_QUALITY};
 use crate::services::library::Library;
-use crate::services::roll_balance::with_frame_balance;
 use crate::services::roll_frame;
 
 /// Requests that arrive within this time of each other are collapsed into one batch.
@@ -176,18 +174,7 @@ impl ThumbnailService {
             Some(saved) => {
                 film_recipe::fit(library, frame, saved, roll.film_type, || Ok(input.clone()))?
             }
-            None => {
-                let auto = analyze_for_film(
-                    &input,
-                    hint,
-                    Look::Neutral,
-                    BalanceMethod::Off,
-                    None,
-                    roll.film_type,
-                )?
-                .auto_recipe;
-                with_frame_balance(library, frame, auto)?
-            }
+            None => analyze_for_film(&input, hint, Look::Neutral, roll.film_type)?.auto_recipe,
         };
         let image = render(
             &input,
@@ -287,7 +274,9 @@ mod tests {
 
     use super::*;
     use crate::services::develop::save_recipe;
-    use crate::services::testkit::Fixture;
+    use crate::services::testkit::{
+        axes_of, balance_of, store_balance, thumb_pixels, Fixture, STORED_BALANCE,
+    };
 
     /// Collects what `LibraryEvents` hears, so a test can wait for a batch.
     struct Heard(Mutex<mpsc::Sender<Vec<FrameId>>>);
@@ -425,6 +414,50 @@ mod tests {
             without_profile_time(after)
         );
         assert_eq!(svc.renders(), 2);
+    }
+
+    #[test]
+    fn a_stored_balance_changes_no_thumbnail_and_a_saved_recipe_keeps_its_axes() {
+        let without = Fixture::new("thumb-no-balance");
+        let with = Fixture::new("thumb-stored-balance");
+        store_balance(&with.library, with.roll);
+        let a = without.frame(1, 600, 420);
+        let b = with.frame(1, 600, 420);
+        let svc = ThumbnailService::new(QUICK);
+        let rebuilt = |t: &Fixture, id: FrameId| -> Vec<u8> {
+            let _ = std::fs::remove_file(t.library.resolve(&thumb_rel(id)).unwrap());
+            svc.thumbnail(&t.service, &t.library, id).unwrap();
+            thumb_pixels(&t.library, id)
+        };
+
+        // Without a saved recipe.
+        let auto = rebuilt(&without, a);
+        assert_eq!(rebuilt(&with, b), auto);
+        assert_eq!(without.stored(a), None);
+        assert_eq!(with.stored(b), None);
+
+        // It is the automatic recipe, whose colour axes are 0, that was rendered.
+        let mut saved = without
+            .service
+            .analyze(&without.library, a, None)
+            .unwrap()
+            .auto_recipe;
+        assert_eq!(axes_of(&saved), [0.0; 3]);
+        save_recipe(&without.library, a, saved.clone()).unwrap();
+        assert_eq!(rebuilt(&without, a), auto);
+
+        // Colour axes the user saved are rendered as saved.
+        saved.color.red_cyan = 30.0;
+        saved.color.blue_yellow = -20.0;
+        save_recipe(&without.library, a, saved.clone()).unwrap();
+        save_recipe(&with.library, b, saved.clone()).unwrap();
+        let edited = rebuilt(&without, a);
+        assert_ne!(edited, auto);
+        assert_eq!(rebuilt(&with, b), edited);
+        assert_eq!(with.stored(b), Some(saved));
+
+        assert_eq!(balance_of(&without.library, without.roll), None);
+        assert_eq!(balance_of(&with.library, with.roll), Some(STORED_BALANCE));
     }
 
     #[test]

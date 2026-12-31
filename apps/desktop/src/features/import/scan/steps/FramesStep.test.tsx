@@ -86,7 +86,6 @@ const imported: ImportResult = {
   warnings: [],
   base_is_guess: false,
   base_replaced: false,
-  rebalanced: [],
 };
 const jobDone = () =>
   act(() =>

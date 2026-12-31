@@ -568,7 +568,6 @@ pub fn start_triplet(
             let following = roll_frame::frames_following_roll_base(&library, roll)?;
             thumbnails.request(Arc::clone(&library_events), following);
         }
-        thumbnails.request(Arc::clone(&library_events), result.rebalanced.clone());
         tracing::info!(
             frames = result.frames.len(),
             warnings = result.warnings.len(),

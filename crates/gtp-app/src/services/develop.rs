@@ -30,7 +30,7 @@ use gtp_core::{
     AppError, ErrorCode, FlatField, Frame, FrameId, FrameKind, ImageF32, Look, Recipe, RecipeField,
     RollId, SourceFile, SourceRole,
 };
-use gtp_edit::{neutral_balance, Area, BalanceMethod};
+use gtp_edit::{neutral_balance, Area};
 use gtp_io::{read_tiff16, to_f32_linear, Limits};
 use gtp_negative::{levels_from_sample, sample_film_base, LevelPoint, Rect};
 
@@ -43,7 +43,6 @@ use crate::services::export::{read_full_with, render_full_from_noise};
 use crate::services::film_recipe;
 use crate::services::flat_field::{apply_flat_field, flat_field_light};
 use crate::services::library::Library;
-use crate::services::roll_balance;
 use crate::services::roll_frame::{hint_for_frame, record_frame_measurement};
 
 /// Frames whose proxy is kept in memory (about 34 MB each).
@@ -988,17 +987,9 @@ impl DevelopService {
             // only as good as the roll's.
             input.film_base_trusted |= roll.film_base_rgb != Some(base);
         }
-        // A scanner frame takes its roll's stored colour balance, so running auto again keeps it.
-        let balance = roll_balance::frame_balance(library, id)?;
-        // A frame of a black-and-white roll gets the combined inversion (ADR 0017).
-        let analysis = analyze_for_film(
-            &input,
-            hint,
-            look,
-            BalanceMethod::Off,
-            balance,
-            roll.film_type,
-        )?;
+        // A frame of a black-and-white roll gets the combined inversion (ADR 0017). The colour axes
+        // stay at 0, also on a roll with a stored colour balance (ADR 0035).
+        let analysis = analyze_for_film(&input, hint, look, roll.film_type)?;
         if let Some(size) = analysis.frame.measured_size.filter(|_| hint.is_some()) {
             record_frame_measurement(library, roll.id, size)?;
         }
@@ -1462,7 +1453,10 @@ mod tests {
     use super::*;
     use crate::services::export::render_full;
     use crate::services::roll_frame::{ensure_roll_base, roll_set_film_base};
-    use crate::services::testkit::{sprocket_scan, Fixture, SPROCKET_BASE, SPROCKET_PICTURE};
+    use crate::services::testkit::{
+        axes_of, balance_of, sprocket_scan, store_balance, Fixture, SPROCKET_BASE,
+        SPROCKET_PICTURE, STORED_BALANCE,
+    };
     use gtp_io::{from_f32_linear, write_tiff16, Compression};
     use gtp_negative::BaseEstimate;
 
@@ -1808,28 +1802,30 @@ mod tests {
     }
 
     #[test]
-    fn running_auto_again_keeps_the_rolls_colour_balance_for_a_scanner_frame() {
+    fn running_auto_again_leaves_the_colour_axes_at_0_also_with_a_stored_balance() {
         let t = Fixture::new("analyze-balance");
         let id = t.frame(1, 1000, 700);
         let plain = t.service.analyze(&t.library, id, None).unwrap();
-        assert_eq!(
-            plain.auto_recipe.color.red_cyan, 0.0,
-            "no balance stored yet"
-        );
-        t.library
-            .write(|c| c.store_roll_color_balance(t.roll, [4.0, -6.0, 9.0]))
-            .unwrap();
-        let balanced = t.service.analyze(&t.library, id, None).unwrap();
-        let color = &balanced.auto_recipe.color;
-        assert_eq!(
-            [color.red_cyan, color.green_magenta, color.blue_yellow],
-            [4.0, -6.0, 9.0]
-        );
-        // Nothing else of the recipe moved.
-        let mut same = balanced.auto_recipe.clone();
-        same.color = plain.auto_recipe.color;
-        assert_eq!(same, plain.auto_recipe);
-        assert_eq!(balanced.frame_rect, plain.frame_rect);
+        assert_eq!(axes_of(&plain.auto_recipe), [0.0; 3]);
+        assert_eq!(balance_of(&t.library, t.roll), None, "nothing is stored");
+
+        store_balance(&t.library, t.roll);
+        let again = t.service.analyze(&t.library, id, None).unwrap();
+        assert_eq!(axes_of(&again.auto_recipe), [0.0; 3]);
+        assert_eq!(again.auto_recipe, plain.auto_recipe);
+        assert_eq!(again.histogram.red, plain.histogram.red);
+        assert_eq!(again.histogram.green, plain.histogram.green);
+        assert_eq!(again.histogram.blue, plain.histogram.blue);
+        assert_eq!(balance_of(&t.library, t.roll), Some(STORED_BALANCE));
+
+        // Colour axes the user saved are kept.
+        let mut saved = again.auto_recipe;
+        saved.color.red_cyan = 12.0;
+        saved.color.blue_yellow = -8.0;
+        save_recipe(&t.library, id, saved.clone()).unwrap();
+        t.service.analyze(&t.library, id, None).unwrap();
+        assert_eq!(t.service.open(&t.library, id).unwrap().recipe, saved);
+        assert_eq!(t.stored(id), Some(saved));
     }
 
     #[test]

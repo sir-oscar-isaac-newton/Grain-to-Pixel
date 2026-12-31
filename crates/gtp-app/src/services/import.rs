@@ -9,9 +9,6 @@
 //!    crop, film base and levels. The first frame analyzed on a roll with no base also stores its
 //!    measured base, with the confidence, as the roll's base (`ensure_roll_base`), so every later
 //!    frame uses the same one;
-//!    A scanner frame also estimates its mid-tone neutral for the roll's colour balance (P-22): a
-//!    roll that has one gives it to the frame at once, otherwise the median over the job is stored
-//!    when the job ends and written into the job's unedited frames (`roll_balance`);
 //! 5. render a 512 px sRGB thumbnail from that recipe;
 //! 6. record frame, sources, recipe and search text in one catalog transaction, then announce the
 //!    change.
@@ -28,7 +25,6 @@ use gtp_core::{
     AppError, ErrorCode, Frame, FrameId, FrameKind, ImportResult, Look, Recipe, RollId, SkipReason,
     SkippedFile, SourceFile, SourceRole,
 };
-use gtp_edit::BalanceMethod;
 use gtp_ingest::{scan_tiff_candidates, Rejected, TiffCandidate};
 use gtp_io::{
     encode_jpeg, mark_read_only, read_tiff16, sha256_file, split_rgbi, to_f32_linear, write_tiff16,
@@ -38,12 +34,9 @@ use gtp_io::{
 use crate::jobs::{JobCtx, LibraryEvents};
 use crate::library_fs::{originals_rel, thumb_rel};
 use crate::paths::display_path;
-use crate::pipeline::{
-    analyze_for_film, apply_balance_axes, frame_hint, render, PipelineInput, RenderTarget,
-};
+use crate::pipeline::{analyze_for_film, frame_hint, render, PipelineInput, RenderTarget};
 use crate::services::counters;
 use crate::services::library::Library;
-use crate::services::roll_balance::JobBalance;
 use crate::services::roll_frame::{ensure_roll_base, record_frame_measurement, remove_tree};
 use gtp_core::model::FILM_BASE_MIN_CONFIDENCE;
 use gtp_core::recipe::OutputSpace;
@@ -187,10 +180,6 @@ pub(crate) fn store_original(
 /// later frame uses the same one. Returns the recipe and the pipeline input with that base.
 ///
 /// `light` is the flat field `rgb` was divided by, if it was.
-///
-/// A scanner frame (`kind` [`FrameKind::ScanRgbIr`]) takes the roll's colour balance into its colour
-/// axes when the roll has one; when it has none, the frame's own mid-tone estimate is returned (the
-/// axes stay 0 until the job ends, see `roll_balance`). A camera triplet gets neither.
 pub(crate) fn analyse_for_import(
     library: &Library,
     roll: RollId,
@@ -198,7 +187,7 @@ pub(crate) fn analyse_for_import(
     light: Option<gtp_core::ImageF32>,
     look: Look,
     kind: FrameKind,
-) -> Result<(Recipe, PipelineInput, Option<[f32; 3]>), AppError> {
+) -> Result<(Recipe, PipelineInput), AppError> {
     // The roll as of now: an earlier frame of this import may have set its film base.
     let current = library.read(|c| c.get_roll(roll))?;
     let hint = frame_hint(&current);
@@ -214,14 +203,9 @@ pub(crate) fn analyse_for_import(
         full_long_edge: None,
         kind,
     };
-    let method = match (kind, current.color_balance) {
-        (FrameKind::ScanRgbIr, None) => BalanceMethod::GreyWorld,
-        _ => BalanceMethod::Off,
-    };
-    // A black-and-white roll gets the combined inversion and no colour balance (ADR 0017).
-    let analyse = |input: &PipelineInput| {
-        analyze_for_film(input, hint, look, method, None, current.film_type)
-    };
+    // A black-and-white roll gets the combined inversion (ADR 0017). The colour axes stay at 0,
+    // also on a roll with a stored colour balance (ADR 0035).
+    let analyse = |input: &PipelineInput| analyze_for_film(input, hint, look, current.film_type);
     let mut analysis = analyse(&input)?;
     if measure {
         let ensured = ensure_roll_base(library, roll, analysis.base)?;
@@ -238,15 +222,7 @@ pub(crate) fn analyse_for_import(
     if let Some(size) = analysis.frame.measured_size.filter(|_| hint.is_some()) {
         record_frame_measurement(library, roll, size)?;
     }
-    let mut recipe = analysis.auto_recipe;
-    match (kind, current.color_balance) {
-        _ if current.film_type.is_black_and_white() => {}
-        (FrameKind::ScanRgbIr, Some(axes)) => apply_balance_axes(&mut recipe, axes),
-        // The roll's own correction is not known yet: keep this frame's estimate for it, not in
-        // the recipe.
-        _ => apply_balance_axes(&mut recipe, [0.0; 3]),
-    }
-    Ok((recipe, input, analysis.balance))
+    Ok((analysis.auto_recipe, input))
 }
 
 /// Says in `result` what the import did to the roll's film base: whether it is a guess now, and
@@ -294,7 +270,7 @@ fn import_one(
     ctx: &JobCtx,
     look: Look,
     progress: &dyn Fn(f32),
-) -> Result<(Frame, Option<[f32; 3]>), FrameError> {
+) -> Result<Frame, FrameError> {
     let (rgb, ir) = read_planes(candidate, &Limits::default())?;
     let picked_ir = candidate.ir.as_deref();
     store_frame(
@@ -325,8 +301,7 @@ pub(crate) struct Planes<'a> {
 /// Stores one frame from its planes, as described in the module docs: originals, hash, starting
 /// recipe, thumbnail and the catalog row. `scan` is the scanner frame number and a JSON record of
 /// how it was scanned, for a frame made by the scanner (H-03); `None` for an import. `progress` is
-/// told the step (1 to [`STEPS`]) done so far. Returns the frame and the colour balance estimated
-/// for it (see [`analyse_for_import`]).
+/// told the step (1 to [`STEPS`]) done so far. Returns the stored frame.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn store_frame(
     library: &Library,
@@ -337,7 +312,7 @@ pub(crate) fn store_frame(
     look: Look,
     progress: &dyn Fn(f32),
     scan: Option<(u32, &str)>,
-) -> Result<(Frame, Option<[f32; 3]>), FrameError> {
+) -> Result<Frame, FrameError> {
     let (rgb, ir) = (planes.rgb, planes.ir);
     progress(1.0);
     ctx.check_cancelled()?;
@@ -368,7 +343,7 @@ pub(crate) fn store_frame(
     progress(3.0);
     ctx.check_cancelled()?;
 
-    let (recipe, input, balance) = analyse_for_import(
+    let (recipe, input) = analyse_for_import(
         library,
         roll,
         to_f32_linear(rgb)?,
@@ -400,7 +375,7 @@ pub(crate) fn store_frame(
         Some((number, info)) => c.insert_scanned_frame(&frame, &sources, &recipe, number, info),
         None => c.insert_imported_frame(&frame, &sources, &recipe),
     })?;
-    Ok((stored, balance))
+    Ok(stored)
 }
 
 /// Removes what a failed or cancelled frame left behind.
@@ -447,8 +422,7 @@ pub fn import_tiffs_with_look(
             .collect(),
         ..ImportResult::default()
     };
-    let mut balance = JobBalance::default();
-    let outcome = import_candidates(
+    import_candidates(
         library,
         roll,
         &grouped.candidates,
@@ -456,33 +430,14 @@ pub fn import_tiffs_with_look(
         events,
         look,
         &mut result,
-        &mut balance,
-    );
-    // The roll's colour balance is settled after a cancelled or failed job too, so the frames it
-    // stored agree with the roll.
-    let settled = balance.finish(library, roll);
-    match outcome {
-        Ok(()) => {
-            settled?.report(&mut result);
-            ctx.progress(STAGE, 1.0);
-            report_roll_base(library, &before, &mut result)?;
-            Ok(result)
-        }
-        Err(err) => {
-            if let Ok(settled) = settled {
-                settled.drop_thumbnails(library);
-                if !settled.rebalanced.is_empty() {
-                    events.library_changed(Some(roll));
-                }
-            }
-            Err(err)
-        }
-    }
+    )?;
+    ctx.progress(STAGE, 1.0);
+    report_roll_base(library, &before, &mut result)?;
+    Ok(result)
 }
 
-/// The frame loop of [`import_tiffs_with_look`]: stops with `Cancelled` or the error that stopped it,
-/// leaving what was stored in `result` and `balance`.
-#[allow(clippy::too_many_arguments)]
+/// The frame loop of [`import_tiffs_with_look`]: adds what it did to
+/// `result`, and stops with `Cancelled` or the error that stopped it.
 fn import_candidates(
     library: &Library,
     roll: RollId,
@@ -491,7 +446,6 @@ fn import_candidates(
     events: &dyn LibraryEvents,
     look: Look,
     result: &mut ImportResult,
-    balance: &mut JobBalance,
 ) -> Result<(), AppError> {
     let total = candidates.len().max(1) as f32;
     for (i, candidate) in candidates.iter().enumerate() {
@@ -501,9 +455,8 @@ fn import_candidates(
         let progress = |step: f32| ctx.progress(STAGE, (i as f32 + step / STEPS) / total);
         progress(0.0);
         match import_one(library, roll, candidate, frame_id, ctx, look, &progress) {
-            Ok((frame, estimate)) => {
+            Ok(frame) => {
                 result.frames.push(frame.id);
-                balance.record(frame.id, estimate);
                 counters::count_import(library);
                 result
                     .frame_ms
@@ -529,13 +482,16 @@ mod tests {
 
     use gtp_catalog::SCHEMA_VERSION;
     use gtp_core::testing::synthetic::{self, Params, Pattern};
-    use gtp_core::{ImportWarning, ImportWarningKind};
+    use gtp_core::ImportWarning;
     use gtp_io::from_f32_linear;
 
     use super::*;
     use crate::jobs::CancelFlag;
     use crate::library_fs::DB_FILE;
-    use crate::services::testkit::{sprocket_scan, SPROCKET_BASE, SPROCKET_PICTURE};
+    use crate::services::testkit::{
+        axes_of, balance_of, sprocket_scan, store_balance, thumb_pixels, SPROCKET_BASE,
+        SPROCKET_PICTURE, STORED_BALANCE,
+    };
 
     struct Setup {
         dir: PathBuf,
@@ -601,14 +557,14 @@ mod tests {
         }
 
         /// Writes a synthetic negative whose white point differs per channel (so each frame has a
-        /// colour cast of its own), of `width` by `height` pixels.
-        fn cast_scan(&self, name: &str, seed: u64, white: [f32; 3], size: (u32, u32)) -> PathBuf {
+        /// colour cast of its own).
+        fn cast_scan(&self, name: &str, seed: u64, white: [f32; 3]) -> PathBuf {
             let s = synthetic::negative(
                 seed,
                 &Params {
-                    width: size.0,
-                    height: size.1,
-                    rebate: [if size.0 < 100 { 2 } else { 10 }; 4],
+                    width: 200,
+                    height: 140,
+                    rebate: [10; 4],
                     pattern: Pattern::Blobs,
                     white,
                     ..Params::default()
@@ -633,12 +589,15 @@ mod tests {
         }
 
         fn balance_of(&self, roll: RollId) -> Option<[f32; 3]> {
-            self.lib().read(|c| c.get_roll(roll)).unwrap().color_balance
+            balance_of(self.lib(), roll)
         }
 
         fn axes(&self, frame: FrameId) -> [f32; 3] {
-            let r = self.lib().read(|c| c.load_recipe(frame)).unwrap().unwrap();
-            [r.color.red_cyan, r.color.green_magenta, r.color.blue_yellow]
+            axes_of(&self.recipe(frame))
+        }
+
+        fn recipe(&self, frame: FrameId) -> Recipe {
+            self.lib().read(|c| c.load_recipe(frame)).unwrap().unwrap()
         }
 
         /// Writes a separate 1-channel infrared file of the given size.
@@ -706,103 +665,37 @@ mod tests {
         let paths: Vec<PathBuf> = names
             .iter()
             .enumerate()
-            .map(|(i, n)| s.cast_scan(n, SEEDS[i % 3], CASTS[i % 3], (200, 140)))
+            .map(|(i, n)| s.cast_scan(n, SEEDS[i % 3], CASTS[i % 3]))
             .collect();
         let (ctx, _) = JobCtx::standalone();
         import_tiffs(s.lib(), roll, &paths, &ctx, &Events::default()).unwrap()
     }
 
     #[test]
-    fn a_scan_import_stores_the_median_balance_on_the_roll_and_writes_it_into_every_frame() {
+    fn a_scan_import_leaves_the_colour_axes_at_0_with_and_without_a_stored_balance() {
         let s = Setup::new("balance");
-        let result = import_casts(&s, s.roll, &["a.tif", "b.tif", "c.tif"]);
-        assert_eq!(result.frames.len(), 3);
-        assert!(
-            result.warnings.is_empty(),
-            "every frame was judged: {:?}",
-            result.warnings
-        );
-
-        // Each frame alone on a roll of its own: its balance is its own estimate.
-        let own: Vec<[f32; 3]> = ["a.tif", "b.tif", "c.tif"]
-            .iter()
-            .enumerate()
-            .map(|(i, name)| {
-                let roll = s.new_roll(name);
-                let path = s.cast_scan(name, SEEDS[i], CASTS[i], (200, 140));
-                let (ctx, _) = JobCtx::standalone();
-                import_tiffs(s.lib(), roll, &[path], &ctx, &Events::default()).unwrap();
-                s.balance_of(roll).expect("a single frame is judged")
-            })
-            .collect();
-        assert!(
-            own[0] != own[1] && own[1] != own[2],
-            "casts differ: {own:?}"
-        );
-
-        let median = gtp_edit::roll_balance(&own).unwrap();
-        assert_eq!(s.balance_of(s.roll), Some(median));
-        for id in &result.frames {
-            assert_eq!(s.axes(*id), median);
-            let frame = s.lib().read(|c| c.get_frame(*id)).unwrap();
-            assert!(frame.edited_at.is_none());
-        }
-        assert_eq!(
-            result.rebalanced.len(),
-            3,
-            "their thumbnails are made again"
-        );
-    }
-
-    #[test]
-    fn a_second_import_into_a_roll_with_a_balance_uses_it_directly() {
-        let s = Setup::new("balance-second");
-        import_casts(&s, s.roll, &["a.tif", "b.tif"]);
-        let stored = s.balance_of(s.roll).unwrap();
-        let again = import_casts(&s, s.roll, &["c.tif"]);
-        assert_eq!(s.axes(again.frames[0]), stored);
-        assert_eq!(s.balance_of(s.roll), Some(stored), "the first stays");
-        assert!(again.rebalanced.is_empty(), "it had it from the start");
-        assert!(again.warnings.is_empty());
-    }
-
-    #[test]
-    fn a_job_with_no_judgeable_frame_stores_no_balance_and_says_so() {
-        let s = Setup::new("balance-none");
-        // 30 by 20 pixels, a frame of fewer pixels than an estimate needs.
-        let tiny = s.cast_scan("tiny.tif", 1, CASTS[0], (30, 20));
-        let (ctx, _) = JobCtx::standalone();
-        let result = import_tiffs(s.lib(), s.roll, &[tiny], &ctx, &Events::default()).unwrap();
-        assert_eq!(result.frames.len(), 1);
-        assert_eq!(s.balance_of(s.roll), None);
-        assert_eq!(s.axes(result.frames[0]), [0.0; 3]);
-        assert_eq!(
-            result.warnings,
-            vec![ImportWarning {
-                frame_id: result.frames[0],
-                kind: ImportWarningKind::BalanceSkipped
-            }]
-        );
-        assert!(result.rebalanced.is_empty());
-    }
-
-    #[test]
-    fn a_frame_that_cannot_be_judged_still_gets_the_rolls_balance() {
-        let s = Setup::new("balance-unjudged");
-        let mut paths = vec![
-            s.cast_scan("a.tif", SEEDS[0], CASTS[0], (200, 140)),
-            s.cast_scan("tiny.tif", 2, CASTS[1], (30, 20)),
-            s.cast_scan("c.tif", SEEDS[2], CASTS[2], (200, 140)),
-        ];
-        paths.sort();
-        let (ctx, _) = JobCtx::standalone();
-        let result = import_tiffs(s.lib(), s.roll, &paths, &ctx, &Events::default()).unwrap();
-        let balance = s.balance_of(s.roll).expect("two frames were judged");
-        assert_eq!(result.frames.len(), 3);
-        for id in &result.frames {
-            assert_eq!(s.axes(*id), balance);
-        }
-        assert!(result.warnings.is_empty());
+        let stored = s.new_roll("Stored");
+        store_balance(s.lib(), stored);
+        let names = ["a.tif", "b.tif", "c.tif"];
+        let made = |result: &ImportResult| -> Vec<(Recipe, Vec<u8>)> {
+            assert_eq!(result.frames.len(), 3);
+            assert_eq!(result.warnings, Vec::<ImportWarning>::new());
+            result
+                .frames
+                .iter()
+                .map(|id| {
+                    assert_eq!(s.axes(*id), [0.0; 3]);
+                    let frame = s.lib().read(|c| c.get_frame(*id)).unwrap();
+                    assert!(frame.edited_at.is_none());
+                    (s.recipe(*id), thumb_pixels(s.lib(), *id))
+                })
+                .collect()
+        };
+        let without = made(&import_casts(&s, s.roll, &names));
+        let with = made(&import_casts(&s, stored, &names));
+        assert_eq!(with, without, "recipes and thumbnails");
+        assert_eq!(s.balance_of(s.roll), None, "nothing is stored");
+        assert_eq!(s.balance_of(stored), Some(STORED_BALANCE), "it stays");
     }
 
     #[test]
@@ -915,11 +808,7 @@ mod tests {
                 .edited_at
                 .is_some());
         }
-        assert_eq!(
-            s.balance_of(bw),
-            None,
-            "a black-and-white roll has no balance"
-        );
+        assert_eq!(s.balance_of(bw), None, "an import stores no balance");
 
         // A colour roll's frames are as they were: per channel, mono off.
         let colour =
@@ -1213,45 +1102,42 @@ mod tests {
 
     #[test]
     fn cancel_keeps_finished_frames_only() {
-        let s = Setup::new("cancel");
-        let paths: Vec<PathBuf> = (1..=4)
-            .map(|i| s.scan(&format!("c{i}.tif"), i, false))
-            .collect();
-        let (ctx, flag) = JobCtx::standalone();
-        let events = Events {
-            cancel_after: Some((2, flag)),
-            ..Events::default()
-        };
-        let err = import_tiffs(s.lib(), s.roll, &paths, &ctx, &events).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Cancelled);
-        assert_eq!(
-            s.lib()
-                .read(|c| c.count_frames(Some(s.roll), None, false))
-                .unwrap(),
-            2
-        );
-        let originals = s.lib().root().join("originals").join(s.roll.to_string());
-        let frame_dirs = std::fs::read_dir(&originals).unwrap().count();
-        assert_eq!(frame_dirs, 2, "no folder of an unfinished frame is left");
-        assert_eq!(
-            counters::read(s.lib()).unwrap().frames_imported,
-            2,
-            "the frames that finished are counted even though the job was cancelled"
-        );
-        // The unfinished frame left no thumbnail. The two finished frames got the roll's colour
-        // balance when the job ended, so their thumbnails were dropped to be rebuilt from the
-        // saved recipe when asked for (nothing stale is left).
-        assert_eq!(files_under(&s.lib().root().join("thumbs")), 0);
-        let balance = s.balance_of(s.roll).expect("the two frames were judged");
-        let frames = s.lib().read(|c| c.list_frames(s.roll)).unwrap();
-        let develop = crate::services::develop::DevelopService::default();
-        let thumbnails = crate::services::thumbnails::ThumbnailService::default();
-        for frame in frames {
-            assert_eq!(s.axes(frame.id), balance);
-            let bytes = thumbnails.thumbnail(&develop, s.lib(), frame.id).unwrap();
-            assert!(bytes.starts_with(&[0xFF, 0xD8]));
+        for stored in [false, true] {
+            let s = Setup::new("cancel");
+            if stored {
+                store_balance(s.lib(), s.roll);
+            }
+            let paths: Vec<PathBuf> = (1..=4)
+                .map(|i| s.scan(&format!("c{i}.tif"), i, false))
+                .collect();
+            let (ctx, flag) = JobCtx::standalone();
+            let events = Events {
+                cancel_after: Some((2, flag)),
+                ..Events::default()
+            };
+            let err = import_tiffs(s.lib(), s.roll, &paths, &ctx, &events).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Cancelled);
+            assert_eq!(
+                s.lib()
+                    .read(|c| c.count_frames(Some(s.roll), None, false))
+                    .unwrap(),
+                2
+            );
+            let originals = s.lib().root().join("originals").join(s.roll.to_string());
+            let frame_dirs = std::fs::read_dir(&originals).unwrap().count();
+            assert_eq!(frame_dirs, 2, "no folder of an unfinished frame is left");
+            assert_eq!(
+                counters::read(s.lib()).unwrap().frames_imported,
+                2,
+                "the frames that finished are counted even though the job was cancelled"
+            );
+            // The unfinished frame left no thumbnail; the finished frames keep theirs.
+            assert_eq!(files_under(&s.lib().root().join("thumbs")), 2);
+            for frame in s.lib().read(|c| c.list_frames(s.roll)).unwrap() {
+                assert_eq!(s.axes(frame.id), [0.0; 3]);
+            }
+            assert_eq!(s.balance_of(s.roll), stored.then_some(STORED_BALANCE));
         }
-        assert_eq!(files_under(&s.lib().root().join("thumbs")), 2);
     }
 
     #[test]
@@ -1453,7 +1339,7 @@ mod tests {
                 confidence,
             };
             ensure_roll_base(s.lib(), s.roll, estimate).unwrap();
-            let (recipe, _, _) = analyse_for_import(
+            let (recipe, _) = analyse_for_import(
                 s.lib(),
                 s.roll,
                 sprocket_scan(),
@@ -1477,7 +1363,7 @@ mod tests {
         // This job analyzes its frame on the guess (the frame has no rebate to improve on it) ...
         let path = tight_scan(&s);
         let rgb = to_f32_linear(&read_tiff16(&path, &Limits::default()).unwrap()).unwrap();
-        let (recipe, input, _) = analyse_for_import(
+        let (recipe, input) = analyse_for_import(
             s.lib(),
             s.roll,
             rgb,

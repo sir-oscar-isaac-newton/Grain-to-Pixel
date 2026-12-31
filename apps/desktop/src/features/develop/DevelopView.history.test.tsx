@@ -15,7 +15,7 @@ import {
 import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { resetThumbnails } from '../library/thumbnails';
 import { DevelopView } from './DevelopView';
-import { daylightOf, levelsOf } from './recipe-parts';
+import { colourOf, daylightOf, levelsOf } from './recipe-parts';
 import { MERGE_WINDOW_MS } from './history';
 import { SAVE_DELAY_MS } from './use-develop';
 
@@ -628,6 +628,42 @@ describe('Develop undo, redo and reset', () => {
       await user.click(button('Re-run auto levels'));
       await waitFor(() => expect(levelsOf(lastRender()).black).toEqual([0.01, 0.02, 0.03]));
       expect(baseOfLast()).toEqual(picked);
+    });
+
+    describe('and a colour balance an older version stored on the roll', () => {
+      const STORED: [number, number, number] = [7.25, -3.5, 5.125];
+      const axes = (red_cyan: number, green_magenta: number, blue_yellow: number) => ({
+        red_cyan,
+        green_magenta,
+        blue_yellow,
+      });
+      const openWith = async (color: object, stored: typeof STORED | null) => {
+        state.recipes['summer-f00001'] = makeRecipe('saved', { color });
+        const opened = await openFrame();
+        state.rolls = state.rolls.map((r) => ({ ...r, color_balance: stored }));
+        act(() => useLibraryStore.setState({ rolls: state.rolls }));
+        await opened.user.click(button('Re-run auto levels'));
+        await waitFor(() => expect(levelsOf(lastRender()).black).toEqual([0.05, 0.06, 0.07]));
+        return opened;
+      };
+
+      it('is cleared by auto levels, other colour settings stay, and undo brings it back', async () => {
+        const { user } = await openWith({ ...axes(...STORED), tint: 12, vibrance: 9 }, STORED);
+        expect(colourOf(lastRender())).toMatchObject({ ...axes(0, 0, 0), tint: 12, vibrance: 9 });
+        await waitFor(() => expect(colourOf(savedRecipe())).toMatchObject(axes(0, 0, 0)), {
+          timeout: SAVE_DELAY_MS * 4,
+        });
+        await user.click(button('Undo'));
+        await waitFor(() => expect(colourOf(lastRender())).toMatchObject(axes(...STORED)));
+      });
+
+      it.each([
+        ['one axis was moved', axes(7.25, -3.5, 6), STORED],
+        ['the roll has none', axes(...STORED), null],
+      ])('leaves the colour alone when %s', async (_, color, stored) => {
+        await openWith(color, stored);
+        expect(colourOf(lastRender())).toMatchObject(color);
+      });
     });
 
     it('reset one level of a picked frame to the automatic one on that base', async () => {

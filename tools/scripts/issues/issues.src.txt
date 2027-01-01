@@ -1497,7 +1497,7 @@ type: chore
 size: S
 estimate: 0.5d
 legacy: GTP-096
-deps: T-06, D-05, Q-04, Q-05, Q-06
+deps: T-06, D-05, Q-04, Q-05, Q-06, P-50, P-51, P-52, U-41, U-42, U-43
 needs: human
 adr: no
 spec: specification sections 15 and 16
@@ -3700,6 +3700,81 @@ MIGRATIONS: none; the new recipe field is optional and a recipe without it means
 TESTS: as in ac, with fake planes; no scanner.
 NOTES: approved by the owner on 2026-12-31 with these choices: frames already edited switch too, and the panel lets the owner choose the cleaner. From R-09 (nkscan 0.22.0, LS-50, normal quality): it does not refuse silver black-and-white film but damages it, so the film type of the roll must block it; it rewrites 25 to 40 % of a colour negative, mostly grain, keeps about 80 % of the finest texture and darkens the picture by about 0.5 L*; a 4000 dpi frame takes 110 to 136 ms plus 33 to 47 ms to turn the planes, and 92 to 128 MiB. Its planes must run along the film from left to right, so scans that are taller than wide are turned first. The scans and pictures stay local and are never committed. Out of scope: nkscan's fine quality, cleaning during a scan, slides, manual retouching, and long hairs that our cleaner takes for the holder.
 
+## P-50
+title: Update the preview while a slider is dragged
+milestone: M7
+type: feature
+size: M
+estimate: 1d
+deps:
+adr: no
+spec: specification section 11 (performance budgets); docs/research/benchmark.md (every limit before the release)
+desc: The picture stands still while a slider is dragged and changes only when the mouse pauses. One step takes 182 ms on screen, and 250 ms with every tool on, against a limit of 100 ms. Make the picture follow the slider, and bring a move to another area at 1:1 and the opening of a frame within their limits too.
+ac:
+- The picture keeps updating during a normal drag, with every tool on too; the last position always ends up on screen
+- One step takes at most 100 ms on screen, with the automatic recipe and with every tool on, on 6 and on 4 cores
+- If a 1600 px preview cannot be ready in that time, the preview during the drag is smaller and slightly softer; on release it is the sharp 2048 px one, as today
+- At 1:1, a move to another area of a picture already rendered takes at most 50 ms on screen (102 ms before)
+- Opening a frame with every tool on takes at most 1.5 s on 4 cores (1.50 to 1.52 s before)
+- The released picture and the exports are identical to before, and older previews never replace newer ones
+- Measured in the real window with tools/scripts/budgets before and after; the results go into the benchmark note and the specification
+- Tests: updates during a steady drag, the last position wins, the size during a drag and on release, and identical released pictures
+tech:
+FILES: apps/desktop/src/features/develop (use-develop.ts, use-detail.ts), crates/gtp-app/src/services/develop.rs, crates/gtp-app/src/pipeline, docs/specification.md, docs/research/benchmark.md.
+ROUTES: none new expected; the plan asks first if one is needed.
+MIGRATIONS: none.
+TESTS: as in ac, with artificial pictures; the timings are measured by hand, not in CI.
+NOTES: approved by the owner on 2027-01-01. Chosen: a smaller preview during the drag is allowed when needed, which section 11 names as the first step. Known: each move during a drag restarts a 40 ms wait, so nothing is asked for until the mouse pauses, and a newer request cancels the one that is running. Of the 182 ms, about 46 pass before the request, 102 in the render and the transfer and 34 after it. A 1:1 area takes 4 ms in the service, so most of its time is the transfer and the drawing. Out of scope: rendering on the graphics card.
+
+## P-51
+title: Import LS-50 scans within 8 seconds
+milestone: M7
+type: feature
+size: M
+estimate: 1d
+deps:
+adr: no
+spec: specification section 11 (performance budgets) and the rule for originals (lossless 16-bit TIFF, Deflate with predictor); docs/research/benchmark.md (every limit before the release)
+desc: Importing one LS-50 scan with its infrared plane takes 10.8 s against a limit of 8 s, and about 10 s of that is the compression of the file on one core. Use several cores for it.
+ac:
+- At most 8 s per scan, on 6 and on 4 cores
+- Originals stay lossless 16-bit TIFF with Deflate and predictor, and every stored value reads back identical, the infrared plane included
+- Existing libraries open unchanged, and files written the new way open in a TIFF reader other than ours
+- The hash checks of the import work as before
+- The pull request reports the file size before and after, the memory used, and the effect on storing a merged triplet and on exporting a TIFF
+- Tests: identical values for one, three and four channels and for odd sizes, the same file whatever the number of threads, and a failed write leaves no half file
+tech:
+FILES: crates/gtp-io/src/tiff.rs, its tests, docs/specification.md, docs/research/benchmark.md.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: as in ac, with artificial pictures; the timing is measured by hand on a local scan, not in CI.
+NOTES: approved by the owner on 2027-01-01. Known: the writer compresses strip after strip on one core, writing the same 188 MB scan uncompressed takes 0.24 s, and the reader already reads strips in parallel. A new dependency needs approval first. The scans stay local and are never committed.
+
+## P-52
+title: Keep exports within 1.5 GB of memory
+milestone: M7
+type: feature
+size: M
+estimate: 1d
+deps:
+adr: no
+spec: specification section 11 (performance budgets); docs/research/benchmark.md (every limit before the release)
+desc: Exporting an LS-50 scan with every tool on takes up to 1.93 GB in the app's own process while the 1:1 picture is open, against a limit of 1.5 GB. From the Library it is 1.49 GB, which is close to the limit.
+ac:
+- The app's own process stays within 1.5 GB during an export of an LS-50 scan, from the Library and from Develop, with every tool on and the 1:1 picture open
+- The 1:1 picture and the copy kept after noise reduction are released before an export, and the 1:1 view shows its picture again afterwards without the user doing anything
+- A 1:1 view used during an export does not push it over the limit
+- Exported files are identical to before, and the export stays within its time limits
+- Specification section 11 says that the limit counts the app's own process
+- Measured in the real window with tools/scripts/budgets before and after; the results go into the benchmark note
+- Tests: the release before an export, the 1:1 view during and after one, a cancelled and a failed export, and identical files
+tech:
+FILES: crates/gtp-app/src/services (export.rs, develop.rs), crates/gtp-app/src/pipeline, apps/desktop/src/features/develop (use-detail.ts), docs/specification.md, docs/research/benchmark.md.
+ROUTES: none new expected; `develop_release_detail` exists.
+MIGRATIONS: none.
+TESTS: as in ac, with artificial pictures; memory is measured by hand, not in CI.
+NOTES: approved by the owner on 2027-01-01. Chosen: the limit counts the app's own process, which does the export; the browser window adds 200 to 300 MB and falls under the idle memory limit. Known: the 1:1 view holds a 96 MB picture and a 288 MB copy after noise reduction. Out of scope: an export in tiles.
+
 ## T-15
 title: Dependency checks pass again after a vulnerability in url
 milestone: M6
@@ -3980,3 +4055,71 @@ ROUTES: none expected; the style goes through the existing settings commands.
 MIGRATIONS: none (settings.json only, read with a fallback).
 TESTS: as in ac.
 NOTES: asked for by the owner on 2026-12-21 after mockups of the three styles. Approved: changes to packages/ui and the settings field. Out of scope: layout changes, a custom title bar or menu bar, and the minilab C/M/Y/D keys and per-frame correction numbers (a separate feature issue).
+
+## U-41
+title: Show the picture when an edited frame is opened again
+milestone: M7
+type: feature
+size: S
+estimate: 0.5d
+deps:
+adr: no
+spec: specification section 7 (UI); docs/research/benchmark.md (every limit before the release)
+desc: After an edit, leaving a frame and opening it again shows no preview until something is changed. Develop starts its request numbers again at each opening, and the service drops requests with a lower number than it has seen for that frame.
+ac:
+- The preview appears every time a frame is opened again, edited or not, from the Library and when switching between frames in Develop
+- The same holds when two frames are compared
+- Older previews still never replace newer ones
+- A test fails without the fix, and the fix is checked in the real window
+tech:
+FILES: apps/desktop/src/features/develop/use-develop.ts and its tests.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: a second opening asks with a higher number than the first; the order of answers stays guarded; comparing two frames.
+NOTES: approved by the owner on 2027-01-01. The 1:1 view (use-detail.ts) already avoids this by starting from the clock; do the same. To be done first of the six issues from Q-06.
+
+## U-42
+title: Keep memory down after scrolling a large library
+milestone: M7
+type: feature
+size: M
+estimate: 1d
+deps:
+adr: no
+spec: specification section 11 (performance budgets); docs/research/benchmark.md (every limit before the release)
+desc: The app uses about 115 MB with 5,000 frames after the start, but 294 to 299 MB ten seconds after scrolling through all of them, and 380 to 386 MB in some runs, against a limit of 300 MB. Most of the growth is in the graphics process of the browser window. The cause is not known.
+ac:
+- The cause is found and written down in the benchmark note
+- At most 300 MB in every run, ten seconds after scrolling through 5,000 frames, counted as in the note and over at least six runs
+- Scrolling stays at 60 fps, and thumbnails do not flicker or come back slower
+- Measured in the real window with tools/scripts/budgets before and after
+- Tests: the limit of the thumbnail cache, and that a picture on screen is never dropped
+- The benchmark note and the specification are updated
+tech:
+FILES: apps/desktop/src/features/library (thumbnails.ts, FrameGrid.tsx), the window's settings in apps/desktop/src-tauri if the cause is there, docs/research/benchmark.md, docs/specification.md.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: as in ac; memory is measured by hand, not in CI.
+NOTES: approved by the owner on 2027-01-01. Find the cause before changing anything. If it lies in the graphics driver or in WebView2 and cannot be fixed here, stop and report it to the owner. Known: up to 600 thumbnails of about 57 KB are kept as files in memory, and at most 60 pictures are in the page at once.
+
+## U-43
+title: Fix double-click in the Library and slider values that stick
+milestone: M7
+type: feature
+size: S
+estimate: 0.5d
+deps:
+adr: no
+spec: specification section 7 (UI); docs/research/benchmark.md (every limit before the release)
+desc: Two small faults found in Q-06. A double-click on a thumbnail that is not selected does not open it, because the first click shows the tags bar above the grid and moves the thumbnail away. And a slider ignores its last released value when a later drag reaches it again.
+ac:
+- A double-click opens a thumbnail that was not selected, in every row and at every window size
+- A slider accepts its last released value again in a later drag, and a key press still gives one change, not two
+- Single clicks, selecting several frames and the arrow keys work as before
+- Tests: both faults, each failing without its fix; the double-click is checked in the real window too
+tech:
+FILES: apps/desktop/src/features/library (FrameGrid.tsx and the view around it), packages/ui/src/Slider.tsx, and their tests.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: approved by the owner on 2027-01-01. The slider fix changes packages/ui, so the plan asks for approval of that change. The reference kept in Slider.tsx is there because a key press reports its release before its move. Prefer a layout in which the grid does not move on a first click.

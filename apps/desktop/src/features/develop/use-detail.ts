@@ -87,6 +87,8 @@ interface Flight extends Picture {
   seq: number;
   region: DetailRegion;
   probe: boolean;
+  /** The view it was made for: an object that is new with every move. */
+  at: object;
 }
 
 const samePicture = (a: Picture, b: Picture) =>
@@ -189,6 +191,8 @@ export function useDetail(input: DetailInput): DetailState {
       // The size is not known: only a tiny request can find it out.
       if (!sizeWanted && (view.fit || zoom <= 1)) return;
       if (flight.current?.probe && flight.current.frameId === frameId) return;
+      // It failed for this view: asked for again only when the view or the picture changes.
+      if (asked.current?.probe && asked.current.at === moved) return;
       region = PROBE_REGION;
       probe = true;
     } else {
@@ -223,7 +227,7 @@ export function useDetail(input: DetailInput): DetailState {
 
     const gen = generation.current;
     const seq = nextRenderSeq();
-    const sent: Flight = { ...picture, seq, region, probe };
+    const sent: Flight = { ...picture, seq, region, probe, at: moved };
     flight.current = sent;
     asked.current = sent;
     setError(null);
@@ -276,6 +280,7 @@ export function useDetail(input: DetailInput): DetailState {
     sizeWanted,
     armed,
     onFull,
+    moved,
     rested,
     answers,
   ]);

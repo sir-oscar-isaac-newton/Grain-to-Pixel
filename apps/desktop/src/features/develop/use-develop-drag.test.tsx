@@ -341,3 +341,97 @@ describe('useDevelop opening a frame', () => {
     expect(result.current.showingBefore).toBe(true);
   });
 });
+
+describe('useDevelop when "before" or a picker supersedes the edit', () => {
+  // The stage is small, so a frame opens with a picture smaller than the sharp one.
+  const screen = { current: { stage: { width: 600, height: 400 }, zoom: 0.3 } };
+
+  beforeEach(() => {
+    resetFake();
+    forgetDragTimes();
+    requests = [];
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    ipc.developRender.mockImplementation(answerAtOnce);
+  });
+
+  const all = () => requests.map((r) => [r.tag, r.edge === RELEASE_EDGE, r.outcome]);
+
+  it('asks for the sharp picture of an opened frame again', async () => {
+    slowBackend(() => 50);
+    const { result } = renderHook(() => useDevelop('f1', screen));
+    await advance(75);
+    expect(requests).toHaveLength(2);
+    act(() => result.current.setPickView('base'));
+    act(() => result.current.setPickView(null));
+    await advance(1000);
+    expect(all()).toEqual([
+      ['saved', false, 'drawn'],
+      ['saved', true, 'cancelled'],
+      ['saved', true, 'drawn'],
+      ['saved', true, 'drawn'],
+    ]);
+    expect(result.current.preview?.seq).toBe(ipc.developRender.mock.calls[3]?.[3]);
+  });
+
+  it('asks for the released picture again', async () => {
+    slowBackend(() => 50);
+    const hook = renderHook(({ id }) => useDevelop(id, screen), { initialProps: { id: 'f1' } });
+    await advance(500);
+    requests = [];
+    move(hook, 'moved');
+    await advance(60);
+    release(hook, 'released');
+    await advance(10);
+    act(() => hook.result.current.toggleBefore());
+    await advance(1000);
+    expect(all()).toEqual([
+      ['moved', false, 'drawn'],
+      ['released', true, 'cancelled'],
+      ['auto', true, 'drawn'],
+      ['released', true, 'drawn'],
+    ]);
+  });
+
+  it('lets every picker that follows another finish first', async () => {
+    slowBackend(() => 50);
+    const { result } = renderHook(() => useDevelop('f1', screen));
+    await advance(10);
+    expect(requests).toHaveLength(1);
+    act(() => result.current.setPickView('scan'));
+    // The first picture is answered by now, the picker's is not.
+    await advance(45);
+    act(() => result.current.setPickView('base'));
+    await advance(1000);
+    expect(result.current.showingBase).toBe(true);
+    expect(result.current.preview?.seq).toBe(ipc.developRender.mock.calls[2]?.[3]);
+    expect(all()).toEqual([
+      ['saved', false, 'cancelled'],
+      ['saved', true, 'cancelled'],
+      ['saved', true, 'drawn'],
+      ['saved', true, 'drawn'],
+    ]);
+  });
+
+  it('does not ask again for a picture an edit has replaced, or one refused for no such reason', async () => {
+    slowBackend(() => 50);
+    const hook = renderHook(({ id }) => useDevelop(id, screen), { initialProps: { id: 'f1' } });
+    await advance(500);
+    requests = [];
+    release(hook, 'a');
+    await advance(10);
+    act(() => hook.result.current.toggleBefore());
+    await advance(10);
+    release(hook, 'b');
+    await advance(1000);
+    expect(requests.filter((r) => r.tag === 'a')).toHaveLength(1);
+
+    requests = [];
+    state.previewSeqs.f1 = Number.MAX_SAFE_INTEGER;
+    release(hook, 'c');
+    await advance(1000);
+    expect(all()).toEqual([['c', true, 'cancelled']]);
+  });
+});

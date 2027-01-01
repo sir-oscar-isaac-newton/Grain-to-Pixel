@@ -22,6 +22,8 @@ const version = {};
 interface Props {
   recipe: Recipe;
   x: number;
+  /** The size of the full picture is not known yet. */
+  unknown?: boolean;
 }
 
 let outcomes: string[] = [];
@@ -47,12 +49,10 @@ function slowBackend(ms: number) {
   });
 }
 
-function useHarness({ recipe, x }: Props) {
-  const [full, setFull] = useState<FullSize | null>({
-    frameId: 'f1',
-    width: 4096,
-    height: 2731,
-  });
+function useHarness({ recipe, x, unknown }: Props) {
+  const [full, setFull] = useState<FullSize | null>(
+    unknown ? null : { frameId: 'f1', width: 4096, height: 2731 },
+  );
   const [offsets] = useState(() => new Map<number, { x: number; y: number }>());
   const offset = offsets.get(x) ?? { x, y: 0 };
   offsets.set(x, offset);
@@ -170,6 +170,22 @@ describe('useDetail', () => {
     rerender({ recipe: saved, x: -40 });
     await advance(10);
     expect(calls()).toHaveLength(2);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('does not ask again by itself for a size that failed', async () => {
+    state.detailFail = 'The scan could not be read.';
+    const { result, rerender } = renderHook(useHarness, {
+      initialProps: { recipe: saved, x: 0, unknown: true } as Props,
+    });
+    act(() => result.current.learnSize());
+    await advance(1000);
+    expect(calls()).toHaveLength(1);
+    expect(result.current.error).toBe('The scan could not be read.');
+    state.detailFail = null;
+    rerender({ recipe: saved, x: -40, unknown: true });
+    await advance(10);
+    expect(result.current.oneToOne).toBe(2);
     expect(result.current.error).toBeNull();
   });
 });

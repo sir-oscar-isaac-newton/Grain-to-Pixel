@@ -1036,7 +1036,6 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
               key={reference.id}
               id={reference.id}
               frameLabel={referenceLabel}
-              nextSeq={develop.nextSeq}
               link={link}
               revision={referenceRevision}
             />

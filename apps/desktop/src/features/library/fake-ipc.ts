@@ -352,6 +352,20 @@ export function defaultCameraSettings(): CameraSetting[] {
   ];
 }
 
+/**
+ * The backend's rule for render numbers: per frame it remembers the highest one it has seen and
+ * answers `Cancelled` to a lower one (an equal one is allowed).
+ */
+function seeRender(latest: Record<string, number>, id: string, seq: number) {
+  latest[id] = Math.max(latest[id] ?? seq, seq);
+}
+
+function refuseSuperseded(latest: Record<string, number>, id: string, seq: number) {
+  if ((latest[id] ?? seq) > seq) {
+    throw new IpcError({ code: 'Cancelled', message: 'A newer request replaced this one.' });
+  }
+}
+
 export const state = {
   details: null as LibraryDetails | null,
   lastLibrary: null as string | null,
@@ -370,6 +384,9 @@ export const state = {
   recipes: {} as Record<string, Recipe>,
   /** Frames whose renders fail in Develop, with the message. */
   renderFails: {} as Record<string, string>,
+  /** The highest render number seen per frame: for previews, and separately for details. */
+  previewSeqs: {} as Record<string, number>,
+  detailSeqs: {} as Record<string, number>,
   /** The size of the full-size picture `developRenderDetail` answers for (3:2, 2 x the proxy). */
   detailFull: { width: 4096, height: 2731 },
   /** A detail request waits for this to settle before it answers (null: answers at once). */
@@ -1040,14 +1057,25 @@ export const ipc = {
   }),
   logClientEvent: vi.fn(async () => undefined),
   developRender: vi.fn(async (id: string, recipe: Recipe, maxEdge: number, seq: number) => {
+    // Checked as the request arrives, and again just before it is answered.
+    seeRender(state.previewSeqs, id, seq);
+    refuseSuperseded(state.previewSeqs, id, seq);
+    await Promise.resolve();
+    refuseSuperseded(state.previewSeqs, id, seq);
     const failure = state.renderFails[id];
     if (failure) throw new IpcError({ code: 'Internal', message: failure });
     return makePreview(recipe, maxEdge, seq);
   }),
-  developReleaseDetail: vi.fn(async () => undefined),
+  developReleaseDetail: vi.fn(async () => {
+    // The backend forgets the detail requests' numbers when the view is left.
+    state.detailSeqs = {};
+  }),
   developRenderDetail: vi.fn(
     async (id: string, recipe: Recipe, region: DetailRegion, seq: number): Promise<Detail> => {
+      seeRender(state.detailSeqs, id, seq);
+      refuseSuperseded(state.detailSeqs, id, seq);
       if (state.detailGate) await state.detailGate;
+      refuseSuperseded(state.detailSeqs, id, seq);
       if (state.detailCancel) {
         throw new IpcError({ code: 'Cancelled', message: 'A newer request replaced this one.' });
       }
@@ -1297,6 +1325,8 @@ export function resetFake() {
   state.noAnalysis = new Set();
   state.recipes = {};
   state.renderFails = {};
+  state.previewSeqs = {};
+  state.detailSeqs = {};
   state.detailFull = { width: 4096, height: 2731 };
   state.detailGate = null;
   state.detailFail = null;

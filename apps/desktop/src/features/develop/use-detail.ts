@@ -6,6 +6,7 @@ import {
   type Recipe,
   type DetailRegion,
 } from '../../shared/ipc';
+import { nextRenderSeq } from './render-seq';
 import { PROBE_REGION, contains, coveredPart, requestRegion, visiblePart } from './detail-region';
 import { oneToOneZoom, type Size, type View } from './viewport';
 
@@ -148,8 +149,7 @@ export function useDetail(input: DetailInput): DetailState {
     }
 
     const gen = generation.current;
-    // Rises across frames and visits to the view, as the backend keeps the newest per frame.
-    const seq = Math.max(lastSeq.current + 1, Date.now());
+    const seq = nextRenderSeq();
     lastSeq.current = seq;
     flight.current = { frameId, recipe, version, region, probe };
     setError(null);

@@ -236,9 +236,7 @@ export async function enterOneToOne(cdp) {
 
 /**
  * From the Library: into the frame, into 1:1, two changes there and some pans. Each visit needs a
- * new app process. The full-size picture is then not there yet, and after an edit the same frame
- * opened again in one process shows no preview at all: the view's sequence numbers start again
- * below those the backend holds for the frame (use-develop.ts).
+ * new app process, so that the full-size picture is not there yet.
  */
 async function detailVisit(cdp, results) {
   const opened = await openFrame(cdp);

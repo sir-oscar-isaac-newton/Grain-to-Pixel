@@ -46,8 +46,14 @@ describe('useDevelop', () => {
       expect(result.current.recipe).toEqual(makeRecipe('saved'));
       expect(ipc.developOpen).toHaveBeenCalledWith('f1');
       expect(ipc.developRender).toHaveBeenCalledTimes(1);
-      expect(ipc.developRender).toHaveBeenCalledWith('f1', makeRecipe('saved'), RELEASE_EDGE, 1);
-      expect(result.current.preview).toMatchObject({ seq: 1, width: 128 });
+      expect(ipc.developRender).toHaveBeenCalledWith(
+        'f1',
+        makeRecipe('saved'),
+        RELEASE_EDGE,
+        expect.any(Number),
+      );
+      const seq = ipc.developRender.mock.calls[0]?.[3];
+      expect(result.current.preview).toMatchObject({ seq, width: 128 });
       await waitFor(() => expect(ipc.developAnalyze).toHaveBeenCalledWith('f1', null, null));
     });
 
@@ -90,10 +96,27 @@ describe('useDevelop', () => {
 
       // The first frame's picture arrives late: it is not for this frame.
       await act(async () => {
-        slow.resolve(makePreview(makeRecipe('auto'), 2048, 1));
+        const seq = ipc.developRender.mock.calls[0]?.[3] as number;
+        slow.resolve(makePreview(makeRecipe('auto'), 2048, seq));
         await slow.promise;
       });
       expect(result.current.preview).toBe(second);
+    });
+  });
+
+  describe('a frame opened again', () => {
+    it('shows its picture after it was edited and the view was closed', async () => {
+      const first = renderHook(() => useDevelop('f1'));
+      await waitFor(() => expect(first.result.current.preview).not.toBeNull());
+      act(() => first.result.current.setRecipe(makeRecipe('a')));
+      act(() => first.result.current.setRecipe(makeRecipe('b')));
+      await waitFor(() => expect(first.result.current.busy).toBe(false));
+      first.unmount();
+
+      // The backend still remembers the numbers of the first visit.
+      const second = renderHook(() => useDevelop('f1'));
+      await waitFor(() => expect(second.result.current.preview).not.toBeNull());
+      expect(second.result.current.renderError).toBeNull();
     });
   });
 
@@ -115,7 +138,13 @@ describe('useDevelop', () => {
         await vi.advanceTimersByTimeAsync(DRAG_DELAY_MS + 5);
       });
       expect(ipc.developRender).toHaveBeenCalledTimes(1);
-      expect(ipc.developRender).toHaveBeenLastCalledWith('f1', makeRecipe('c'), DRAG_EDGE, 2);
+      expect(ipc.developRender).toHaveBeenLastCalledWith(
+        'f1',
+        makeRecipe('c'),
+        DRAG_EDGE,
+        expect.any(Number),
+      );
+      const rough = ipc.developRender.mock.calls[0]?.[3] as number;
 
       // Released: a sharp one at once, and a rough one still waiting is dropped.
       act(() => {
@@ -123,7 +152,13 @@ describe('useDevelop', () => {
         result.current.setRecipe(makeRecipe('e'), { dragging: false });
       });
       expect(ipc.developRender).toHaveBeenCalledTimes(2);
-      expect(ipc.developRender).toHaveBeenLastCalledWith('f1', makeRecipe('e'), RELEASE_EDGE, 3);
+      expect(ipc.developRender).toHaveBeenLastCalledWith(
+        'f1',
+        makeRecipe('e'),
+        RELEASE_EDGE,
+        expect.any(Number),
+      );
+      expect(ipc.developRender.mock.calls[1]?.[3]).toBeGreaterThan(rough);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(DRAG_DELAY_MS * 3);
       });

@@ -97,7 +97,7 @@
 - Commands are thin: validate input, call a `gtp-app` service, map errors. No business logic in `src-tauri`.
 - Long work (scan, import, export) runs as **jobs** on a worker thread/rayon pool, reports progress by events, and is cancellable.
 
-**Preview transport:** `develop_render` returns raw RGBA8 bytes through `tauri::ipc::Response` (no JSON/base64). While a slider is dragged the UI asks for a 1600 px long-edge render; on release it requests 2048 px. Requests carry a sequence number, and stale results are dropped.
+**Preview transport:** `develop_render` returns raw RGBA8 bytes through `tauri::ipc::Response` (no JSON/base64). While a slider is dragged the UI asks for a 1600 px long-edge render; on release it requests 2048 px. Requests carry a sequence number, and stale results are dropped: the backend keeps the highest number it saw for each frame and answers lower ones with `Cancelled`. So the numbers come from one counter in the UI that starts from the clock and only rises, also across visits to Develop and reloads of the window (U-41).
 
 **Concurrency:** one write connection (`Mutex<Connection>`, WAL mode) plus one read connection. A single render at a time per open frame (latest request wins). Export uses a rayon pool sized to `cores - 1`.
 

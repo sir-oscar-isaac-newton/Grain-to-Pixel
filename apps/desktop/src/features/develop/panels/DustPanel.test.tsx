@@ -94,7 +94,7 @@ describe('DustPanel', () => {
   });
 
   it.each([
-    ['low_resolution', 'too few pixels'],
+    ['low_resolution', 'only been tested on scans of 2000 dpi'],
     ['no_clear_film', 'no clear film'],
     ['too_much_rewritten', 'rewritten too much'],
   ] as const)('says that the simple fill ran instead of nkscan: %s', (fallback, words) => {

@@ -28,6 +28,7 @@ The lowest resolution with real scans is 2000 dpi. There, of the light spots tha
 - A frame opens later: on a 4000 dpi scan, about 0.3 s became 0.9 s (release build). The cleaner runs at opening whatever the recipe says, and its result is kept beside the uncleaned copy, so changing the choice is as quick as any slider. Each of the four cached frames holds about 34 MB more.
 - A full export took 5.0 s instead of 4.4 s, and the first 1:1 view 1.1 s instead of 0.6 s. Peak memory stayed under 1 GB.
 - A thumbnail of a frame that is not open now decodes and cleans the full scan: 1.0 s instead of 0.35 s on a 4000 dpi scan. A change that redraws a whole roll, such as its film type, takes about three times as long in the background.
+- nkscan can correct a long, opaque hair too far: in one of six frames looked at, a light line became a thin dark one in the dark parts of the picture. The simple fill leaves parts of the same hair light.
 - A small or tightly cropped scan of another program counts as low resolution.
 - A scan or an import stores a thumbnail of the uncleaned scan first, so it is not slowed down. When the job finishes, the new frames with an infrared plane get a cleaned thumbnail in the background, about a second each. Thumbnails stored before this change stay as they are until the frame is saved or rendered again.
 - The doubt about the origin of nkscan's cleaner (ADR 0032, point 5) now concerns code the app runs.

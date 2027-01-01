@@ -1433,6 +1433,15 @@
       "number": 455,
       "title": "Spike: nkscan's dust cleaner compared with ours",
       "branch": "research/issue-455-dust-cleaning",
+      "status": "completed",
+      "pr": 472,
+      "commit": "1f7a89f"
+    },
+    {
+      "id": "P-49",
+      "number": 473,
+      "title": "Use nkscan's dust cleaner for colour scans",
+      "branch": "feat/issue-473-nkscan-dust",
       "status": "in_progress",
       "pr": null,
       "commit": null

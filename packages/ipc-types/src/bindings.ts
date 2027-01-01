@@ -810,6 +810,12 @@ export type DevelopInfo_Deserialize = {
 	 *  hand, or there is none. Below 0.5 the base is a guess.
 	 */
 	roll_base_confidence?: number | null,
+	/**
+	 *  Why the app's dust fill runs on this frame in place of nkscan's cleaner, whatever the
+	 *  recipe says; `None` when the cleaner applies, and when nothing is cleaned (no infrared
+	 *  plane, or dust removal is off in Settings).
+	 */
+	dust_fallback?: DustFallback | null,
 };
 
 /**  What the Develop view needs to open a frame. */
@@ -827,6 +833,12 @@ export type DevelopInfo_Serialize = {
 	 *  hand, or there is none. Below 0.5 the base is a guess.
 	 */
 	roll_base_confidence: number | null,
+	/**
+	 *  Why the app's dust fill runs on this frame in place of nkscan's cleaner, whatever the
+	 *  recipe says; `None` when the cleaner applies, and when nothing is cleaned (no infrared
+	 *  plane, or dust removal is off in Settings).
+	 */
+	dust_fallback: DustFallback | null,
 };
 
 /**
@@ -864,21 +876,40 @@ export type DeviceInfo = {
 /**  Infrared dust removal. */
 export type Dust = Dust_Serialize | Dust_Deserialize;
 
+/**
+ *  Which cleaner removes the dust of a scan with an infrared plane (ADR 0036): `nkscan`, the
+ *  nkscan library's cleaner for colour negative film, where the app's own fill runs instead when
+ *  it does not apply; or `fill`, the app's own fill of the pixels the infrared plane marks as dust.
+ */
+export type DustCleaner = "nkscan" | "fill";
+
+/**
+ *  Why the app's fill runs on a frame in place of nkscan's cleaner: the roll is black-and-white
+ *  film, whose silver the cleaner damages; the scan has fewer pixels than the lowest resolution
+ *  the cleaner is used at; the cleaner found no clear film to measure the infrared against; or it
+ *  would have rewritten far more than a colour negative needs.
+ */
+export type DustFallback = "black_and_white" | "low_resolution" | "no_clear_film" | "too_much_rewritten";
+
 /**  Infrared dust removal. */
 export type Dust_Deserialize = {
 	enabled?: boolean,
-	/**  Threshold on the normalized IR plane, 0 to 1. */
+	/**  A recipe saved before this field existed loads with nkscan's cleaner. */
+	cleaner?: DustCleaner,
+	/**  Threshold on the normalized IR plane, 0 to 1. Used by the fill only. */
 	threshold?: number | null,
-	/**  How far the mask is grown, in pixels. */
+	/**  How far the mask is grown, in pixels. Used by the fill only. */
 	grow_px?: number,
 };
 
 /**  Infrared dust removal. */
 export type Dust_Serialize = {
 	enabled: boolean,
-	/**  Threshold on the normalized IR plane, 0 to 1. */
+	/**  A recipe saved before this field existed loads with nkscan's cleaner. */
+	cleaner: DustCleaner,
+	/**  Threshold on the normalized IR plane, 0 to 1. Used by the fill only. */
 	threshold: number | null,
-	/**  How far the mask is grown, in pixels. */
+	/**  How far the mask is grown, in pixels. Used by the fill only. */
 	grow_px: number,
 };
 

@@ -3,6 +3,7 @@
 pub mod capture;
 pub mod channel;
 pub mod coolscan;
+pub mod dust;
 pub mod files;
 pub mod fixture;
 pub mod merge;
@@ -18,6 +19,7 @@ pub use channel::{
     dominant_channel, guess_from_means, ChannelGuess, TripletChannel, MIN_LEVEL, MIN_RATIO,
 };
 pub use coolscan::CoolscanSource;
+pub use dust::{clean_dust, CleanRefusal, MAX_REWRITTEN};
 pub use files::{scan_tiff_candidates, Grouped, Rejected, TiffCandidate};
 pub use fixture::{FixtureSource, FIXTURE_DEVICE_ID, FIXTURE_STRIP_HEIGHT};
 pub use merge::{

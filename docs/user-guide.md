@@ -185,6 +185,10 @@ Tungsten film such as Vision3 500T looks blue when it was shot in daylight witho
 
 The strength was measured on one film with a Coolscan LS-50, so camera captures may want another value. In a strongly underexposed frame the darker greys stay off.
 
+## Dust removal
+
+A scan with an infrared plane has a **Dust removal** panel in Develop. **Cleaner** chooses how dust is removed: **nkscan**, the normal choice for colour negative film, or **Simple fill**, which has its own **Sensitivity** and **Widen spots by** sliders. The app uses Simple fill by itself on black-and-white rolls, on scans below 2000 dpi (nkscan has not been tested there) and where nkscan cannot work, and the panel says why. After a scan or an import the thumbnails first show the dust; cleaned ones replace them shortly after. Frames edited with an earlier version now use nkscan, so their dust looks a little different; choose Simple fill to get your earlier result back.
+
 ## Exporting pictures
 
 Select frames in the Library and press **Export…**, or press **Export…** while a frame is open in Develop. At the top of the settings, under **What to export**, choose **Converted picture** or **Negative, not converted**. Then choose a folder and a file name and press **Export**. A file that is already there is never written over: the new one gets a number, such as ` (2)`. **Save as preset…** keeps your settings for next time.

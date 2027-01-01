@@ -2,7 +2,7 @@
 // the rest. The generated recipe type allows missing fields and null numbers (a NaN travels as
 // null), so reading goes through these and always gives plain numbers.
 import { identityCurve, type CurveChannel, type CurvePoint, type CurveSet } from '@gtp/ui';
-import type { Recipe } from '../../shared/ipc';
+import type { DustCleaner, Recipe } from '../../shared/ipc';
 import { clampCrop, type CropRect } from './crop';
 
 export type Triple = [number, number, number];
@@ -369,21 +369,32 @@ export function withNoise(recipe: Recipe, values: Partial<NoiseSetting>): Recipe
   return { ...recipe, noise: { ...noiseOf(recipe), ...values } } as Recipe;
 }
 
-/** The dust removal of a recipe: on or off, the threshold (0 to 1) and the growth in pixels. */
+/**
+ * The dust removal of a recipe: on or off, which cleaner, and what the simple fill uses (the
+ * threshold, 0 to 1, and the growth in pixels).
+ */
 export interface DustSetting {
   enabled: boolean;
+  cleaner: DustCleaner;
   threshold: number;
   grow_px: number;
 }
 
 export const DUST_GROW_MAX = 10;
-export const DUST_DEFAULT: DustSetting = { enabled: true, threshold: 0.5, grow_px: 2 };
+export const DUST_DEFAULT: DustSetting = {
+  enabled: true,
+  cleaner: 'nkscan',
+  threshold: 0.5,
+  grow_px: 2,
+};
+export const DUST_CLEANERS: readonly DustCleaner[] = ['nkscan', 'fill'];
 
 /** The dust removal of a recipe as plain numbers, inside their ranges (the defaults when missing). */
 export function dustOf(recipe: Recipe): DustSetting {
   const d = recipe.dust;
   return {
     enabled: d?.enabled === undefined || d.enabled === null ? DUST_DEFAULT.enabled : d.enabled,
+    cleaner: d?.cleaner === 'fill' ? 'fill' : DUST_DEFAULT.cleaner,
     threshold: clampTo(plain(d?.threshold, DUST_DEFAULT.threshold), 0, 1),
     grow_px: Math.round(clampTo(plain(d?.grow_px, DUST_DEFAULT.grow_px), 0, DUST_GROW_MAX)),
   };

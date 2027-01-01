@@ -49,7 +49,7 @@ pub fn migrate(json: &str) -> Result<Recipe, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recipe::{Mixer, Noise, OutputSpace, SplitTone};
+    use crate::recipe::{DustCleaner, Mixer, Noise, OutputSpace, SplitTone};
 
     #[test]
     fn a_recipe_round_trips_through_json() {
@@ -80,6 +80,7 @@ mod tests {
         );
         assert_eq!(value["color"]["saturation"], 1.0);
         assert_eq!(value["dust"]["enabled"], true);
+        assert_eq!(value["dust"]["cleaner"], "nkscan");
         assert_eq!(value["output"]["space"], "srgb");
         assert_eq!(value["output"]["sharpen"]["amount"], 0.0);
         assert_eq!(value["output"]["sharpen"]["radius_px"], 1.0);
@@ -108,6 +109,23 @@ mod tests {
         assert_eq!(recipe.geometry, defaults.geometry);
         assert_eq!(recipe.color.saturation, 1.0);
         assert_eq!(recipe.dust, defaults.dust);
+    }
+
+    #[test]
+    fn a_recipe_from_before_the_dust_cleaner_loads_with_nkscan_and_keeps_its_settings() {
+        let recipe =
+            migrate(r#"{"v":1,"dust":{"enabled":false,"threshold":0.3,"grow_px":4}}"#).unwrap();
+        assert_eq!(recipe.dust.cleaner, DustCleaner::Nkscan);
+        assert!(!recipe.dust.enabled);
+        assert_eq!((recipe.dust.threshold, recipe.dust.grow_px), (0.3, 4));
+        // And one that names a cleaner keeps it.
+        let recipe = migrate(r#"{"v":1,"dust":{"cleaner":"fill"}}"#).unwrap();
+        assert_eq!(recipe.dust.cleaner, DustCleaner::Fill);
+        assert!(serde_json::to_string(&recipe)
+            .unwrap()
+            .contains(r#""cleaner":"fill""#));
+        // A cleaner nothing knows is refused, like any unknown choice.
+        assert!(migrate(r#"{"v":1,"dust":{"cleaner":"magic"}}"#).is_err());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //   vi.mock('../../shared/ipc', async () => (await import('./fake-ipc')).ipc);
 import { vi } from 'vitest';
 import type {
+  DustFallback,
   AppError,
   Detail,
   DetailRegion,
@@ -453,6 +454,8 @@ export const state = {
   verifyRefused: null as string | null,
   /** Whether the frames opened in Develop have an infrared plane. */
   hasIr: false,
+  /** Why the simple fill runs instead of nkscan's cleaner (null: it does not). */
+  dustFallback: null as DustFallback | null,
   /** The frame the analysis finds, and how sure it is. */
   frameRect: { x: 0.05, y: 0.1, w: 0.9, h: 0.8 },
   frameConfidence: 0.9,
@@ -872,6 +875,7 @@ export const ipc = {
       recipe: state.recipes[id] ?? makeRecipe('saved'),
       roll_base: state.rollBase,
       roll_base_confidence: state.rollBaseConfidence,
+      dust_fallback: state.dustFallback,
     };
   }),
   developAnalyze: vi.fn(
@@ -1311,6 +1315,7 @@ export function resetFake() {
   state.exportedAt = '2026-11-05T10:00:00Z';
   state.verifies = 0;
   state.hasIr = false;
+  state.dustFallback = null;
   state.verifyRefused = null;
   state.exports = [];
   state.flags = { ...DEFAULT_FLAGS };

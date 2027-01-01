@@ -836,9 +836,23 @@
     },
     "dust": {
       "heading": "Dust removal",
-      "note": "Removes the dust and scratches that the infrared plane of the scan shows. The preview uses a smaller copy of the plane, so very fine specks may only disappear in the exported file.",
+      "note": {
+        "nkscan": "Removes the dust and scratches that the infrared plane of the scan shows. The scan is cleaned at full size before the preview is made smaller, so the preview shows what the export gives.",
+        "fill": "Removes the dust and scratches that the infrared plane of the scan shows. The preview uses a smaller copy of the plane, so very fine specks may only disappear in the exported file."
+      },
       "flagOff": "Dust removal is switched off in Settings, so these controls have no effect until it is switched on.",
       "enabled": "Remove dust",
+      "cleaner": "Cleaner",
+      "cleanerChoice": {
+        "nkscan": "nkscan",
+        "fill": "Simple fill"
+      },
+      "instead": {
+        "black_and_white": "On black-and-white rolls only Simple fill is available, because nkscan is made for colour negative film and can damage the picture.",
+        "low_resolution": "Simple fill is used for this frame: nkscan has only been tested on scans of 2000 dpi and more, and this scan has fewer pixels.",
+        "no_clear_film": "Simple fill is used for this frame: nkscan found no clear film to measure against.",
+        "too_much_rewritten": "Simple fill is used for this frame: nkscan would have rewritten too much of the picture."
+      },
       "sensitivity": "Sensitivity",
       "grow": "Widen spots by",
       "percent": "{{value}} %",

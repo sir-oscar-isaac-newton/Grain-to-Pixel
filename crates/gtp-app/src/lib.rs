@@ -34,6 +34,7 @@ pub use pipeline::{
 pub use services::capture_control::{CameraSlot, CaptureEvents, FocusCheck, StepState, TestShot};
 pub use services::capture_levels::{CaptureLevels, LevelsScope, LevelsSource};
 pub use services::counters::Counters;
+pub use services::dust::DustFallback;
 pub use services::flat_field::{apply_flat_field, flat_field_from_exposures, flat_field_light};
 pub use services::library::{Library, LibraryDetails};
 pub use services::settings::{

@@ -81,11 +81,8 @@ pub fn import_files(
                 look,
             )?,
         };
-        // A better film base for the roll changes how its other frames look: refresh their thumbnails.
-        if result.base_replaced {
-            let following = roll_frame::frames_following_roll_base(&library, roll_id)?;
-            thumbnails.request(Arc::clone(&events), following);
-        }
+        let stale = roll_frame::thumbnails_to_refresh(&library, roll_id, &result)?;
+        thumbnails.request(Arc::clone(&events), stale);
         tracing::info!(
             imported = result.frames.len(),
             skipped = result.skipped.len(),
@@ -184,11 +181,8 @@ pub fn scan_start(
             events.as_ref(),
             look,
         )?;
-        // A better film base for the roll changes how its other frames look: refresh their thumbnails.
-        if result.base_replaced {
-            let following = roll_frame::frames_following_roll_base(&library, roll_id)?;
-            thumbnails.request(Arc::clone(&events), following);
-        }
+        let stale = roll_frame::thumbnails_to_refresh(&library, roll_id, &result)?;
+        thumbnails.request(Arc::clone(&events), stale);
         tracing::info!(
             stored = result.frames.len(),
             frame_ms = ?result.frame_ms,

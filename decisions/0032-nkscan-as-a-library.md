@@ -16,7 +16,7 @@ The options were the crate inside the app (A), a flag in the command line, upstr
 1. **`NkscanSource` uses the `nkscan` crate**, pinned to an exact version, starting at 0.22.0, without its `cli` feature. Only `gtp-ingest` depends on it, in one module, behind the `ScannerSource` trait, so another backend stays possible.
 2. **The workspace moves to Rust 1.101**, which nkscan 0.22 needs.
 3. **Moved frames are asked for by their top address.** The adapter owns the correction for the early landing (about 35 addresses later, to be confirmed on the scanner) and refuses a top before the first perforation reading.
-4. **The dust cleaner of nkscan is not used.** Dust removal stays our own (`gtp-edit`); comparing the two would be an issue of its own.
+4. **The dust cleaner of nkscan is not used.** Dust removal stays our own (`gtp-edit`); comparing the two would be an issue of its own. *(Replaced by [ADR 0036](0036-nkscan-dust-cleaner.md).)*
 5. **Its origin does not hold back a release.** The module `dust.rs` is part of the library whatever the features. It follows openICE, which is GPL-3.0, while nkscan is MIT OR Apache-2.0. The author of openICE answered this in [nkscan issue 7](https://github.com/activexray/nkscan/issues/7) on 2026-08-10: they consider a translation to Rust an independent work that is not tied to the GPL.
 
 The change itself is a separate issue; R-06 changes no production code.

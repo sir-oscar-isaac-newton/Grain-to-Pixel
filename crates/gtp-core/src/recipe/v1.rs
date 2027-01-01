@@ -359,15 +359,29 @@ impl Default for Tone {
     }
 }
 
+/// Which cleaner removes the dust of a scan with an infrared plane (ADR 0036): `nkscan`, the
+/// nkscan library's cleaner for colour negative film, where the app's own fill runs instead when
+/// it does not apply; or `fill`, the app's own fill of the pixels the infrared plane marks as dust.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum DustCleaner {
+    #[default]
+    Nkscan,
+    Fill,
+}
+
 /// Infrared dust removal.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(default)]
 pub struct Dust {
     pub enabled: bool,
-    /// Threshold on the normalized IR plane, 0 to 1.
+    /// A recipe saved before this field existed loads with nkscan's cleaner.
+    pub cleaner: DustCleaner,
+    /// Threshold on the normalized IR plane, 0 to 1. Used by the fill only.
     pub threshold: f32,
-    /// How far the mask is grown, in pixels.
+    /// How far the mask is grown, in pixels. Used by the fill only.
     pub grow_px: u32,
 }
 
@@ -375,6 +389,7 @@ impl Default for Dust {
     fn default() -> Self {
         Self {
             enabled: true,
+            cleaner: DustCleaner::Nkscan,
             threshold: 0.5,
             grow_px: 2,
         }

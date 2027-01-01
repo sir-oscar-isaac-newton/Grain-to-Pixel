@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use gtp_core::recipe::BaseSource;
 use gtp_core::{
     AppError, BaseChange, ErrorCode, FilmFormat, FilmType, Frame, FrameFlag, FrameId, FrameKind,
-    FrameSize, ImageF32, Roll, RollId,
+    FrameSize, ImageF32, ImportResult, Roll, RollId,
 };
 use gtp_negative::{auto_film_base_lit, BaseEstimate};
 use serde::{Deserialize, Serialize};
@@ -256,6 +256,30 @@ pub fn frames_following_roll_base(
             }
         }
         Ok(following)
+    })
+}
+
+/// The frames of `roll` whose thumbnails an import or a scan left out of date. A better film base
+/// changes how the frames that follow it look, and a new frame with an infrared plane was stored
+/// with a thumbnail of the uncleaned scan: the dust cleaner needs about a second a frame, which
+/// the import does not wait for (ADR 0036).
+pub fn thumbnails_to_refresh(
+    library: &Library,
+    roll: RollId,
+    result: &ImportResult,
+) -> Result<Vec<FrameId>, AppError> {
+    let mut stale = if result.base_replaced {
+        frames_following_roll_base(library, roll)?
+    } else {
+        Vec::new()
+    };
+    library.read(|c| {
+        for id in &result.frames {
+            if !stale.contains(id) && c.get_frame(*id)?.has_ir {
+                stale.push(*id);
+            }
+        }
+        Ok(stale)
     })
 }
 

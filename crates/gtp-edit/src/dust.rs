@@ -285,6 +285,7 @@ mod tests {
             enabled: true,
             threshold,
             grow_px,
+            ..Dust::default()
         }
     }
 

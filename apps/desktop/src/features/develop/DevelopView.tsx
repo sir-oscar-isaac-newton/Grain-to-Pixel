@@ -1147,6 +1147,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                   readOnly={readOnly}
                   working={working}
                   flagOn={dustFlag}
+                  fallback={info.dust_fallback}
                   onChange={(next, options) => setRecipe(next, options)}
                 />
               )}

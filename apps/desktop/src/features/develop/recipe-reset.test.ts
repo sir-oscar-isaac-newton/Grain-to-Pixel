@@ -46,7 +46,7 @@ const auto = makeRecipe('auto', {
   },
   noise: { luminance: 8, color: 15 },
   output: { srgb: true, sharpen: { amount: 20, radius_px: 0.5 } },
-  dust: { enabled: false, threshold: 0.3, grow_px: 1 },
+  dust: { enabled: false, cleaner: 'nkscan', threshold: 0.3, grow_px: 1 },
 });
 const edited = makeRecipe('saved', {
   color: {
@@ -128,9 +128,9 @@ describe('what a panel reset puts back', () => {
     expect(next.invert).toEqual({ black: [0.01, 0.02, 0.03], white: [0.5, 0.6, 0.7] });
   });
 
-  it('Dust: on or off, the threshold and the growth', () => {
+  it('Dust: on or off, the cleaner, the threshold and the growth', () => {
     const next = resetDust(edited, auto) as never as Record<string, unknown>;
-    expect(next.dust).toEqual({ enabled: false, threshold: 0.3, grow_px: 1 });
+    expect(next.dust).toEqual({ enabled: false, cleaner: 'nkscan', threshold: 0.3, grow_px: 1 });
   });
 
   it('Detail: the noise reduction, the amount and radius of the sharpening, and the output space stays', () => {

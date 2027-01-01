@@ -6,6 +6,9 @@ pub mod capture_levels;
 pub mod counters;
 pub mod develop;
 pub mod diagnostics;
+pub mod dust;
+#[cfg(test)]
+mod dust_tests;
 pub mod export;
 mod export_metadata;
 mod export_negative;

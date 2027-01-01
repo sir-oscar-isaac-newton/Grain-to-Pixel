@@ -37,6 +37,7 @@ use crate::services::counters;
 use crate::services::develop::{
     applied_light, check_ir, read_ir_plane, read_scan, skip_unusable_ir, together,
 };
+use crate::services::dust;
 use crate::services::export_metadata;
 use crate::services::export_negative::{read_negative, read_negative_ir, write_negative};
 use crate::services::film_recipe;
@@ -512,7 +513,8 @@ fn export_one(
     let name = name_of(options, &roll, &frame)?;
 
     let flat = library.read(|c| c.get_flat_field(frame.roll_id))?;
-    let (full, ir) = read_full_with(library, &frame, &sources, dust_removal, flat.as_ref())?;
+    let (mut full, mut ir) =
+        read_full_with(library, &frame, &sources, dust_removal, flat.as_ref())?;
     let light = applied_light(&sources, flat.as_ref(), &full);
     progress(1.0);
     ctx.check_cancelled()?;
@@ -548,6 +550,8 @@ fn export_one(
             .auto_recipe
         }
     };
+    // Cleaned at full size, after the recipe was found on the scan as stored.
+    dust::clean_full(&mut full, &mut ir, roll.film_type, &recipe);
     let input = PipelineInput {
         rgb: Arc::new(full),
         ir: ir.map(Arc::new),
@@ -1484,7 +1488,8 @@ mod tests {
             ..Params::default()
         };
         let id = t.frame_params(1, &params);
-        let recipe = t.service.analyze(&t.library, id, None).unwrap().auto_recipe;
+        let mut recipe = t.service.analyze(&t.library, id, None).unwrap().auto_recipe;
+        recipe.dust.cleaner = gtp_core::recipe::DustCleaner::Fill;
         t.library.write(|c| c.save_recipe(id, &recipe)).unwrap();
         let on = pixels(&export_dust(&t, id, "on", true));
         let off = pixels(&export_dust(&t, id, "off", false));

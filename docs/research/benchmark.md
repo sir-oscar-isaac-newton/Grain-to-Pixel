@@ -1,5 +1,7 @@
 # Benchmarks against reference renders and the budgets (Q-02)
 
+**The latest figures for every budget are in [Every limit before the release (Q-06)](#every-limit-before-the-release-q-06).** The sections before it are the history.
+
 Two measurements: how far our automatic conversion is from the Trichroma Lab render of the same
 frame (`benchmark report`), and how fast the pipeline is against the budgets of
 [specification section 11](../specification.md) (`cargo bench -p gtp-app`).
@@ -602,3 +604,101 @@ On 114 LS-50 scans (Neutral look), the cast is the distance of the picture's mea
 - **Worse in clipping and over 1 %, 10 scans** (share of the worst channel): Ektar100 0003 of R-08 (7.3 to 7.7 %); 250D roll A 0036 (2.2 to 5.3 %), 0010 (0.3 to 3.3 %), 0008 (0.7 to 2.0 %), 0005 (1.0 to 1.8 %), 0006 (1.5 to 1.8 %) and 0031 (0.9 to 1.4 %); roll B 0055 (1.1 to 2.8 %), 0052 (1.4 to 2.6 %) and 0041 (0.7 to 1.2 %). All ten have less cast than before.
 - The scans were measured again with the finished code: all 114 give the figures of "off" exactly.
 - A balance per frame gives a mean cast of 17.7, one per roll from near-neutral areas 15.6.
+
+## Every limit before the release (Q-06)
+
+Measured on 2026-12-31 at commit 0021337 (after P-49), release build, on the machine of Q-03: Ryzen 5 5600X, 32 GB, SSD, Windows 10, RTX 3080, a 59.94 Hz display, window 1280 x 800.
+
+**This is not the reference laptop.** With the owner's agreement this PC stands in for it, once as it is (6 cores) and once limited to 4 cores (8 threads, `RAYON_NUM_THREADS=8`). A laptop of 2020 has slower cores and 8 GB, so rows that use more than two thirds of their limit are marked "tight": they may miss it there.
+
+Figures are median / worst. MB is 10^6 bytes. "Every tool" means noise reduction 50/50, three mixer values, split toning, a vignette, a 0.5 degree straighten and output sharpening. The scan is a real LS-50 scan of 23.5 MP with infrared, cleaned by nkscan; the triplets are 24.2 MP D600 files.
+
+| Limit | 6 cores | 4 cores | Result |
+|---|---|---|---|
+| Start to a usable Library, <= 2 s | 0.52 / 0.63 s; first launch 0.80 to 0.88 s | 0.54 / 0.58 s; first launch 0.83 to 1.06 s | holds, but not cold (below) |
+| Idle memory, <= 300 MB | 114 / 118 MB | 116 / 122 MB | holds after the start; **over it in some runs after scrolling** (below) |
+| Installer, <= 40 MB | Windows 7.8 MB, macOS 12.2 MB | | holds |
+| Open a frame, <= 1.5 s | 1.23 / 1.29 s; every tool 1.38 / 1.41 s | 1.33 / 1.36 s; every tool 1.50 / 1.54 s | **missed on 4 cores with every tool**; tight otherwise |
+| Slider to updated preview, <= 100 ms | 182 / 338 ms; every tool 250 / 261 ms | 183 / 349 ms; every tool 270 / 281 ms | **missed** |
+| 1:1, first region after a change, <= 3 s (6 cores) | 1.47 / 1.52 s; every tool 2.66 / 2.71 s | 1.64 / 1.67 s; every tool 2.99 / 3.03 s | holds on 6 cores, tight; at the limit on 4 |
+| 1:1, region already rendered, <= 50 ms | 102 / 112 ms | 102 / 111 ms | **missed** on screen (4 ms in the service) |
+| Automatic analysis, <= 500 ms | 122 / 128 ms | 127 / 130 ms | holds |
+| Export with dust removal, <= 10 s (4 cores), <= 6 s (8 cores) | TIFF 4.6 / 4.6 s, JPEG 1.9 s; every tool 6.0 / 6.0 s | TIFF 4.8 / 5.1 s, JPEG 2.2 s; every tool 6.4 / 6.6 s | holds on 4 cores; 8 cores not measured, and 6 cores with every tool are at that limit (up to 6.3 s in the running app) |
+| Peak memory during export, <= 1.5 GB | up to 2.22 GB (table below) | up to 2.21 GB | **missed** |
+| Import per frame, <= 8 s | scan 10.8 / 11.0 s | scan 10.8 to 11.0 / 11.1 s | **missed** |
+| Triplet merge per frame, <= 10 s | 4.9 / 5.2 s | 4.9 to 5.0 / 5.3 s | holds |
+| Grid of 5,000 frames, 60 fps, lazy thumbnails | 16.7 ms a frame, 99th percentile 16.9 ms | same | holds |
+| Search over 50,000 frames, <= 100 ms | slowest query 38 ms | 38 ms | holds |
+| Colour switch, <= 50 ms | | | **open**, needs the light (below) |
+| Guided capture, <= 15 s | | | **open**, needs the light and the camera (below) |
+
+The quality limits, with the four runs of "After P-48", give exactly the figures recorded there. The six golden cases show a difference of 0.000.
+
+| Set and look | Measured | Limit | Compared frames |
+|---|---|---|---|
+| Triplets, Frontier | 9.2 / 21.4 | <= 10 / <= 25 | 15 of 15 |
+| Triplets, Neutral | 17.4 / 44.1 | <= 18 / <= 46 | 15 of 15 |
+| LS-50, Neutral | 21.2 / 36.6 | <= 23 / <= 39 | 11 of 12 |
+| LS-50, Frontier | 11.7 / 25.2 | <= 13 / <= 27 | 12 of 12 |
+
+### What the misses are
+
+- **Slider.** With a normal drag (a move every 16 ms) the picture does not change at all until the mouse pauses: the 40 ms delay before a request starts again with every move. One step takes 182 ms: 46 ms before the request, 102 ms for the render and its transfer to the window, 34 ms in the window afterwards. The render alone takes 47 ms (118 ms with every tool, which is over the limit by itself). The earlier benches timed only the render. The first step on a frame that was never edited is the slowest (about 340 ms); why was not looked into.
+- **Region at 1:1.** The service needs 4 ms. Of the 102 ms on screen, about 70 ms are the service and the transfer. What was already on screen moves at once; the figure is for the newly uncovered part.
+- **Opening a frame** on 4 cores with every tool on is at the limit: three series gave medians of 1.50 to 1.52 s, worst 1.54 s.
+- **Import.** About 10 s of the 10.8 s is the compressed write of the scan and its infrared plane (188 MB). It does not get faster with more cores. The same write without compression takes 0.24 s.
+- **Memory during export.** TIFF 16 from the running app, highest private bytes (median of 3 runs, 6 cores):
+
+| Recipe and view | App alone | With its WebView2 processes | Before the export, both |
+|---|---|---|---|
+| Automatic, from the Library | 862 MB | 1060 MB | 416 MB |
+| Automatic, Develop with the 1:1 picture open | 1300 MB | 1594 MB | 957 MB |
+| Every tool, from the Library | 1487 MB | 1690 MB | 416 MB |
+| Every tool, Develop with the 1:1 picture open | 1925 MB | 2216 MB | 957 MB |
+
+- **Idle memory** is counted for the app and all its WebView2 processes, as private working set: the memory only they hold (the Memory column of the Task Manager). After the start it is 114 MB with 5,000 frames and 88 MB with an empty library. Ten seconds after scrolling through all 5,000 frames it is 294 to 299 MB, but 380 to 386 MB in one run of each series, and 260 to 272 MB after a minute. Counted in other ways it is more: private bytes, which also count memory that is reserved or paged out, are 246 MB after the start and about 1070 MB after scrolling, 840 MB of it in the graphics process of WebView2. The working sets added up are 385 to 405 MB after the start, but that counts shared memory once for every process. Another graphics card may give other figures.
+
+### Proposed issues
+
+Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
+
+1. **Slider previews while dragging, and regions at 1:1:** draw during the drag instead of after it, and cut the transfer and window time. Covers the slider, the 1:1 region and opening with every tool on.
+2. **Faster import of LS-50 scans:** compress the original on several cores.
+3. **Less memory during export:** among others, release the 1:1 picture first.
+4. **Memory after scrolling the Library:** find what the graphics process keeps.
+
+Faults found while measuring, in the app as it is today:
+
+5. **Serious: no picture after reopening an edited frame.** Edit a frame in Develop, go to the Library and open the same frame again: no preview appears. The view counts its requests from 1 again, and the service still holds the higher number from before and drops them (`use-develop.ts`, `DevelopService::render`; `use-detail.ts` already avoids this).
+6. **Small:** a double-click on a thumbnail that is not selected does not open it, because the first click shows the tag bar and the thumbnail moves away. And a slider ignores its last released value when a later drag passes over it again (`packages/ui/src/Slider.tsx`).
+
+### How it was measured
+
+- **On screen** (`tools/scripts/budgets/measure-window.mjs`): start, idle memory, scrolling, opening, slider, 1:1 and export memory, in the real window with real mouse and key input. The clock runs from the input event to the animation frame after the new picture is drawn, so the time to show that frame is not in it. Only the export is started by its command instead of the dialog. The app is a build with its own identifier and a made-up library; the script refuses any other build and checks that the user's own settings folders did not change.
+- **In the services** (`crates/gtp-app/tests/budgets.rs`, run with `tools/scripts/budgets/run-budgets.ps1`): analysis, export time, import and triplets. Its `-ExportMemory` measures an export without the app around it (850 MB, every tool 1480 MB), which is less than the running app needs and not the verdict.
+- **Start is not cold.** Windows keeps the program's files in memory and this cannot be emptied without administrator rights. The first launch is one with a new WebView2 profile.
+- **Scrolling:** 0 to 0.6 % of the frames came late; the longest gap was 50 ms. The repeats ran with the display at 143 Hz and held 60 fps too. At most 60 of 5,000 thumbnails exist at a time.
+- **Search** is the existing test (`search_scale.rs`), which takes the best of five for each query.
+- **Installers** are those of the bundle run on 0021337.
+- A second agent repeated the start, idle memory, scrolling, export, import and Develop measurements, and the window measurements were made once more with 4 cores after the scripts were reviewed. Worst figures above include all of them.
+
+```powershell
+$env:GTP_BUDGET_SCANS = "<folder of LS-50 scans>"
+$env:GTP_BUDGET_TRIPLETS = "<folder of D600 triplets>"
+node tools/scripts/budgets/measure-window.mjs --build
+node tools/scripts/budgets/measure-window.mjs            # add --cores 4
+tools/scripts/budgets/run-budgets.ps1                    # add -Cores 4
+tools/scripts/budgets/run-budgets.ps1 -ExportMemory
+cargo test -p gtp-catalog --release --test search_scale -- --nocapture
+```
+
+### Still to measure, by the owner
+
+On the Mac, in the project folder, with the app closed:
+
+- [ ] **Colour switch.** Connect the light and run `cargo test -p gtp-capture --release --test scanlight_hardware -- --ignored --nocapture time_a_colour_switch`. The colours flicker dimly for a few seconds. Note the line that starts with "colour switch". The light does not confirm a colour, so the test asks for its version right after each change; the answer shows that the change was handled.
+- [ ] **Guided capture.** Put a frame in the gate, set the camera to 1/30 s or faster, connect camera and light, and run `cargo test -p gtp-app --release --features tether --test calibration_hardware -- --ignored --nocapture time_a_guided_capture`. Note the three lines that start with "capture". It may be close to the limit: three shots take about 10 s and storing them about 5 s.
+
+On the PC:
+
+- [ ] **Cold start.** Run `pnpm build:app`, restart the PC, wait a minute, then start `target\release\grain-to-pixel-desktop.exe` and time with a stopwatch until the thumbnails are there.

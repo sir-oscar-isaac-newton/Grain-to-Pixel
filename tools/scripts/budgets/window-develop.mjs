@@ -20,8 +20,7 @@ const DETAIL_RUNS = 5;
 /** Time between pointer moves of a continuing drag, and how long it lasts. */
 const CADENCES_MS = [15, 100, 400];
 const DRAG_MS = 3000;
-/** The long edges the view asks for while dragging and after (use-develop.ts). */
-const DRAG_EDGE = 1600;
+/** The long edge of the sharp preview; while dragging the view asks for less (use-develop.ts). */
 const RELEASE_EDGE = 2048;
 
 const SLIDER = 'Exposure';
@@ -48,7 +47,7 @@ function report(label, runs, limit) {
   const verdict = limit ? `; limit ${limit} ms: ${total.max <= limit ? 'met' : 'MISSED'}` : '';
   say(`${label}: ${figure(measured.map((r) => r.total))}${verdict}`);
   const parts = Object.keys(measured[0])
-    .filter((key) => key !== 'total')
+    .filter((key) => !['total', 'sharp', 'edge'].includes(key))
     .map((key) => `${key} ${median(measured.map((r) => r[key])).toFixed(0)} ms`);
   say(`${label}, medians: ${parts.join(', ')}`);
 }
@@ -88,7 +87,8 @@ export async function onLibrary(app) {
 }
 
 /**
- * Double-clicks the frame in the grid; times to the first picture of the Develop view. A click
+ * Double-clicks the frame in the grid; times to the first picture of the Develop view, which may be
+ * smaller than the sharp one that follows, and `sharp`, the time to that one. A click
  * selects the frame first: selecting it adds rows above the grid, which moves the frame from under
  * the pointer between the two clicks of a double click.
  */
@@ -96,11 +96,18 @@ export async function openFrame(cdp) {
   await cdp.click(await cdp.run(locate, {}));
   await sleep(500);
   const cell = await cdp.run(locate, {});
-  return timed(cdp, () => cdp.click(cell, 2), {
-    input: 'dblclick',
-    kind: 'preview',
-    maxEdge: RELEASE_EDGE,
-  });
+  const from = await cdp.run(mark);
+  await cdp.click(cell, 2);
+  const want = { input: 'dblclick', kind: 'preview' };
+  const first = await cdp.run(awaitPicture, from, want, 20_000);
+  if (first.problem) return first;
+  const sharp = await cdp.run(awaitPicture, from, { ...want, maxEdge: RELEASE_EDGE }, 20_000);
+  if (sharp.problem) return sharp;
+  return {
+    ...pictureTimes(first),
+    sharp: sharp.picture.frame - sharp.input.at,
+    edge: first.request.maxEdge,
+  };
 }
 
 async function undo(cdp) {
@@ -133,7 +140,7 @@ async function dragStep(cdp) {
   const moved = await timed(cdp, () => cdp.mouse('mouseMoved', to, { buttons: 1 }), {
     input: 'pointermove',
     kind: 'preview',
-    maxEdge: DRAG_EDGE,
+    below: RELEASE_EDGE,
   });
   await idle(cdp);
   const released = await timed(cdp, () => cdp.mouse('mouseReleased', to, { clickCount: 1 }), {
@@ -170,7 +177,7 @@ async function continuingDrag(cdp, cadenceMs) {
   await cdp.mouse('mouseReleased', rest, { clickCount: 1 });
   await idle(cdp);
   await undo(cdp);
-  return log.hidden ? { problem: 'the window was hidden' } : dragFigures(log, DRAG_EDGE);
+  return log.hidden ? { problem: 'the window was hidden' } : dragFigures(log, RELEASE_EDGE);
 }
 
 function reportDrags(label, runs) {
@@ -179,7 +186,7 @@ function reportDrags(label, runs) {
   if (measured.length === 0) return;
   const of = (key) => measured.map((r) => (Number.isFinite(r[key]) ? r[key].toFixed(0) : 'none'));
   say(
-    `${label}: ${of('moves').join('/')} moves ${of('moveMs').join('/')} ms apart; renders asked for while moving ${of('asked').join('/')}, answered as superseded ${of('superseded').join('/')}; pictures shown while moving ${of('shown').join('/')} (one figure per run)`,
+    `${label}: ${of('moves').join('/')} moves ${of('moveMs').join('/')} ms apart; renders asked for while moving ${of('asked').join('/')}, answered as superseded ${of('superseded').join('/')}; pictures shown while moving ${of('shown').join('/')}, long edge ${of('edgeMin').join('/')} to ${of('edgeMax').join('/')} px (one figure per run)`,
   );
   say(
     `${label}: between updated pictures, median ${of('betweenMs').join('/')} ms; longest without an update ${of('longestMs').join('/')} ms; lag of a shown picture behind its input, median ${of('lagMs').join('/')} ms, worst ${of('worstLagMs').join('/')} ms`,
@@ -196,6 +203,12 @@ async function opening(context, name, path) {
     });
   }
   report(`a) open in Develop to first picture, ${name}`, runs, 1500);
+  const shown = runs.filter((r) => !r.problem);
+  if (shown.length > 0) {
+    say(
+      `a) open in Develop to the sharp picture, ${name}: ${figure(shown.map((r) => r.sharp))}; the first picture's long edge ${shown.map((r) => r.edge).join('/')} px`,
+    );
+  }
   return runs;
 }
 
@@ -217,7 +230,7 @@ async function slider(cdp, name) {
       }
     }
   });
-  report(`b) slider, one drag step to the ${DRAG_EDGE} px preview, ${name}`, steps, 100);
+  report(`b) slider, one drag step to its preview, ${name}`, steps, 100);
   report(`b) slider, release to the ${RELEASE_EDGE} px preview, ${name}`, releases);
   report(`b) slider, one key step to the ${RELEASE_EDGE} px preview, ${name}`, keys);
   for (const cadence of CADENCES_MS) {

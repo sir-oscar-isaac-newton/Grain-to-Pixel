@@ -1438,8 +1438,8 @@ describe('DevelopView', () => {
     });
 
     describe('picking the white and black points', () => {
-      // The pick view is the frame as edited, so it asks for the recipe's own geometry: the picture
-      // when the frame opens, and once more when picking starts.
+      // The pick view is the frame as edited, so it asks for the recipe's own geometry: the two
+      // pictures when the frame opens (quick, then sharp), and once more when picking starts.
       const frameRequests = () =>
         ipc.developRender.mock.calls.filter((c) => {
           const g = (c[1] as { geometry?: unknown }).geometry;
@@ -1460,7 +1460,7 @@ describe('DevelopView', () => {
 
       it('shows the frame as edited, sets the white point from a click, and saves it', async () => {
         await startLevelPicking('Pick white point', /brightest part/);
-        expect(frameRequests()).toHaveLength(2);
+        expect(frameRequests()).toHaveLength(3);
         await expectNoA11yViolations(document.body);
         expect(
           screen.getByRole('img', {
@@ -1575,7 +1575,7 @@ describe('DevelopView', () => {
           'false',
         );
         // Still the frame view: the picture was not asked for again.
-        expect(frameRequests()).toHaveLength(2);
+        expect(frameRequests()).toHaveLength(3);
 
         await user.keyboard('{Escape}');
         expect(screen.getByRole('button', { name: 'Pick black point' })).toHaveAttribute(

@@ -163,13 +163,14 @@ const most = (values) => (values.length === 0 ? Number.NaN : Math.max(...values)
 /**
  * What a drag's log says. The drag is the pointer moves, the last of which the pointer rests on;
  * a picture is `shown` while moving when its frame came before that. Its `lag` is from the move
- * whose value it shows (the last before its request). NaN where there is nothing to say.
+ * whose value it shows (the last before its request). Sharp previews (`sharpEdge`) are left out.
+ * NaN where there is nothing to say.
  */
-export function dragFigures({ inputs, requests, pictures }, edge) {
+export function dragFigures({ inputs, requests, pictures }, sharpEdge) {
   const moves = inputs.filter((i) => i.type === 'pointermove').map((i) => i.at);
   const first = moves[0];
   const last = moves.at(-1);
-  const renders = requests.filter((r) => r.cmd === 'develop_render' && r.maxEdge === edge);
+  const renders = requests.filter((r) => r.cmd === 'develop_render' && r.maxEdge < sharpEdge);
   const answered = pictures
     .filter((p) => p.kind === 'preview' && p.frame !== null)
     .map((p) => ({ frame: p.frame, request: renders.find((r) => r.seq === p.seq) }))
@@ -190,6 +191,8 @@ export function dragFigures({ inputs, requests, pictures }, edge) {
     lagMs: median(lags),
     worstLagMs: most(lags),
     settleMs: final ? final.frame - last : Number.NaN,
+    edgeMin: -most(asked.map((r) => -r.maxEdge)),
+    edgeMax: most(asked.map((r) => r.maxEdge)),
   };
 }
 

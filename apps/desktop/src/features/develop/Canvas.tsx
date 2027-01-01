@@ -25,7 +25,7 @@ interface CanvasProps {
 
 /**
  * Draws a rendered preview, scaled and shifted as the view says. The picture is plain pixels on a
- * canvas: a 1600 px and a 2048 px preview of the same frame fill the same area, and past 100%
+ * canvas: a small and a sharp preview of the same frame fill the same area, and past 100%
  * pixels are enlarged, not smoothed, so nothing is invented.
  */
 export function Canvas({ preview, label, view }: CanvasProps) {

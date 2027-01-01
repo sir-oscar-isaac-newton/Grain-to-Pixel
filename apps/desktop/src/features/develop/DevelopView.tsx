@@ -69,6 +69,7 @@ import { GeometryPanel } from './panels/GeometryPanel';
 import { DetailPanel } from './panels/DetailPanel';
 import { TonePanel } from './panels/TonePanel';
 import { PickCursor } from './PickCursor';
+import type { ScreenNow } from './drag-size';
 import type { Fractions } from './picker';
 import { regionToFrame, regionToScan } from './pick-geometry';
 import {
@@ -163,7 +164,10 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   const revision = useLibraryStore((s) => s.revision);
   const query = useLibraryQuery();
   const frames = useFrames(query.fetchPage, query.queryKey, revision);
-  const develop = useDevelop(frame.id);
+  // The stage and zoom the picture is drawn with, for the size of the quick pictures. It is set
+  // below, once the viewport is known.
+  const screen = useRef<ScreenNow | null>(null);
+  const develop = useDevelop(frame.id, screen);
   const compare = useCompare(frame.id);
   const { preview, recipe, info } = develop;
   const readOnly = useLibraryStore((s) => s.library?.read_only ?? false);
@@ -214,6 +218,7 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
     oneToOne > 0 ? ceilingFor(oneToOne) : MAX_ZOOM,
     pick === 'crop' ? CROP_MARGIN : 0,
   );
+  screen.current = { stage: viewport.stage, zoom: viewport.view.zoom };
   // The clipping overlay is for one frame: another frame opens with it off. Not saved anywhere.
   const [clippingFrame, setClippingFrame] = useState<string | null>(null);
   const clipping = clippingFrame === frame.id;
@@ -974,12 +979,21 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
                   view={viewport.view}
                 />
               )}
-              {detail.layer && (
-                <DetailLayer
-                  detail={detail.layer}
-                  label={t('develop.detailLabel', { frame: label })}
-                  view={viewport.view}
-                />
+              {/* Keyed by request, so the one shown before keeps its canvas when it goes below. */}
+              {[detail.under, detail.layer].map(
+                (region) =>
+                  region && (
+                    <DetailLayer
+                      key={region.seq}
+                      detail={region}
+                      label={
+                        region === detail.layer
+                          ? t('develop.detailLabel', { frame: label })
+                          : undefined
+                      }
+                      view={viewport.view}
+                    />
+                  ),
               )}
               {preview && clipping && pick === null && (
                 <ClipLayer preview={preview} view={viewport.view} />

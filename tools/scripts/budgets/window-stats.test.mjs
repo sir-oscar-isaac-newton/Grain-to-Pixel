@@ -177,17 +177,25 @@ describe('pictureTimes', () => {
 
 describe('dragFigures', () => {
   const move = (at) => ({ type: 'pointermove', at });
-  const render = (seq, at, ok = true) => ({ cmd: 'develop_render', maxEdge: 1600, seq, at, ok });
+  const render = (seq, at, ok = true, maxEdge = 768) => {
+    return { cmd: 'develop_render', maxEdge, seq, at, ok };
+  };
   const drawn = (seq, frame) => ({ kind: 'preview', seq, frame });
 
   it('counts the pictures shown while moving, their gaps and their lag', () => {
     const got = dragFigures(
       {
         inputs: [move(0), move(100), move(200), move(300)],
-        requests: [render(1, 40), render(2, 140), render(3, 240, false), render(4, 340)],
-        pictures: [drawn(1, 90), drawn(2, 190), drawn(4, 390)],
+        requests: [
+          render(1, 40),
+          render(2, 140, true, 1024),
+          render(3, 240, false),
+          render(4, 340),
+          render(5, 500, true, 2048),
+        ],
+        pictures: [drawn(1, 90), drawn(2, 190), drawn(4, 390), drawn(5, 600)],
       },
-      1600,
+      2048,
     );
     assert.deepEqual(got, {
       moves: 4,
@@ -200,6 +208,8 @@ describe('dragFigures', () => {
       lagMs: 90,
       worstLagMs: 90,
       settleMs: 90,
+      edgeMin: 768,
+      edgeMax: 1024,
     });
   });
 
@@ -210,7 +220,7 @@ describe('dragFigures', () => {
         requests: [render(1, 70)],
         pictures: [drawn(1, 130)],
       },
-      1600,
+      2048,
     );
     assert.equal(got.asked, 0);
     assert.equal(got.shown, 0);

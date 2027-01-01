@@ -1,8 +1,9 @@
 //! Proxies: smaller copies of a frame for interactive work (docs/specification.md section 11).
 //!
-//! The Develop view keeps a [`PROXY_EDGE`] proxy of the open frame and renders previews at
-//! [`PREVIEW_EDGE`]. Downscaling uses an area (box) filter: it averages, so it never overshoots at
-//! the sharp rebate edge, which keeps film-base measurement and frame detection reliable on proxies.
+//! The Develop view keeps a [`PROXY_EDGE`] proxy of the open frame and renders previews at the
+//! size it asks for (at most [`PREVIEW_EDGE`] while a slider is dragged). Downscaling uses an area
+//! (box) filter: it averages, so it never overshoots at the sharp rebate edge, which keeps film-base
+//! measurement and frame detection reliable on proxies.
 
 use fast_image_resize::images::TypedImage;
 use fast_image_resize::pixels::{F32x3, F32};
@@ -12,7 +13,7 @@ use rayon::prelude::*;
 
 /// Long edge of the proxy kept for an open frame.
 pub const PROXY_EDGE: u32 = 2048;
-/// Long edge of interactive previews (while a slider is dragged).
+/// Long edge of the largest interactive preview (while a slider is dragged).
 pub const PREVIEW_EDGE: u32 = 1600;
 
 /// The size of a `width` x `height` picture shrunk to a long edge of `max_edge`, or `None` when it

@@ -1,12 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { Detail } from '../../shared/ipc';
 import styles from './develop.module.css';
 import { PROXY_EDGE, type View } from './viewport';
 
 interface DetailLayerProps {
   detail: Detail;
-  /** Names the picture for assistive technology. */
-  label: string;
+  /** Names the picture for assistive technology; without one it is decoration. */
+  label?: string;
   view: View;
 }
 
@@ -14,12 +14,13 @@ interface DetailLayerProps {
  * Draws a full-size region over the enlarged preview. One pixel of the region covers
  * `zoom * PROXY_EDGE / long edge of the full picture` screen pixels (1 at the 1:1 zoom), and the
  * region sits where it lies in the full picture, which is centred on the stage like the preview.
- * Pixels are enlarged as they are, not smoothed.
+ * Pixels are enlarged as they are, not smoothed. A region left below a newer one has no label. The
+ * pixels are drawn before the next paint, so a new region does not show empty or misplaced.
  */
 export function DetailLayer({ detail, label, view }: DetailLayerProps) {
   const ref = useRef<HTMLCanvasElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
     canvas.width = detail.width;
@@ -37,8 +38,9 @@ export function DetailLayer({ detail, label, view }: DetailLayerProps) {
   return (
     <canvas
       ref={ref}
-      role="img"
+      role={label === undefined ? undefined : 'img'}
       aria-label={label}
+      aria-hidden={label === undefined ? true : undefined}
       className={`${styles.canvas} ${styles.detail} ${scale > 1.0005 ? styles.enlarged : ''}`}
       style={{
         width: detail.width * scale,

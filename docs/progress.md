@@ -1460,6 +1460,15 @@
       "number": 478,
       "title": "Show the picture when an edited frame is opened again",
       "branch": "fix/issue-478-reopened-preview",
+      "status": "completed",
+      "pr": 485,
+      "commit": "e5fd5df"
+    },
+    {
+      "id": "P-50",
+      "number": 479,
+      "title": "Update the preview while a slider is dragged",
+      "branch": "feat/issue-479-drag-preview",
       "status": "in_progress",
       "pr": null,
       "commit": null

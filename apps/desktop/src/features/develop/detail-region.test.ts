@@ -5,6 +5,7 @@ import {
   contains,
   coveredPart,
   requestRegion,
+  shapeOf,
   visiblePart,
 } from './detail-region';
 import { MAX_ZOOM, ceilingFor, isOneToOne, oneToOneZoom, zoomLimits } from './viewport';
@@ -85,6 +86,33 @@ describe('requestRegion', () => {
     const odd = requestRegion({ x: 0.123, y: 0.321, w: 0.0777, h: 0.0555 }, full);
     expect(Number.isInteger(Math.round(odd.x * full.width * 1e6) / 1e6)).toBe(true);
     expect(Number.isInteger(Math.round(odd.w * full.width * 1e6) / 1e6)).toBe(true);
+  });
+});
+
+describe('requestRegion without a margin', () => {
+  it('holds all of the visible part, and hardly more', () => {
+    const full = { width: 6000, height: 4000 };
+    for (let i = 0; i < 200; i += 1) {
+      const visible = { x: i * 0.00393, y: i * 0.00271, w: 0.1501 + i * 1e-5, h: 0.15 };
+      const region = requestRegion(visible, full, 0);
+      expect(contains(region, visible)).toBe(true);
+      expect(region.w * full.width).toBeLessThan(visible.w * full.width + 2.001);
+      expect(region.h * full.height).toBeLessThan(visible.h * full.height + 2.001);
+    }
+  });
+});
+
+describe('shapeOf', () => {
+  const full = { width: 6000, height: 4000 };
+
+  it("is the full picture for a preview of its shape, whatever the preview's size", () => {
+    expect(shapeOf({ width: 2048, height: 1365 }, full)).toBe(full);
+    expect(shapeOf({ width: 640, height: 427 }, full)).toBe(full);
+  });
+
+  it('is the preview when the shapes differ, as right after a new crop', () => {
+    const cropped = { width: 2048, height: 2048 };
+    expect(shapeOf(cropped, full)).toBe(cropped);
   });
 });
 

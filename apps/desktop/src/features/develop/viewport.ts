@@ -1,9 +1,9 @@
 // Pan and zoom of the Develop canvas, as plain functions.
 //
-// A preview comes in two sizes (1600 px while a slider moves, 2048 px after), so the zoom is not
-// measured in preview pixels. It is measured against the size the image has at the proxy's long
-// edge (`PROXY_EDGE`): at zoom 1 (100%) one such pixel is one screen pixel, and a preview of
-// either size fills the same area on screen.
+// A preview comes in several sizes (small while a slider moves, 2048 px after), so the zoom is
+// not measured in preview pixels. It is measured against the size the image has at the proxy's
+// long edge (`PROXY_EDGE`): at zoom 1 (100%) one such pixel is one screen pixel, and a preview of
+// any size fills the same area on screen.
 
 export const PROXY_EDGE = 2048;
 /** The largest zoom: 400% of the proxy. */

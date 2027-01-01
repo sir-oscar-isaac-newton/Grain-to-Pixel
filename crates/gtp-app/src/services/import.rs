@@ -142,6 +142,15 @@ fn read_planes(
     Ok((rgb, embedded_ir.or(separate_ir)))
 }
 
+/// How an original is compressed: fast where that is as small, which it is not for the planes of a
+/// camera triplet.
+fn compression_of(role: SourceRole) -> Compression {
+    match role {
+        SourceRole::Rgb | SourceRole::Ir => Compression::DeflatePredictorFast,
+        SourceRole::R | SourceRole::G | SourceRole::B => Compression::DeflatePredictor,
+    }
+}
+
 /// Writes one original, checks it reads back identical, hashes it and marks it read-only.
 pub(crate) fn store_original(
     library: &Library,
@@ -152,7 +161,7 @@ pub(crate) fn store_original(
     frame: FrameId,
 ) -> Result<SourceFile, FrameError> {
     let path = library.resolve(rel)?;
-    write_tiff16(&path, plane, Compression::DeflatePredictor)?;
+    write_tiff16(&path, plane, compression_of(role))?;
     let back = read_tiff16(&path, &Limits::default())?;
     if back != *plane {
         return Err(FrameError::Skip(skipped(
@@ -696,6 +705,16 @@ mod tests {
         assert_eq!(with, without, "recipes and thumbnails");
         assert_eq!(s.balance_of(s.roll), None, "nothing is stored");
         assert_eq!(s.balance_of(stored), Some(STORED_BALANCE), "it stays");
+    }
+
+    #[test]
+    fn scans_are_stored_at_the_fast_level_and_camera_planes_at_the_small_one() {
+        for role in [SourceRole::Rgb, SourceRole::Ir] {
+            assert_eq!(compression_of(role), Compression::DeflatePredictorFast);
+        }
+        for role in [SourceRole::R, SourceRole::G, SourceRole::B] {
+            assert_eq!(compression_of(role), Compression::DeflatePredictor);
+        }
     }
 
     #[test]

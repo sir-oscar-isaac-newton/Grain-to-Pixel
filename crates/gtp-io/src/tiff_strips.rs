@@ -12,10 +12,12 @@ use tiff::encoder::{DirectoryEncoder, Rational, TiffEncoder, TiffKindStandard, T
 use tiff::tags::{CompressionMethod, Predictor, ResolutionUnit, Tag};
 use tiff::{TiffError, TiffFormatError, TiffResult};
 
-/// The Deflate level of every compressed 16-bit TIFF the app writes. On 3 scans and 8 finished
-/// pictures the files are the same size as at the default level (-1.3% to +0.1%), in a quarter of
-/// the time.
-pub(crate) const DEFLATE_LEVEL: DeflateLevel = DeflateLevel::Fast;
+/// The level for scans and finished pictures: on 3 scans and 8 pictures the files are the size they
+/// are at [`SMALL_LEVEL`] (-1.3% to +0.1%), in a quarter of the time.
+pub(crate) const FAST_LEVEL: DeflateLevel = DeflateLevel::Fast;
+/// The level for the camera's unconverted values, which [`FAST_LEVEL`] stores 29% larger (the three
+/// planes of a triplet).
+pub(crate) const SMALL_LEVEL: DeflateLevel = DeflateLevel::Balanced;
 
 /// About how many bytes of samples go into one strip, as in the `tiff` crate.
 const STRIP_BYTES: usize = 1_000_000;
@@ -222,13 +224,13 @@ mod tests {
         // Six strips, so one and two threads need several groups and seven need one.
         let size = (500, 5500);
         let data = samples(500 * 5500);
-        let expected = by_the_crate::<Gray16>(size, &data, DEFLATE_LEVEL);
+        let expected = by_the_crate::<Gray16>(size, &data, FAST_LEVEL);
         for threads in [1, 2, 7] {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(threads)
                 .build()
                 .unwrap();
-            let file = pool.install(|| by_strips::<Gray16>(size, &data, DEFLATE_LEVEL));
+            let file = pool.install(|| by_strips::<Gray16>(size, &data, FAST_LEVEL));
             assert!(file == expected, "{threads} threads");
         }
     }
@@ -277,7 +279,7 @@ mod tests {
         // Three strips.
         let size = (500, 2500);
         let data = samples(500 * 2500);
-        let len = by_strips::<Gray16>(size, &data, DEFLATE_LEVEL).len();
+        let len = by_strips::<Gray16>(size, &data, FAST_LEVEL).len();
         // The header, the tags before the strips, each part of the strips and the directory.
         for left in [
             0,
@@ -291,7 +293,7 @@ mod tests {
             len - 1,
         ] {
             let writer = FailAfter::new(Cursor::new(Vec::new()), left);
-            let err = write_to::<Gray16>(writer, size, &data, DEFLATE_LEVEL).unwrap_err();
+            let err = write_to::<Gray16>(writer, size, &data, FAST_LEVEL).unwrap_err();
             assert!(
                 matches!(&err, TiffError::IoError(io) if io.to_string() == "failure 1"),
                 "after {left} bytes: {err}"
@@ -306,7 +308,7 @@ mod tests {
         let data = samples(500 * 2500);
         let err = write_through_temp(&path, |writer| {
             let writer = FailAfter::new(writer, 200_000);
-            write_to::<Gray16>(writer, (500, 2500), &data, DEFLATE_LEVEL)
+            write_to::<Gray16>(writer, (500, 2500), &data, FAST_LEVEL)
                 .map_err(|err| AppError::new(ErrorCode::Io, "failed").with_details(err.to_string()))
         })
         .unwrap_err();
@@ -324,7 +326,7 @@ mod tests {
     fn zero_sizes_and_data_that_does_not_match_are_errors_before_anything_is_written() {
         let refused = |size, len: usize| {
             let mut file = Cursor::new(Vec::new());
-            let err = write_to::<RGBA16>(&mut file, size, &vec![0; len], DEFLATE_LEVEL);
+            let err = write_to::<RGBA16>(&mut file, size, &vec![0; len], FAST_LEVEL);
             assert_eq!(file.into_inner().len(), 8, "only the header: {size:?}");
             err.unwrap_err()
         };

@@ -11,13 +11,14 @@ use gtp_core::recipe::OutputSpace;
 use gtp_core::{AppError, ErrorCode, ImageF32};
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use tiff::encoder::colortype::{ColorType as TiffColorType, Gray16, RGB16};
+use tiff::encoder::compression::DeflateLevel;
 use tiff::encoder::{TiffEncoder, TiffValue};
 use tiff::tags::{Tag, Type};
 
 use crate::icc::{to_grey_output, to_output, Grey16Output, Tiff16Output};
 use crate::metadata::{jpeg_exif_block, ExportMetadata, Fields, EXIF_VERSION};
 use crate::tiff::{check_samples, write_through_temp, Tiff16};
-use crate::tiff_strips::{write_deflated, DEFLATE_LEVEL};
+use crate::tiff_strips::{write_deflated, FAST_LEVEL, SMALL_LEVEL};
 
 const TAG_EXIF_VERSION: u16 = 0x9000;
 const TAG_PHOTOGRAPHIC_SENSITIVITY: u16 = 0x8827;
@@ -75,6 +76,7 @@ fn encode_tiff_as<C: TiffColorType<Inner = u16>>(
     writer: impl Write + Seek,
     (width, height): (u32, u32),
     data: &[u16],
+    level: DeflateLevel,
     icc: Option<&[u8]>,
     metadata: Option<&ExportMetadata>,
 ) -> tiff::TiffResult<()> {
@@ -86,7 +88,7 @@ fn encode_tiff_as<C: TiffColorType<Inner = u16>>(
         Some(fields) if fields.has_exif_tags() => Some(write_exif_directory(&mut encoder, fields)?),
         _ => None,
     };
-    write_deflated::<C, _>(&mut encoder, (width, height), data, DEFLATE_LEVEL, |dir| {
+    write_deflated::<C, _>(&mut encoder, (width, height), data, level, |dir| {
         if let Some(icc) = icc {
             dir.write_tag(Tag::IccProfile, UndefinedValue(icc))?;
         }
@@ -120,6 +122,7 @@ fn encode_tiff(
         writer,
         (image.width, image.height),
         &image.data,
+        FAST_LEVEL,
         Some(&image.icc),
         metadata,
     )
@@ -134,6 +137,7 @@ fn encode_tiff_grey(
         writer,
         (image.width, image.height),
         &image.data,
+        FAST_LEVEL,
         Some(&image.icc),
         metadata,
     )
@@ -185,9 +189,9 @@ pub fn write_negative_tiff16(
     let size = (image.width, image.height);
     write_through_temp(path, |writer| {
         if image.channels == 1 {
-            encode_tiff_as::<Gray16>(writer, size, &image.data, None, metadata)
+            encode_tiff_as::<Gray16>(writer, size, &image.data, SMALL_LEVEL, None, metadata)
         } else {
-            encode_tiff_as::<RGB16>(writer, size, &image.data, None, metadata)
+            encode_tiff_as::<RGB16>(writer, size, &image.data, SMALL_LEVEL, None, metadata)
         }
         .map_err(|err| encode_failed("The TIFF file could not be written.", err))
     })
@@ -744,6 +748,7 @@ mod tests {
     fn by_the_crate<C: TiffColorType<Inner = u16>>(
         (width, height): (u32, u32),
         data: &[u16],
+        level: DeflateLevel,
         icc: Option<&[u8]>,
         metadata: Option<&ExportMetadata>,
     ) -> Vec<u8> {
@@ -751,7 +756,7 @@ mod tests {
         let mut file = std::io::Cursor::new(Vec::new());
         let mut encoder = TiffEncoder::new(&mut file)
             .unwrap()
-            .with_compression(TiffCompression::Deflate(DEFLATE_LEVEL))
+            .with_compression(TiffCompression::Deflate(level))
             .with_predictor(Predictor::Horizontal);
         let exif_offset = fields
             .as_ref()
@@ -786,14 +791,24 @@ mod tests {
         for metadata in [None, Some(&meta)] {
             for icc in [None, Some(output.icc.as_slice())] {
                 let mut ours = std::io::Cursor::new(Vec::new());
-                encode_tiff_as::<RGB16>(&mut ours, (64, 40), &output.data, icc, metadata).unwrap();
-                let theirs = by_the_crate::<RGB16>((64, 40), &output.data, icc, metadata);
+                encode_tiff_as::<RGB16>(
+                    &mut ours,
+                    (64, 40),
+                    &output.data,
+                    FAST_LEVEL,
+                    icc,
+                    metadata,
+                )
+                .unwrap();
+                let theirs =
+                    by_the_crate::<RGB16>((64, 40), &output.data, FAST_LEVEL, icc, metadata);
                 assert_eq!(ours.into_inner(), theirs, "{} icc", icc.is_some());
             }
             let icc = Some(grey.icc.as_slice());
             let mut ours = std::io::Cursor::new(Vec::new());
-            encode_tiff_as::<Gray16>(&mut ours, (64, 40), &grey.data, icc, metadata).unwrap();
-            let theirs = by_the_crate::<Gray16>((64, 40), &grey.data, icc, metadata);
+            encode_tiff_as::<Gray16>(&mut ours, (64, 40), &grey.data, FAST_LEVEL, icc, metadata)
+                .unwrap();
+            let theirs = by_the_crate::<Gray16>((64, 40), &grey.data, FAST_LEVEL, icc, metadata);
             assert_eq!(ours.into_inner(), theirs, "grey");
         }
     }
@@ -1018,6 +1033,22 @@ mod tests {
             channels,
             data,
         }
+    }
+
+    #[test]
+    fn a_negative_is_written_at_the_small_level() {
+        let dir = TempDir::new("negative-level");
+        let path = dir.join("n.tif");
+        // Steps that repeat at a distance, which the levels compress differently.
+        let mut image = stored(257, 131, 3);
+        for (i, value) in image.data.iter_mut().enumerate() {
+            *value = (i % 977 * (i / 771 % 7 + 1)) as u16;
+        }
+        write_negative_tiff16(&path, &image, None).unwrap();
+        let at = |level| by_the_crate::<RGB16>((257, 131), &image.data, level, None, None);
+        let written = std::fs::read(&path).unwrap();
+        assert!(written == at(SMALL_LEVEL));
+        assert!(written != at(FAST_LEVEL), "the picture tells them apart");
     }
 
     #[test]

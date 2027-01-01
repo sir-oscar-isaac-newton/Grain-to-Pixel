@@ -1,12 +1,13 @@
 // Which part of the full-size picture the detail view asks for, as plain functions.
 //
 // The picture is drawn at `zoom` on a stage; the part of it that shows is the visible part. The
-// detail view asks for that part plus a margin, so panning a little needs no new request.
+// detail view asks for that part alone when it has to be quick, and with a margin once the view
+// rests, so panning a little needs no new request.
 
 import type { Detail, DetailRegion } from '../../shared/ipc';
 import { referenceSize, type Size, type View } from './viewport';
 
-/** The visible part grows by this share of its size on each side. */
+/** The visible part grows by this share of its size on each side once the view rests. */
 export const DETAIL_MARGIN = 0.5;
 /**
  * The most pixels a request spans on a side. The backend refuses more than 4096; the fractions
@@ -15,6 +16,20 @@ export const DETAIL_MARGIN = 0.5;
 export const DETAIL_MAX_EDGE = 4000;
 /** The first request, which only tells the size of the full picture: its centre 1%. */
 export const PROBE_REGION: DetailRegion = { x: 0.495, y: 0.495, w: 0.01, h: 0.01 };
+
+/** How far the shapes of two pictures of one frame may differ by rounding alone. */
+const SAME_SHAPE = 0.02;
+
+/**
+ * The size to work out the visible part with. A preview's sides are whole pixels, so its shape
+ * differs a little from one preview size to another; the full picture's shape is used when it
+ * agrees with it (it does not right after a new crop), and the visible part then stays the same
+ * whatever size the preview has.
+ */
+export function shapeOf(preview: Size, full: Size): Size {
+  const ratio = preview.width / preview.height;
+  return Math.abs(full.width / full.height - ratio) < SAME_SHAPE * ratio ? full : preview;
+}
 
 /** The part of the picture that shows on the stage, as fractions of the picture; null if none. */
 export function visiblePart(view: View, stage: Size, picture: Size): DetailRegion | null {
@@ -33,16 +48,22 @@ export function visiblePart(view: View, stage: Size, picture: Size): DetailRegio
 }
 
 /**
- * The region to ask for: `visible` grown by {@link DETAIL_MARGIN} on each side, kept inside the
+ * The region to ask for: `visible` grown by `margin` of its size on each side, kept inside the
  * picture of `full` pixels and at most {@link DETAIL_MAX_EDGE} pixels a side (the cap keeps the
- * visible part's centre). Whole pixels, given back as fractions.
+ * visible part's centre). Whole pixels, rounded outwards, given back as fractions.
  */
-export function requestRegion(visible: DetailRegion, full: Size): DetailRegion {
+export function requestRegion(
+  visible: DetailRegion,
+  full: Size,
+  margin: number = DETAIL_MARGIN,
+): DetailRegion {
   const axis = (origin: number, size: number, whole: number) => {
-    const length = Math.min(size * whole * (1 + 2 * DETAIL_MARGIN), DETAIL_MAX_EDGE, whole);
+    const length = Math.min(size * whole * (1 + 2 * margin), DETAIL_MAX_EDGE, whole);
     const centre = (origin + size / 2) * whole;
-    const first = Math.floor(Math.min(Math.max(0, centre - length / 2), whole - length));
-    const last = Math.min(whole, Math.ceil(first + length));
+    const start = Math.min(Math.max(0, centre - length / 2), whole - length);
+    // The small allowances keep a rounding error from adding a pixel.
+    const first = Math.floor(start + 1e-6);
+    const last = Math.min(whole, Math.ceil(start + length - 1e-6));
     return [first / whole, (last - first) / whole] as const;
   };
   const [x, w] = axis(visible.x, visible.w, full.width);

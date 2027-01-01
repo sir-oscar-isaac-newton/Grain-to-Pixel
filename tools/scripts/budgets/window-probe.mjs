@@ -104,9 +104,9 @@ export function mark() {
 }
 
 /**
- * Waits for the first picture after `from` that is what `want` describes (`kind`, `maxEdge`,
- * `covers`) and was asked for after the first `want.input` event, and returns both with the times
- * on the way. `{problem}` when none is drawn.
+ * Waits for the first picture after `from` that is what `want` describes (`kind`, `maxEdge`, `below`
+ * an edge, `covers`) and was asked for after the first `want.input` event, and returns both with the
+ * times on the way. `{problem}` when none is drawn.
  */
 export function awaitPicture(from, want, timeoutMs) {
   const probe = window.budgetProbe;
@@ -121,6 +121,7 @@ export function awaitPicture(from, want, timeoutMs) {
       const cmd = want.kind === 'preview' ? 'develop_render' : 'develop_render_detail';
       const request = requests.find((r) => r.cmd === cmd && r.seq === picture.seq);
       if (!request || (want.maxEdge && request.maxEdge !== want.maxEdge)) continue;
+      if (want.below && request.maxEdge >= want.below) continue;
       const open = requests.find((r) => r.cmd === 'develop_open');
       return { input, open, request, picture, all: requests };
     }

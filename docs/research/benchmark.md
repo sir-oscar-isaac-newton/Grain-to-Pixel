@@ -660,7 +660,7 @@ The quality limits, with the four runs of "After P-48", give exactly the figures
 
 ### Proposed issues
 
-Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
+The first one was done in P-50 ([results](#previews-that-follow-the-slider-p-50)) and the fifth in U-41. Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
 
 1. **Slider previews while dragging, and regions at 1:1:** draw during the drag instead of after it, and cut the transfer and window time. Covers the slider, the 1:1 region and opening with every tool on.
 2. **Faster import of LS-50 scans:** compress the original on several cores.
@@ -702,3 +702,22 @@ On the Mac, in the project folder, with the app closed:
 On the PC:
 
 - [ ] **Cold start.** Run `pnpm build:app`, restart the PC, wait a minute, then start `target\release\grain-to-pixel-desktop.exe` and time with a stopwatch until the thumbnails are there.
+
+## Previews that follow the slider (P-50)
+
+Measured on 2027-01-01 in the real window, as in Q-06 (the same machine, scan and window of 1280 x 800, `measure-window.mjs --only develop`). Median / worst.
+
+| On screen | Limit | 6 cores, before | 6 cores, after | 4 cores, before | 4 cores, after |
+|---|---|---|---|---|---|
+| One slider step | 100 ms | 182 / 338 ms | 40 / 186 ms | 183 / 349 ms | 40 / 185 ms |
+| One slider step, every tool | 100 ms | 250 / 261 ms | 57 / 64 ms | 270 / 281 ms | 61 / 67 ms |
+| 1:1, move to another area | 50 ms | 102 / 112 ms | 48 / 49 ms | 102 / 111 ms | 48 / 49 ms |
+| Open a frame, first picture | 1.5 s | 1.23 / 1.29 s | 1.11 / 1.11 s | 1.33 / 1.36 s | 1.21 / 1.24 s |
+| Open a frame, first picture, every tool | 1.5 s | 1.38 / 1.41 s | 1.08 / 1.12 s | 1.50 / 1.54 s | 1.21 / 1.26 s |
+
+- **A drag with a move every 16 ms** showed no picture at all before. Now a new one comes every 32 to 34 ms, with every tool on every 43 to 50 ms (the longest gap was 105 ms). Each is 62 to 85 ms behind the mouse (median per run; worst 133 ms), because a move may have to wait for the picture before it. No request was superseded.
+- **The first step after the program starts** is the one that is over the limit: 185 ms, and 40 ms for all that follow. A profile shows that for about 95 ms no code of the app runs: WebView2 hands over the first mouse move late. The 340 ms in Q-06 included it.
+- **After a pause in the drag** of more than 200 ms the sharp picture is being made. With every tool on, the next step then takes 98 to 152 ms, because the stage that is running has to finish first (270 ms before).
+- **The size** was 640 px throughout: the picture is at most 530 px high in this window. Zoomed in to 1:1, where more pixels are on screen, it starts at 768 px, goes to 1024 px after three pictures and stays there (4 cores, automatic recipe, three drags). Render and transfer alone, on 4 cores: 768 px 37 ms (every tool 56), 1024 px 59 ms (90), 1600 px 130 ms (220), 2048 px 164 ms (314). With the automatic recipe about half of it is the transfer to the window, some 10 ms per MB.
+- **The sharp picture** after the release takes as long as before (175 to 181 ms, every tool 291 to 319), and so does a step by key, which asks for it directly. When a frame opens it follows the first picture after 0.2 to 0.4 s.
+- **At 1:1** the time is for the newly uncovered part in this window. In a much larger window a jump over its whole width moves more data and takes longer.

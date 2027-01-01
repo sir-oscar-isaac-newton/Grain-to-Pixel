@@ -94,8 +94,23 @@ pub(crate) fn render_traced(
     target: RenderTarget,
     trace: &mut dyn FnMut(Stage),
 ) -> Result<ImageF32, AppError> {
-    let image = render_up_to_noise(input, recipe, target, trace)?;
-    render_from_color(image, recipe, trace)
+    render_unless(input, recipe, target, trace, &|| Ok(()))
+}
+
+/// Asked before each stage; its error ends the render there.
+type Check<'a> = &'a dyn Fn() -> Result<(), AppError>;
+
+/// [`render_traced`] that can be given up between two stages: `check` is asked before each one.
+/// A render it lets finish has the same pixels.
+pub(crate) fn render_unless(
+    input: &PipelineInput,
+    recipe: &Recipe,
+    target: RenderTarget,
+    trace: &mut dyn FnMut(Stage),
+    check: Check<'_>,
+) -> Result<ImageF32, AppError> {
+    let image = stages_up_to_noise(input, recipe, target, trace, check)?;
+    stages_from_color(image, recipe, trace, check)
 }
 
 /// The first half of a render: `input` through Dust, Crop, Normalize, Invert and Noise (the stages
@@ -108,6 +123,16 @@ pub(crate) fn render_up_to_noise(
     recipe: &Recipe,
     target: RenderTarget,
     trace: &mut dyn FnMut(Stage),
+) -> Result<ImageF32, AppError> {
+    stages_up_to_noise(input, recipe, target, trace, &|| Ok(()))
+}
+
+fn stages_up_to_noise(
+    input: &PipelineInput,
+    recipe: &Recipe,
+    target: RenderTarget,
+    trace: &mut dyn FnMut(Stage),
+    check: Check<'_>,
 ) -> Result<ImageF32, AppError> {
     if input.rgb.channels != 3 {
         return Err(
@@ -123,6 +148,7 @@ pub(crate) fn render_up_to_noise(
     // Measured before the crop, which comes first: the crop does not change the scale.
     let scale = render_scale(image.width.max(image.height), input);
     for stage in &STAGE_ORDER[..stages::STAGES_UP_TO_NOISE] {
+        check()?;
         trace(*stage);
         image = stages::run_stage(*stage, image, input, &recipe, scale)?;
     }
@@ -138,9 +164,19 @@ pub(crate) fn render_from_color(
     recipe: &Recipe,
     trace: &mut dyn FnMut(Stage),
 ) -> Result<ImageF32, AppError> {
+    stages_from_color(image, recipe, trace, &|| Ok(()))
+}
+
+fn stages_from_color(
+    image: ImageF32,
+    recipe: &Recipe,
+    trace: &mut dyn FnMut(Stage),
+    check: Check<'_>,
+) -> Result<ImageF32, AppError> {
     let recipe = recipe.clone().clamped();
     let mut image = image;
     for stage in &STAGE_ORDER[stages::STAGES_UP_TO_NOISE..] {
+        check()?;
         trace(*stage);
         image = stages::run_late_stage(*stage, image, &recipe)?;
     }

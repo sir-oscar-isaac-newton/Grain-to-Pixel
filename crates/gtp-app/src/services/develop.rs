@@ -10,9 +10,9 @@
 //!
 //! Dragging a slider sends many renders. Each carries a sequence number, and per frame only the
 //! newest counts: a render that is superseded before it starts, or while it runs, comes back as
-//! `Cancelled` and its pixels are thrown away. (A render already running finishes first; stopping
-//! it midway would mean threading cancellation through every pipeline stage.) The recipe is clamped
-//! by the pipeline, so values from the UI can never reach the stages out of range.
+//! `Cancelled` and its pixels are thrown away. A running preview render stops before its next
+//! stage (a stage already running finishes); a detail render runs to its end. The recipe is
+//! clamped by the pipeline, so values from the UI can never reach the stages out of range.
 //!
 //! The detail view (U-29) shows the picture at full size. The service keeps one such picture (the
 //! frame being looked at, rendered as an export renders it, as RGBA8 sRGB) and cuts the regions the
@@ -39,7 +39,8 @@ use gtp_negative::{levels_from_sample, sample_film_base, LevelPoint, Rect};
 
 use crate::pipeline::{
     analyze_for_film, build_plane_proxy, build_proxy, inverted_frame, normalized_frame,
-    render_up_to_noise, to_rgba8_srgb, Histogram, PipelineInput, RenderTarget, PROXY_EDGE,
+    render_unless, render_up_to_noise, to_rgba8_srgb, Histogram, PipelineInput, RenderTarget,
+    Stage, PROXY_EDGE,
 };
 use crate::services::counters;
 use crate::services::dust::{self, DustFallback};
@@ -1209,7 +1210,7 @@ impl DevelopService {
     /// Renders a preview whose long edge is at most `max_edge` (never above the proxy's) and
     /// returns it as the header and RGBA8 bytes described at [`HEADER_BYTES`]. Returns `Cancelled`
     /// when a newer sequence number arrived for this frame before the render started or while it
-    /// ran.
+    /// ran; a running render then stops before its next stage or the conversion to RGBA.
     pub fn render(
         &self,
         library: &Library,
@@ -1217,6 +1218,19 @@ impl DevelopService {
         recipe: &Recipe,
         max_edge: u32,
         seq: u64,
+    ) -> Result<Vec<u8>, AppError> {
+        self.render_preview(library, id, recipe, max_edge, seq, &mut |_| {})
+    }
+
+    /// [`Self::render`], reporting each stage as it starts, so a test can act during a render.
+    fn render_preview(
+        &self,
+        library: &Library,
+        id: FrameId,
+        recipe: &Recipe,
+        max_edge: u32,
+        seq: u64,
+        trace: &mut dyn FnMut(Stage),
     ) -> Result<Vec<u8>, AppError> {
         if !(MIN_EDGE..=MAX_EDGE).contains(&max_edge) {
             return Err(AppError::new(
@@ -1231,18 +1245,21 @@ impl DevelopService {
             .render_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if entry.latest.load(Ordering::SeqCst) > seq {
-            return Err(superseded());
-        }
+        let wanted = || {
+            if entry.latest.load(Ordering::SeqCst) > seq {
+                return Err(superseded());
+            }
+            Ok(())
+        };
+        wanted()?;
         let now = current(library, id, recipe)?;
         let mut input = entry.input_on(self.dust_removal(), now.film_base);
         self.use_cleaner(library, id, &entry, now.film_type, &now.recipe, &mut input)?;
-        let image =
-            crate::pipeline::render(&input, &now.recipe, RenderTarget::Preview { max_edge })?;
+        let target = RenderTarget::Preview { max_edge };
+        let image = render_unless(&input, &now.recipe, target, trace, &wanted)?;
+        wanted()?;
         let rgba = to_rgba8_srgb(&image)?;
-        if entry.latest.load(Ordering::SeqCst) > seq {
-            return Err(superseded());
-        }
+        wanted()?;
         let mut out = Vec::with_capacity(HEADER_BYTES + rgba.len());
         out.extend_from_slice(&seq.to_le_bytes());
         out.extend_from_slice(&image.width.to_le_bytes());
@@ -1869,6 +1886,59 @@ mod tests {
             queued.join().unwrap()
         });
         assert_eq!(result.unwrap_err().code, ErrorCode::Cancelled);
+    }
+
+    #[test]
+    fn a_render_superseded_while_it_runs_stops_before_the_next_stage() {
+        let t = Fixture::new("midway");
+        let id = t.frame(1, 700, 500);
+        t.service.open(&t.library, id).unwrap();
+        let entry = t.service.get(id).unwrap();
+
+        // A newer request is seen during the inversion, and then during the last stage.
+        for (during, stages_run) in [(Stage::Invert, 4), (Stage::Vignette, 11)] {
+            let seq = entry.latest.load(Ordering::SeqCst) + 1;
+            let mut ran = Vec::new();
+            let result = t.service.render_preview(
+                &t.library,
+                id,
+                &Recipe::default(),
+                400,
+                seq,
+                &mut |stage| {
+                    ran.push(stage);
+                    if stage == during {
+                        entry.latest.store(seq + 1, Ordering::SeqCst);
+                    }
+                },
+            );
+            assert_eq!(result.unwrap_err().code, ErrorCode::Cancelled);
+            assert_eq!(
+                ran,
+                crate::pipeline::STAGE_ORDER[..stages_run],
+                "{during:?}"
+            );
+            assert!(
+                entry.render_lock.try_lock().is_ok(),
+                "the next render can start"
+            );
+        }
+    }
+
+    #[test]
+    fn a_preview_nothing_supersedes_has_the_bytes_of_the_whole_pipeline() {
+        let t = Fixture::new("same-bytes");
+        let id = t.frame(1, 700, 500);
+        let mut recipe = Recipe::default();
+        recipe.tone.exposure_ev = 0.5;
+        recipe.geometry.rot90 = 1;
+
+        let bytes = t.service.render(&t.library, id, &recipe, 400, 1).unwrap();
+        let input = t.service.get(id).unwrap().input(true);
+        let target = RenderTarget::Preview { max_edge: 400 };
+        let image = crate::pipeline::render(&input, &recipe, target).unwrap();
+        assert_eq!(header(&bytes), (1, image.width, image.height));
+        assert_eq!(bytes[HEADER_BYTES..], to_rgba8_srgb(&image).unwrap()[..]);
     }
 
     #[test]

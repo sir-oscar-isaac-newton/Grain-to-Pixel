@@ -1,8 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { clampCrop } from './crop';
+import {
+  NOTHING_LEARNED,
+  chooseEdge,
+  cropShare,
+  learn,
+  neededEdge,
+  openingEdge,
+  type DragModel,
+  type ScreenNow,
+} from './drag-size';
 import { geometryOf } from './recipe-parts';
 import { nextRenderSeq } from './render-seq';
 import { useHistory } from './use-history';
+import type { Size } from './viewport';
 import {
   IpcError,
   developAnalyze,
@@ -16,12 +27,10 @@ import {
   type Recipe,
 } from '../../shared/ipc';
 
-/** Long edge of a preview asked for while a slider is being dragged. */
-export const DRAG_EDGE = 1600;
-/** Long edge of a preview asked for when the frame opens and when a drag is released. */
+/** Long edge of the sharp preview: once a frame is open, and once a drag is released or rests. */
 export const RELEASE_EDGE = 2048;
-/** A drag asks for a new preview at most this often. */
-export const DRAG_DELAY_MS = 40;
+/** A held slider that has not moved for this long is given the sharp preview. */
+export const REST_MS = 200;
 /** A changed recipe is saved once it has been left alone for this long. */
 export const SAVE_DELAY_MS = 500;
 
@@ -149,10 +158,11 @@ export interface Develop {
   setPickView: (view: PickView | null) => void;
   /**
    * Changes the recipe, asks for a new preview, and saves the recipe after {@link SAVE_DELAY_MS}
-   * without further changes. The preview is at {@link DRAG_EDGE} (at most once per
-   * {@link DRAG_DELAY_MS}) while `dragging`, at {@link RELEASE_EDGE} at once otherwise. With
-   * `preview: false` no preview is asked for (the picture on screen is not the edit, as while the
-   * crop is edited on the whole scan); {@link Develop.rerender} draws it afterwards.
+   * without further changes. While `dragging` the preview is a smaller one, asked for at once, or
+   * as soon as the one on its way is answered, and a sharp one follows when the pointer rests for
+   * {@link REST_MS}; otherwise it is at {@link RELEASE_EDGE} at once. With `preview: false` no
+   * preview is asked for (the picture on screen is not the edit, as while the crop is edited on
+   * the whole scan); {@link Develop.rerender} draws it afterwards.
    *
    * Every call goes through the undo history: a change with `dragging` false is one step, and a run
    * of `dragging` changes closed by the release is one step (whether or not a preview is asked for).
@@ -207,19 +217,53 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** What was learned about the time drag pictures take, kept for as long as the window lives. */
+let learned: DragModel = NOTHING_LEARNED;
+
+/** Forgets the learned times (for tests). */
+export function forgetDragTimes(): void {
+  learned = NOTHING_LEARNED;
+}
+
+/** The drag requests of the open frame: one at most is unanswered. */
+interface Drag {
+  flying: boolean;
+  /** The newest recipe that came meanwhile; it is all that is sent after the answer. */
+  waiting: Recipe | null;
+  /** The recipe the held pointer rests on, whose sharp picture is still to be asked for. */
+  rested: Recipe | null;
+}
+
+/** What came of a request: a picture, none, or the frame was left before the answer. */
+type Outcome = 'drawn' | 'superseded' | 'failed' | 'left';
+
+const noDrag = (): Drag => ({ flying: false, waiting: null, rested: null });
+
 /**
- * Opens a frame for editing and keeps its preview up to date. Every render request carries a
+ * Opens a frame for editing and keeps its preview up to date. A frame opens with a picture of the
+ * size on screen and then the sharp one. While a slider is dragged, one request at a time is made,
+ * at a size this computer can keep up with (see `drag-size.ts`). Every render request carries a
  * sequence number; a picture older than the newest one shown is dropped, and so is one that
  * belongs to a frame that is no longer open. A request the backend superseded (`Cancelled`) is not
  * a failure. Edits are saved without being asked, and a pending save is made when another frame
- * is opened or the view closes.
+ * is opened or the view closes. `screen` is the stage and zoom the picture is drawn with.
  */
-export function useDevelop(frameId: string | null): Develop {
+export function useDevelop(frameId: string | null, screen?: RefObject<ScreenNow | null>): Develop {
   const [state, setState] = useState<State>(EMPTY);
   const frame = useRef<string | null>(null);
   const generation = useRef(0);
   const accepted = useRef<Record<Slot, number>>({ after: -1, before: -1, pick: -1 });
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const restTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const drag = useRef<Drag>(noDrag());
+  /** The size of the open frame's scan. */
+  const scan = useRef<Size | null>(null);
+  /** Requests not answered yet, and the number of those made for the edit so far. */
+  const unanswered = useRef(0);
+  const afterAsks = useRef(0);
+  /** The last request for "before" or the picking view, which a later one would supersede... */
+  const others = useRef<Promise<unknown>>(Promise.resolve());
+  /** ...and how many were made, since each supersedes the edit's own request. */
+  const otherAsks = useRef(0);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingSave = useRef<{ id: string; recipe: Recipe } | null>(null);
   /** The frame whose answer to `developOpen` is on screen, if any. */
@@ -239,9 +283,13 @@ export function useDevelop(frameId: string | null): Develop {
     clear,
   } = useHistory<Recipe>();
 
+  /** Asks for a picture, takes the answer and resolves to what came of it. */
   const send = useCallback(
-    async (id: string, recipe: Recipe, edge: number, slot: Slot, gen: number) => {
+    async (id: string, recipe: Recipe, edge: number, slot: Slot, gen: number): Promise<Outcome> => {
       const seq = nextRenderSeq();
+      unanswered.current += 1;
+      if (slot === 'after') afterAsks.current += 1;
+      else otherAsks.current += 1;
       setState((s) => ({ ...s, pending: s.pending + 1 }));
       let picture: Preview | null = null;
       let failure: string | null = null;
@@ -252,7 +300,8 @@ export function useDevelop(frameId: string | null): Develop {
           failure = messageOf(error);
         }
       }
-      if (gen !== generation.current) return;
+      unanswered.current -= 1;
+      if (gen !== generation.current) return 'left';
       // Decided here, once, and not inside the updater below: React may run an updater more than
       // once, and the second run would find the sequence number already taken.
       let fresh: Preview | null = null;
@@ -269,8 +318,95 @@ export function useDevelop(frameId: string | null): Develop {
         }
         return next;
       });
+      if (picture) return 'drawn';
+      return failure === null ? 'superseded' : 'failed';
     },
     [],
+  );
+
+  /**
+   * Waits until no "before" or picking picture is on its way, which a request made now would
+   * supersede; resolves true when the picture of `recipe` is then still wanted: no request for the
+   * edit was made since number `asked`, and the recipe has not changed.
+   */
+  const stillWanted = useCallback(async (recipe: Recipe, asked: number, gen: number) => {
+    let last;
+    do {
+      last = others.current;
+      await last;
+    } while (last !== others.current);
+    return (
+      gen === generation.current && afterAsks.current === asked && latestRecipe.current === recipe
+    );
+  }, []);
+
+  /**
+   * Asks for the sharp picture of the edit. The backend keeps one newest request for a frame, so
+   * "before" or a picking view asked for meanwhile supersedes this one; it is then made again,
+   * or the smaller or older picture on screen would stay.
+   */
+  const sendSharp = useCallback(
+    async (id: string, recipe: Recipe, gen: number) => {
+      for (;;) {
+        const sent = send(id, recipe, RELEASE_EDGE, 'after', gen);
+        const asked = afterAsks.current;
+        const beside = otherAsks.current;
+        if ((await sent) !== 'superseded' || otherAsks.current === beside) return;
+        if (!(await stillWanted(recipe, asked, gen))) return;
+      }
+    },
+    [send, stillWanted],
+  );
+
+  /** Forgets the drag work not sent yet; a request on its way is left to be answered. */
+  const dropDrag = useCallback(() => {
+    clearTimeout(restTimer.current);
+    drag.current.waiting = null;
+    drag.current.rested = null;
+  }, []);
+
+  /**
+   * Sends what the drag wants next, unless a drag request is unanswered: the newest waiting recipe,
+   * small, or else the sharp picture of the one the pointer rests on. So the picture keeps moving at
+   * any speed of the pointer, and no drag request supersedes another.
+   */
+  const pumpDrag = useCallback(
+    function pump(gen: number) {
+      const mine = drag.current;
+      const id = frame.current;
+      if (gen !== generation.current || !id || mine.flying) return;
+      const recipe = mine.waiting;
+      if (!recipe) {
+        const rested = mine.rested;
+        mine.rested = null;
+        if (rested) void sendSharp(id, rested, gen);
+        return;
+      }
+      mine.waiting = null;
+      mine.flying = true;
+      const now = screen?.current;
+      const needed =
+        now && scan.current && now.stage.width > 0 && now.stage.height > 0
+          ? neededEdge(
+              now.zoom,
+              window.devicePixelRatio,
+              cropShare(geometryOf(recipe).crop, scan.current),
+            )
+          : null;
+      const choice = chooseEdge(learned, needed);
+      learned = choice.model;
+      // A request made beside another one takes longer than a drag's does; it is not learned from.
+      const alone = unanswered.current === 0;
+      const started = performance.now();
+      void send(id, recipe, choice.edge, 'after', gen).then((outcome) => {
+        if (outcome === 'drawn' && alone)
+          learned = learn(learned, choice.edge, performance.now() - started);
+        if (drag.current !== mine) return;
+        mine.flying = false;
+        pump(gen);
+      });
+    },
+    [send, sendSharp, screen],
   );
 
   /** Saves the recipe waiting to be saved, if there is one. `report` says whether to show it. */
@@ -308,7 +444,10 @@ export function useDevelop(frameId: string | null): Develop {
   useEffect(() => {
     generation.current += 1;
     const gen = generation.current;
-    clearTimeout(timer.current);
+    clearTimeout(restTimer.current);
+    drag.current = noDrag();
+    others.current = Promise.resolve();
+    scan.current = null;
     accepted.current = { after: -1, before: -1, pick: -1 };
     frame.current = frameId;
     opened.current = null;
@@ -325,6 +464,7 @@ export function useDevelop(frameId: string | null): Develop {
         if (gen !== generation.current) return;
         latestRecipe.current = info.recipe;
         opened.current = frameId;
+        scan.current = { width: info.width, height: info.height };
         setState((s) => ({
           ...s,
           status: 'ready',
@@ -332,7 +472,25 @@ export function useDevelop(frameId: string | null): Develop {
           info,
           recipe: info.recipe,
         }));
-        void send(frameId, info.recipe, RELEASE_EDGE, 'after', gen);
+        // First a picture of the size on screen, which is quick, then the sharp one.
+        const first = openingEdge(
+          screen?.current?.stage ?? null,
+          scan.current,
+          geometryOf(info.recipe),
+          window.devicePixelRatio,
+        );
+        if (Math.max(info.width, info.height) <= first) {
+          void sendSharp(frameId, info.recipe, gen);
+        } else {
+          const answered = send(frameId, info.recipe, first, 'after', gen);
+          const asked = afterAsks.current;
+          void answered.then(async () => {
+            // An edit or a newer request since has its own picture; this recipe is then old.
+            if (await stillWanted(info.recipe, asked, gen)) {
+              void sendSharp(frameId, info.recipe, gen);
+            }
+          });
+        }
         developAnalyze(frameId, null, null).then(
           (analysis) => {
             if (gen === generation.current) {
@@ -359,15 +517,16 @@ export function useDevelop(frameId: string | null): Develop {
       // edit that was waiting to be saved.
       void flushSave(false, gen);
       generation.current += 1;
-      clearTimeout(timer.current);
+      clearTimeout(restTimer.current);
+      drag.current = noDrag();
     };
-  }, [frameId, send, flushSave, clear]);
+  }, [frameId, send, sendSharp, stillWanted, flushSave, clear, screen]);
 
   // "Before" is rendered the first time it is wanted, from the automatic recipe.
   const { showBefore, auto, before, status, pickView, pick } = state;
   useEffect(() => {
     if (!showBefore || !auto || before || status !== 'ready' || !frame.current) return;
-    void send(frame.current, auto, RELEASE_EDGE, 'before', generation.current);
+    others.current = send(frame.current, auto, RELEASE_EDGE, 'before', generation.current);
   }, [showBefore, auto, before, status, send]);
 
   // The picking view is rendered when picking starts, from the recipe as it is then.
@@ -384,7 +543,7 @@ export function useDevelop(frameId: string | null): Develop {
           ? { ...WHOLE_SCAN_GEOMETRY, rot90, flip_h, flip_v }
           : recipe.geometry;
     const shown = { ...recipe, geometry } as Recipe;
-    void send(frame.current, shown, RELEASE_EDGE, 'pick', generation.current);
+    others.current = send(frame.current, shown, RELEASE_EDGE, 'pick', generation.current);
   }, [pickView, pick, status, send]);
 
   /** Shows, previews and saves a recipe, without telling the history. */
@@ -400,15 +559,21 @@ export function useDevelop(frameId: string | null): Develop {
         dragging: options?.dragging === true,
         saveStatus: s.saveStatus === 'error' ? 'idle' : s.saveStatus,
       }));
-      clearTimeout(timer.current);
       if (options?.preview === false) {
         // Nothing to draw: the picture on screen is not the edit.
+        dropDrag();
       } else if (options?.dragging) {
-        timer.current = setTimeout(() => {
-          void send(id, recipe, DRAG_EDGE, 'after', gen);
-        }, DRAG_DELAY_MS);
+        clearTimeout(restTimer.current);
+        drag.current.waiting = recipe;
+        drag.current.rested = null;
+        pumpDrag(gen);
+        restTimer.current = setTimeout(() => {
+          drag.current.rested = recipe;
+          pumpDrag(gen);
+        }, REST_MS);
       } else {
-        void send(id, recipe, RELEASE_EDGE, 'after', gen);
+        dropDrag();
+        void sendSharp(id, recipe, gen);
       }
       pendingSave.current = { id, recipe };
       clearTimeout(saveTimer.current);
@@ -416,7 +581,7 @@ export function useDevelop(frameId: string | null): Develop {
         void flushSave(true, gen);
       }, SAVE_DELAY_MS);
     },
-    [send, flushSave],
+    [sendSharp, flushSave, pumpDrag, dropDrag],
   );
 
   const setRecipe = useCallback(
@@ -458,9 +623,10 @@ export function useDevelop(frameId: string | null): Develop {
     const recipe = latestRecipe.current;
     if (id && recipe) {
       setState((s) => (s.dragging ? { ...s, dragging: false } : s));
-      void send(id, recipe, RELEASE_EDGE, 'after', generation.current);
+      dropDrag();
+      void sendSharp(id, recipe, generation.current);
     }
-  }, [send]);
+  }, [sendSharp, dropDrag]);
 
   const toggleBefore = useCallback(() => {
     setState((s) => ({ ...s, showBefore: !s.showBefore }));
@@ -477,6 +643,8 @@ export function useDevelop(frameId: string | null): Develop {
     (id: string, info: DevelopInfo, recipe: Recipe, gen: number) => {
       // "Before" depends on the roll's base too: forget it, and ask the analysis again.
       accepted.current.before = -1;
+      scan.current = { width: info.width, height: info.height };
+      dropDrag();
       setState((s) => ({
         ...s,
         info,
@@ -486,7 +654,7 @@ export function useDevelop(frameId: string | null): Develop {
         autoFailed: false,
         detected: null,
       }));
-      void send(id, recipe, RELEASE_EDGE, 'after', gen);
+      void sendSharp(id, recipe, gen);
       developAnalyze(id, null, null).then(
         (analysis) => {
           if (gen === generation.current) {
@@ -502,7 +670,7 @@ export function useDevelop(frameId: string | null): Develop {
         },
       );
     },
-    [send],
+    [sendSharp, dropDrag],
   );
 
   const refresh = useCallback(async () => {
@@ -536,7 +704,6 @@ export function useDevelop(frameId: string | null): Develop {
         if (gen !== generation.current) return;
         // An edit made meanwhile may be newer than the answer, whether or not it is saved by now.
         if (pendingSave.current || latestRecipe.current !== before) continue;
-        clearTimeout(timer.current);
         clear();
         latestRecipe.current = info.recipe;
         // The picking picture is drawn again from the new recipe.

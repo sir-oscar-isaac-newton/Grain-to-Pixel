@@ -2,12 +2,12 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IpcError, type Preview } from '../../shared/ipc';
 import { ipc, makePreview, makeRecipe, resetFake, state } from '../library/fake-ipc';
+import { DRAG_START_EDGE, OPEN_UNKNOWN_EDGE } from './drag-size';
 import {
-  DRAG_DELAY_MS,
-  DRAG_EDGE,
   RELEASE_EDGE,
   SAVE_DELAY_MS,
   WHOLE_SCAN_GEOMETRY,
+  forgetDragTimes,
   useDevelop,
 } from './use-develop';
 
@@ -29,13 +29,14 @@ const pixel = (preview: Preview | null) => preview?.rgba.slice(0, 3).join(',');
 describe('useDevelop', () => {
   beforeEach(() => {
     resetFake();
+    forgetDragTimes();
   });
   afterEach(() => {
     vi.useRealTimers();
   });
 
   describe('opening a frame', () => {
-    it('opens it, renders the first picture at the release size, and finds the automatic recipe', async () => {
+    it('opens it, renders a quick picture and then the sharp one, and finds the automatic recipe', async () => {
       const { result } = renderHook(() => useDevelop('f1'));
       expect(result.current.status).toBe('opening');
       expect(result.current.preview).toBeNull();
@@ -45,15 +46,13 @@ describe('useDevelop', () => {
       expect(result.current.info).toMatchObject({ width: 5616, height: 3744 });
       expect(result.current.recipe).toEqual(makeRecipe('saved'));
       expect(ipc.developOpen).toHaveBeenCalledWith('f1');
-      expect(ipc.developRender).toHaveBeenCalledTimes(1);
-      expect(ipc.developRender).toHaveBeenCalledWith(
-        'f1',
-        makeRecipe('saved'),
-        RELEASE_EDGE,
-        expect.any(Number),
-      );
-      const seq = ipc.developRender.mock.calls[0]?.[3];
-      expect(result.current.preview).toMatchObject({ seq, width: 128 });
+      await waitFor(() => expect(result.current.preview).toMatchObject({ width: 128 }));
+      expect(ipc.developRender.mock.calls.map((c) => c.slice(0, 3))).toEqual([
+        ['f1', makeRecipe('saved'), OPEN_UNKNOWN_EDGE],
+        ['f1', makeRecipe('saved'), RELEASE_EDGE],
+      ]);
+      const seq = ipc.developRender.mock.calls[1]?.[3];
+      expect(result.current.preview).toMatchObject({ seq });
       await waitFor(() => expect(ipc.developAnalyze).toHaveBeenCalledWith('f1', null, null));
     });
 
@@ -121,48 +120,50 @@ describe('useDevelop', () => {
   });
 
   describe('previews while a recipe changes', () => {
-    it('asks for a rough preview at most once per short delay while dragging, and a sharp one on release', async () => {
+    it('asks for a small preview at the first move of a drag, and a sharp one on release', async () => {
       const { result } = renderHook(() => useDevelop('f1'));
       await waitFor(() => expect(result.current.preview).not.toBeNull());
       ipc.developRender.mockClear();
       vi.useFakeTimers();
 
-      // A burst of drag updates: only the last one is asked for, after the delay, at 1600 px.
+      // The first move is asked for at once; the rest of a burst wait, and only the newest.
       act(() => {
         for (const tag of ['a', 'b', 'c']) {
           result.current.setRecipe(makeRecipe(tag), { dragging: true });
         }
       });
-      expect(ipc.developRender).not.toHaveBeenCalled();
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(DRAG_DELAY_MS + 5);
-      });
       expect(ipc.developRender).toHaveBeenCalledTimes(1);
       expect(ipc.developRender).toHaveBeenLastCalledWith(
         'f1',
-        makeRecipe('c'),
-        DRAG_EDGE,
+        makeRecipe('a'),
+        DRAG_START_EDGE,
         expect.any(Number),
       );
-      const rough = ipc.developRender.mock.calls[0]?.[3] as number;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5);
+      });
+      expect(ipc.developRender).toHaveBeenCalledTimes(2);
+      expect(ipc.developRender.mock.calls[1]?.[1]).toEqual(makeRecipe('c'));
+      const rough = ipc.developRender.mock.calls[1]?.[3] as number;
 
       // Released: a sharp one at once, and a rough one still waiting is dropped.
       act(() => {
         result.current.setRecipe(makeRecipe('d'), { dragging: true });
+        result.current.setRecipe(makeRecipe('d2'), { dragging: true });
         result.current.setRecipe(makeRecipe('e'), { dragging: false });
       });
-      expect(ipc.developRender).toHaveBeenCalledTimes(2);
+      expect(ipc.developRender).toHaveBeenCalledTimes(4);
       expect(ipc.developRender).toHaveBeenLastCalledWith(
         'f1',
         makeRecipe('e'),
         RELEASE_EDGE,
         expect.any(Number),
       );
-      expect(ipc.developRender.mock.calls[1]?.[3]).toBeGreaterThan(rough);
+      expect(ipc.developRender.mock.calls[3]?.[3]).toBeGreaterThan(rough);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(DRAG_DELAY_MS * 3);
+        await vi.advanceTimersByTimeAsync(1000);
       });
-      expect(ipc.developRender).toHaveBeenCalledTimes(2);
+      expect(ipc.developRender).toHaveBeenCalledTimes(4);
       expect(result.current.recipe).toEqual(makeRecipe('e'));
     });
 
@@ -266,7 +267,9 @@ describe('useDevelop', () => {
       expect(result.current.showBefore).toBe(true);
       expect(result.current.showingBefore).toBe(false);
       expect(pixel(result.current.preview)).toBe('10,20,30');
-      await waitFor(() => expect(ipc.developRender).toHaveBeenCalledTimes(2));
+      // The two pictures of the opening, and "before".
+      await waitFor(() => expect(ipc.developRender).toHaveBeenCalledTimes(3));
+      expect(ipc.developRender.mock.calls[2]?.[1]).toMatchObject({ tag: 'auto' });
 
       await act(async () => {
         slow.resolve(makePreview(makeRecipe('auto'), 2048, 2));

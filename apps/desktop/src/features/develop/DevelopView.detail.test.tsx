@@ -15,6 +15,7 @@ import {
 import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { resetThumbnails } from '../library/thumbnails';
 import { DevelopView } from './DevelopView';
+import { DETAIL_REST_MS } from './use-detail';
 
 vi.mock('../../shared/ipc', async () => (await import('../library/fake-ipc')).ipc);
 
@@ -70,13 +71,21 @@ describe('Develop: full-size detail', () => {
     return { user, ...view };
   }
 
-  /** Opens the frame and goes to 1:1, with the full-size layer on screen. */
+  /**
+   * Opens the frame and goes to 1:1, with the full-size layer on screen and the view rested, so
+   * that the part with a margin is on hand (the size, the visible part, then that part).
+   */
   async function atOneToOne() {
     const opened = await openFrame();
     await opened.user.click(button('1:1'));
+    await waitFor(() => expect(calls()).toHaveLength(3));
     await layer();
     return opened;
   }
+
+  /** Waits until a view that rests would have been asked for with its margin. */
+  const rest = () =>
+    act(() => new Promise<void>((resolve) => setTimeout(resolve, DETAIL_REST_MS + 50)));
 
   /** A change of the recipe that is one step (the key `q` moves the red-cyan slider). */
   const tap = () => {
@@ -111,17 +120,21 @@ describe('Develop: full-size detail', () => {
       expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
     });
 
-    it('goes to 1:1 with the button, shows the readout, and asks for the visible part plus a margin', async () => {
+    it('goes to 1:1 with the button, and asks for the visible part and then for a margin around it', async () => {
       await atOneToOne();
       expect(zoomText()).toBe('1:1');
       expect(button('1:1')).toBeInTheDocument();
-      // The learning request, then the part around the centre: 900 x 600 pixels visible, grown by
-      // half of that on each side, of a picture 4096 x 2731.
-      expect(calls()).toHaveLength(2);
-      const [id, recipe, region, seq] = calls()[1] ?? [];
+      // The learning request, then the part around the centre: 900 x 600 pixels visible of a
+      // picture 4096 x 2731, and once the view rests that part grown by half of it on each side.
+      expect(calls()).toHaveLength(3);
+      const visible = calls()[1]?.[2];
+      expect(visible?.w).toBeCloseTo(900 / 4096, 3);
+      expect(visible?.h).toBeCloseTo(600 / 2731, 2);
+      expect((visible?.x ?? 0) + (visible?.w ?? 0) / 2).toBeCloseTo(0.5, 3);
+      const [id, recipe, region, seq] = calls()[2] ?? [];
       expect(id).toBe(F1);
       expect(recipeTag(recipe)).toBe('saved');
-      expect(seq).toBeGreaterThan(calls()[0]?.[3] as number);
+      expect(seq).toBeGreaterThan(calls()[1]?.[3] as number);
       expect(region?.w).toBeCloseTo(1800 / 4096, 3);
       // (The fake preview is a hair wider than the picture, so the height is only close.)
       expect(region?.h).toBeCloseTo(1200 / 2731, 2);
@@ -193,7 +206,10 @@ describe('Develop: full-size detail', () => {
       await layer();
       expect(screen.queryByText(RENDERING)).not.toBeInTheDocument();
       expect(screen.getByText(NOTICE)).toBeInTheDocument();
-      expect(calls()).toHaveLength(before + 2);
+      // The margin follows, and nothing else.
+      await waitFor(() => expect(calls()).toHaveLength(before + 3));
+      await rest();
+      expect(calls()).toHaveLength(before + 3);
       // What was drawn is the last request's: the red-cyan value the key moved it to.
       expect(calls().at(-1)?.[1]).toMatchObject({ color: { red_cyan: 30 } });
     });
@@ -224,7 +240,7 @@ describe('Develop: full-size detail', () => {
       const before = calls().length;
       // 450 pixels of margin on each side: 100 is inside it.
       pan(stage, -100);
-      await act(async () => {});
+      await rest();
       expect(calls()).toHaveLength(before);
       expect(layerNow()).toBeInTheDocument();
       // Another 500 leaves it.
@@ -233,6 +249,10 @@ describe('Develop: full-size detail', () => {
       const region = calls()[before]?.[2];
       // To the right of the first region now: the picture moved left under the view.
       expect(region?.x).toBeGreaterThan(calls()[before - 1]?.[2]?.x ?? 1);
+      // Only what shows, and the margin once the view has rested.
+      expect(region?.w).toBeCloseTo(900 / 4096, 3);
+      await waitFor(() => expect(calls()).toHaveLength(before + 2));
+      expect(calls()[before + 1]?.[2]?.w).toBeCloseTo(1800 / 4096, 3);
       await layer();
     });
   });
@@ -242,8 +262,10 @@ describe('Develop: full-size detail', () => {
       await atOneToOne();
       state.detailCancel = true;
       tap();
-      await waitFor(() => expect(ipc.developRenderDetail.mock.results.length).toBeGreaterThan(2));
-      await act(async () => {});
+      await waitFor(() => expect(ipc.developRenderDetail.mock.results.length).toBeGreaterThan(3));
+      await rest();
+      // Not asked for again by itself.
+      expect(calls()).toHaveLength(4);
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 

@@ -81,7 +81,7 @@ pub fn import_files(
                 look,
             )?,
         };
-        let stale = roll_frame::thumbnails_to_refresh(&library, roll_id, &result)?;
+        let stale = roll_frame::thumbnails_to_refresh(&library, roll_id, &result);
         thumbnails.request(Arc::clone(&events), stale);
         tracing::info!(
             imported = result.frames.len(),
@@ -181,7 +181,7 @@ pub fn scan_start(
             events.as_ref(),
             look,
         )?;
-        let stale = roll_frame::thumbnails_to_refresh(&library, roll_id, &result)?;
+        let stale = roll_frame::thumbnails_to_refresh(&library, roll_id, &result);
         thumbnails.request(Arc::clone(&events), stale);
         tracing::info!(
             stored = result.frames.len(),

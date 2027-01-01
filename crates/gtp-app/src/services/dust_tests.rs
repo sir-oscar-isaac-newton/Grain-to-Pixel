@@ -549,10 +549,13 @@ fn an_import_asks_for_new_thumbnails_of_its_frames_with_infrared() {
             base_replaced,
             ..ImportResult::default()
         };
-        thumbnails_to_refresh(&t.library, t.roll, &result).unwrap()
+        thumbnails_to_refresh(&t.library, t.roll, &result)
     };
     assert_eq!(refreshed(&[scan, plain], false), [scan]);
     assert!(refreshed(&[plain], false).is_empty());
     // A replaced film base refreshes every frame that follows it, each once.
     assert_eq!(refreshed(&[scan, plain], true), [scan, plain, older]);
+    // A frame deleted while the import still ran does not keep the others from theirs.
+    let gone = FrameId::new();
+    assert_eq!(refreshed(&[gone, scan], false), [scan]);
 }

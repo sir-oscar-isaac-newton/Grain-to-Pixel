@@ -1442,6 +1442,15 @@
       "number": 473,
       "title": "Use nkscan's dust cleaner for colour scans",
       "branch": "feat/issue-473-nkscan-dust",
+      "status": "completed",
+      "pr": 475,
+      "commit": "0021337"
+    },
+    {
+      "id": "Q-06",
+      "number": 67,
+      "title": "Budget and quality verification",
+      "branch": "test/issue-67-budget-verification",
       "status": "in_progress",
       "pr": null,
       "commit": null

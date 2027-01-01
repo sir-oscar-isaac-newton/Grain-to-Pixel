@@ -142,7 +142,7 @@ Results on the author's M1 Pro MacBook with the D600 on USB (2026-11-03 and 04);
 
 **Hardware checklist for H-07 (macOS; to be ticked by whoever runs it).**
 
-1. `cargo test -p gtp-capture --test scanlight_hardware -- --ignored` with the light on USB: it connects, reads `LED_TEMP` and `VBUS`, lights red at a low level for half a second and switches off.
+1. `cargo test -p gtp-capture --test scanlight_hardware -- --ignored --test-threads=1` with the light on USB: it connects, reads `LED_TEMP` and `VBUS`, lights red at a low level for half a second and switches off.
 2. The reported `LightInfo` is port `/dev/cu.usbmodem...`, hardware ID 1, firmware ID 0, `recognised` true.
 3. The driver gets no reply from the camera side: no shutter test is needed (the camera is fired over USB).
 4. Unplug the cable while connected: the next `set_levels` returns an error and `status().connected` is false.
@@ -239,7 +239,7 @@ With clear film base framed, `capture_calibrate` takes test shots, one colour at
 
 **Hardware checklist for H-17 (macOS tether build, `GTP_FAKE_HW` unset; to be ticked by whoever runs it).**
 
-- [x] With the camera and the light connected and clear film base framed, run the ignored test: `cargo test -p gtp-app --features tether --test calibration_hardware -- --ignored --nocapture` (optional `GTP_SCANLIGHT_PORT`, `GTP_CALIBRATE_LEVELS=r,g,b`); it prints the levels, reached values and shots per colour and leaves the light off.
+- [x] With the camera and the light connected and clear film base framed, run the ignored test: `cargo test -p gtp-app --features tether --test calibration_hardware -- --ignored --nocapture --test-threads=1` (optional `GTP_SCANLIGHT_PORT`, `GTP_CALIBRATE_LEVELS=r,g,b`); it prints the levels, reached values and shots per colour and leaves the light off.
 - [x] Build with `pnpm --filter @gtp/desktop exec tauri build --bundles app,dmg --features tether`.
 - [x] Frame clear film base (for example the leader) so that it fills the frame, and make sure no bare light leaks past the film's edge: it is brighter than the base and would pull the levels down.
 - [x] Press Calibrate. Record the levels, the reached values and the shots per colour: red ___ / ___ / ___, green ___ / ___ / ___, blue ___ / ___ / ___. Recorded on the D600 with clear film base: levels red 246, green 168, blue 156, no coarse warning. On the bare light (no film) at the same shutter speed: red 151 (0.919, 3 shots), green 29 (0.915, 3 shots), blue 2 (0.886, 1 shot, coarse).

@@ -3,7 +3,7 @@
 //! the `tether` feature on macOS. Run it on the Mac with
 //!
 //! ```text
-//! cargo test -p gtp-app --features tether --test calibration_hardware -- --ignored --nocapture
+//! cargo test -p gtp-app --features tether --test calibration_hardware -- --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! It runs the automatic calibration (H-17) through the same service as the app's job
@@ -12,22 +12,26 @@
 //! probed) and `GTP_CALIBRATE_LEVELS=44,22,2` (the levels to start from; these are the defaults).
 //! The camera must be switched on and free of macOS's own camera helper (log other accounts out,
 //! quit Photos and Image Capture). Nothing is saved.
+//!
+//! `time_a_guided_capture` instead takes three triplets of the frame in the gate and prints how long
+//! each took from the click on Next frame to the stored picture (spec section 11: at most 15 s).
+//! Use a shutter time of 1/30 s or shorter: the limit leaves out the exposure, the figure does not.
 #![cfg(all(feature = "tether", target_os = "macos"))]
 // Test code (convention: tests may unwrap); clippy.toml only exempts `#[test]` functions, not the
 // helpers around them.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtp_app::services::capture_control::{
-    light_connect, light_off, start_calibration, CaptureEvents, StepState,
+    light_connect, light_off, start_calibration, start_triplet, CaptureEvents, StepState,
 };
 use gtp_app::services::roll_frame::{roll_create, RollInput};
 use gtp_app::shared_light::LightReading;
-use gtp_app::{AppContext, Hardware, JobManager, JobSink};
+use gtp_app::{AppContext, Hardware, JobManager, JobSink, LibraryEvents};
 use gtp_core::testing::TempDir;
-use gtp_core::{AppError, JobId, JobResult, TripletChannel};
+use gtp_core::{AppError, JobId, JobResult, RollId, TripletChannel};
 
 /// How long the whole calibration may take: 18 shots at most, each with a settle and a download.
 const WAIT: Duration = Duration::from_secs(300);
@@ -56,6 +60,21 @@ struct Quiet;
 impl CaptureEvents for Quiet {
     fn step(&self, _: TripletChannel, _: StepState) {}
     fn light_status(&self, _: &LightReading) {}
+}
+
+/// Prints when each colour was lit, fired and received, counted from the click.
+struct Steps(Instant);
+
+impl CaptureEvents for Steps {
+    fn step(&self, channel: TripletChannel, state: StepState) {
+        let at = self.0.elapsed().as_secs_f64();
+        print(&format!("  {at:6.2} s  {channel:?} {state:?}"));
+    }
+    fn light_status(&self, _: &LightReading) {}
+}
+
+impl LibraryEvents for Quiet {
+    fn library_changed(&self, _: Option<RollId>) {}
 }
 
 // A hardware test prints what it found for the person running it, as the `gtp-capture` hardware
@@ -135,4 +154,54 @@ fn a_real_calibration_finds_levels_and_leaves_the_light_off() {
         Outcome::Error(err) => panic!("the calibration failed: {}", err.message),
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "needs a real Scanlight V4 and a Nikon D600"]
+fn time_a_guided_capture() {
+    gtp_app::prepare_camera_libraries();
+    let dir = TempDir::new("capture-time-hw");
+    let (ctx, _) = AppContext::new(&dir.join("settings.json"));
+    ctx.create_library(&dir.join("lib"), "Capture time")
+        .unwrap();
+    let roll = roll_create(
+        &ctx.library().unwrap(),
+        RollInput {
+            name: "Capture time".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let hardware = Hardware::from_vars(None, None);
+    assert!(hardware.camera.is_some(), "no camera backend in this build");
+    let port = std::env::var("GTP_SCANLIGHT_PORT").ok();
+    light_connect(&hardware, port.as_deref()).expect("the light answers");
+
+    let (tx, outcomes) = mpsc::channel();
+    let jobs = JobManager::new(Arc::new(Collect(Mutex::new(tx))));
+    for run in 1..=3 {
+        let clicked = Instant::now();
+        start_triplet(
+            &ctx,
+            &jobs,
+            &hardware,
+            Arc::new(Quiet),
+            Arc::new(Steps(clicked)),
+            roll,
+            start_levels(),
+        )
+        .expect("the capture starts");
+        let outcome = outcomes.recv_timeout(WAIT).expect("the capture ends");
+        let took = clicked.elapsed().as_secs_f64();
+        match outcome {
+            Outcome::Done(JobResult::Imported(result)) => print(&format!(
+                "capture {run}: {took:.2} s from click to stored (limit 15 s), warnings {:?}",
+                result.warnings
+            )),
+            Outcome::Done(_) => panic!("the job did not end with a stored frame"),
+            Outcome::Error(err) => panic!("the capture failed: {}", err.message),
+        }
+    }
+    light_off(&hardware).expect("the light switches off");
 }

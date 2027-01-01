@@ -79,7 +79,9 @@ export function coreLimit(cores, { physical, logical }) {
     throw new Error(`--cores must be 1 to ${physical}`);
   }
   const threads = cores * perCore;
-  return { mask: 2 ** threads - 1, threads };
+  // The mask is a signed 64 bit number where it is set, and larger than a Number holds exactly.
+  if (threads > 62) throw new Error('more than 62 threads cannot be pinned');
+  return { mask: (1n << BigInt(threads)) - 1n, threads };
 }
 
 /** Whether a debugger error means that the page's document was replaced under the call. */

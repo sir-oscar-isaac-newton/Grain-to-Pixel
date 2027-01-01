@@ -57,7 +57,8 @@ $before = $self.ProcessorAffinity
 $threads = $env:RAYON_NUM_THREADS
 if ($limited) {
   # The threads of a core are logical processors next to each other.
-  $self.ProcessorAffinity = [IntPtr][int64]([math]::Pow(2, $perCore * $Cores) - 1)
+  if ($perCore * $Cores -gt 62) { throw 'more than 62 threads cannot be pinned' }
+  $self.ProcessorAffinity = [IntPtr](([int64]1 -shl [int]($perCore * $Cores)) - 1)
   $env:RAYON_NUM_THREADS = [string]($perCore * $Cores)
 }
 

@@ -94,11 +94,17 @@ describe('withoutFigures', () => {
 
 describe('coreLimit', () => {
   it('counts the threads of each core, one or two', () => {
-    assert.deepEqual(coreLimit(4, { physical: 6, logical: 12 }), { mask: 0xff, threads: 8 });
-    assert.deepEqual(coreLimit(4, { physical: 8, logical: 8 }), { mask: 0xf, threads: 4 });
+    assert.deepEqual(coreLimit(4, { physical: 6, logical: 12 }), { mask: 0xffn, threads: 8 });
+    assert.deepEqual(coreLimit(4, { physical: 8, logical: 8 }), { mask: 0xfn, threads: 4 });
+  });
+
+  it('has an exact mask for many threads', () => {
+    const { mask } = coreLimit(30, { physical: 32, logical: 64 });
+    assert.equal(mask, 0xfffffffffffffffn);
   });
 
   it('refuses what it cannot pin', () => {
+    assert.throws(() => coreLimit(32, { physical: 64, logical: 128 }), /62 threads/);
     assert.throws(() => coreLimit(7, { physical: 6, logical: 12 }), /1 to 6/);
     assert.throws(() => coreLimit(NaN, { physical: 6, logical: 12 }), /1 to 6/);
     assert.throws(() => coreLimit(4, { physical: 14, logical: 20 }), /different/);

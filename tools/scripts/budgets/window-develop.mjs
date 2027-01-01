@@ -302,7 +302,8 @@ export async function develop(context, libraries) {
       const cdp = await onLibrary(app);
       const opened = await openFrame(cdp);
       if (opened.problem) {
-        say(`b) and c), ${name}: NOT MEASURED, ${opened.problem}`);
+        // Only the slider: the 1:1 rows open the frame again in runs of their own.
+        say(`b) slider, ${name}: NOT MEASURED, ${opened.problem}`);
         return;
       }
       await untilStalled(`b) ${name}`, async () => {

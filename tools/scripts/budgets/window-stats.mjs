@@ -80,7 +80,7 @@ export function coreLimit(cores, { physical, logical }) {
   }
   const threads = cores * perCore;
   // The mask is a signed 64 bit number where it is set, and larger than a Number holds exactly.
-  if (threads > 62) throw new Error('more than 62 threads cannot be pinned');
+  if (threads > 63) throw new Error('more than 63 threads cannot be pinned');
   return { mask: (1n << BigInt(threads)) - 1n, threads };
 }
 

@@ -99,12 +99,13 @@ describe('coreLimit', () => {
   });
 
   it('has an exact mask for many threads', () => {
-    const { mask } = coreLimit(30, { physical: 32, logical: 64 });
-    assert.equal(mask, 0xfffffffffffffffn);
+    const mask = (cores) => coreLimit(cores, { physical: 64, logical: 64 }).mask;
+    assert.equal(mask(60), 0xfffffffffffffffn);
+    assert.equal(mask(63), 0x7fffffffffffffffn);
   });
 
   it('refuses what it cannot pin', () => {
-    assert.throws(() => coreLimit(32, { physical: 64, logical: 128 }), /62 threads/);
+    assert.throws(() => coreLimit(32, { physical: 64, logical: 128 }), /63 threads/);
     assert.throws(() => coreLimit(7, { physical: 6, logical: 12 }), /1 to 6/);
     assert.throws(() => coreLimit(NaN, { physical: 6, logical: 12 }), /1 to 6/);
     assert.throws(() => coreLimit(4, { physical: 14, logical: 20 }), /different/);

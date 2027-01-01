@@ -51,7 +51,10 @@ export function installProbe() {
           request.answered = performance.now();
           request.ok = response.headers.get('Tauri-Response') === 'ok';
         },
-        () => {},
+        () => {
+          request.answered = performance.now();
+          request.ok = false;
+        },
       );
     }
     return answer;
@@ -93,8 +96,9 @@ export function installProbe() {
   };
 }
 
-/** Where the logs are now, to look only at what follows. */
+/** Where the logs are now, to look only at what follows, a hidden window included. */
 export function mark() {
+  window.budgetProbe.hidden = document.visibilityState !== 'visible';
   const { inputs, requests, pictures } = window.budgetProbe;
   return { inputs: inputs.length, requests: requests.length, pictures: pictures.length };
 }
@@ -200,6 +204,7 @@ export function locate({ button, slider, stage, focus }) {
 export async function frameFacts() {
   const invoke = window.__TAURI_INTERNALS__.invoke;
   const { items } = await invoke('frame_list', { query: { page: 0, page_size: 1 } });
+  if (items.length === 0) throw new Error('the library has no frame');
   const info = await invoke('develop_open', { frameId: items[0].id });
   const settings = await invoke('settings_get');
   return {

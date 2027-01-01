@@ -9,6 +9,7 @@ import {
   processTree,
   sumMemory,
   summary,
+  withoutFigures,
 } from './window-stats.mjs';
 
 /** How long the app is left alone before its memory is read. */
@@ -71,8 +72,14 @@ export async function startTime(context, library, runs) {
   return { later, navigation };
 }
 
-function readMemory(app) {
-  const tree = processTree(processes(), app.child.pid);
+async function readMemory(app) {
+  let tree = processTree(processes(), app.child.pid);
+  // A process that starts or ends while they are read has no figures; read again.
+  for (let attempt = 0; withoutFigures(tree).length > 0; attempt += 1) {
+    if (attempt === 5) throw new Error(`no memory figures for processes ${withoutFigures(tree)}`);
+    await sleep(200);
+    tree = processTree(processes(), app.child.pid);
+  }
   const own = tree.filter((p) => p.pid === app.child.pid);
   // WebView2 names the kind of each of its processes; its browser process has none.
   const kinds = {};
@@ -111,7 +118,7 @@ export async function idleMemory(context, label, library, runs) {
     await withApp(context, library.path, async (app) => {
       // No debugger is attached while the memory is read.
       await sleep(SETTLE_MS);
-      const reading = readMemory(app);
+      const reading = await readMemory(app);
       const cdp = await app.page();
       const state = await cdp.run(gridState);
       if (!state.text.includes(`Library: ${library.name}`)) {
@@ -322,9 +329,9 @@ export async function scrolling(context, library, runs) {
       // Memory after a pass that was not drawn says nothing about scrolling.
       const drawn = [steady, fast, wheel].every((p) => !passProblem(p));
       await sleep(10_000);
-      if (drawn) after.push(readMemory(app));
+      if (drawn) after.push(await readMemory(app));
       await sleep(50_000);
-      if (drawn) later.push(readMemory(app));
+      if (drawn) later.push(await readMemory(app));
     });
   }
   for (const [name, list] of Object.entries(passes)) reportScroll(name, list, periodMs);

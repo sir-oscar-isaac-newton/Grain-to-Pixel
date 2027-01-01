@@ -37,18 +37,19 @@ import {
   DEBUG_PORT,
   IDENTIFIER,
   ISOLATED,
-  MARKER,
   SUFFIX,
+  claimFolders,
   debugPortAnswers,
   folders,
   listing,
   powershell,
+  removeFolders,
   say,
 } from './window-app.mjs';
 import { develop } from './window-develop.mjs';
 import { exportMemory } from './window-export.mjs';
 import { idleMemory, scrolling, startTime } from './window-library.mjs';
-import { countIdentifier, listingChanges } from './window-stats.mjs';
+import { coreLimit, countIdentifier, listingChanges } from './window-stats.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../..');
@@ -142,14 +143,14 @@ async function measure(context, only, work, starts) {
 }
 
 /** Pins this process, and so all it starts from now on, to the first `cores` cores. */
-function pin(cores, env) {
-  const mask = (1 << (2 * cores)) - 1;
+function pin(cores, machine, env) {
+  const { mask, threads } = coreLimit(cores, machine);
   powershell(`(Get-Process -Id ${process.pid}).ProcessorAffinity = ${mask}`);
   // rayon does not look at the affinity on Windows.
-  process.env.RAYON_NUM_THREADS = String(2 * cores);
-  env.RAYON_NUM_THREADS = String(2 * cores);
+  process.env.RAYON_NUM_THREADS = String(threads);
+  env.RAYON_NUM_THREADS = String(threads);
   env.GTP_BUDGET_CORES = String(cores);
-  say(`pinned to ${cores} cores (mask ${mask}), RAYON_NUM_THREADS ${2 * cores}`);
+  say(`pinned to ${cores} cores (mask ${mask}), RAYON_NUM_THREADS ${threads}`);
 }
 
 async function main(argv) {
@@ -173,24 +174,27 @@ async function main(argv) {
     return;
   }
 
-  const cores = Number(value('--cores', 6));
+  const machine = JSON.parse(
+    powershell(
+      `$p = @(Get-CimInstance Win32_Processor)
+       @{ physical = ($p | Measure-Object NumberOfCores -Sum).Sum
+          logical = ($p | Measure-Object NumberOfLogicalProcessors -Sum).Sum } | ConvertTo-Json`,
+    ),
+  );
+  const cores = Number(value('--cores', machine.physical));
   const only = value('--only', STEPS.join(',')).split(',');
   const unknown = only.filter((step) => !STEPS.includes(step));
   if (unknown.length > 0) throw new Error(`unknown step ${unknown}; steps: ${STEPS}`);
   const env = { ...process.env };
   delete env.GTP_READY_FILE;
   delete env.GTP_BUDGET_CORES;
-  if (cores < 6) pin(cores, env);
+  if (cores !== machine.physical) pin(cores, machine, env);
 
   if (!existsSync(MEASURED)) throw new Error(`no measured build; run with --build first`);
   proveIsolation(MEASURED);
   if (await debugPortAnswers()) throw new Error(`port ${DEBUG_PORT} is already in use`);
   const isolated = folders(ISOLATED);
-  for (const dir of isolated) {
-    if (existsSync(dir) && !existsSync(path.join(isolated[0], MARKER))) {
-      throw new Error(`refused: ${dir} exists and was not made by this script`);
-    }
-  }
+  claimFolders(isolated);
   const own = folders(IDENTIFIER);
   const before = own.map(listing);
 
@@ -206,10 +210,8 @@ async function main(argv) {
       JSON.stringify({ cores, ...results }),
     );
   } finally {
-    // Both folders are the isolated build's, checked above.
-    const retry = { recursive: true, force: true, maxRetries: 20, retryDelay: 500 };
-    for (const dir of isolated) rmSync(dir, retry);
-    rmSync(work, retry);
+    removeFolders(isolated);
+    rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
     own.forEach((dir, i) => {
       const { gone, added } = listingChanges(before[i], listing(dir));
       const same = gone.length + added.length === 0;

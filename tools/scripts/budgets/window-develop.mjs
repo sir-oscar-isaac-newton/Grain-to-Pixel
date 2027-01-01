@@ -61,8 +61,21 @@ async function timed(cdp, action, want, timeoutMs = 20_000) {
   return seen.problem ? seen : pictureTimes(seen);
 }
 
+export const STALLED = 'the view did not come to rest';
+class Stalled extends Error {}
+
 async function idle(cdp) {
-  if (!(await cdp.run(awaitIdle, 1200, 60_000))) throw new Error('the view did not come to rest');
+  if (!(await cdp.run(awaitIdle, 1200, 60_000))) throw new Stalled(STALLED);
+}
+
+/** Runs `body`. A view that stalls ends it and is reported; what was measured before it counts. */
+async function untilStalled(label, body) {
+  try {
+    await body();
+  } catch (error) {
+    if (!(error instanceof Stalled)) throw error;
+    say(`${label}: the rest of this run NOT MEASURED, ${error.message}`);
+  }
 }
 
 /** The app on its Library view with the probe in place. */
@@ -190,21 +203,25 @@ async function slider(cdp, name) {
   const steps = [];
   const releases = [];
   const keys = [];
-  for (let run = 0; run < SLIDER_RUNS; run += 1) {
-    const { moved, released } = await dragStep(cdp);
-    steps.push(moved);
-    releases.push(released);
-    keys.push(await keyStep(cdp));
-  }
+  const drags = Object.fromEntries(CADENCES_MS.map((cadence) => [cadence, []]));
+  await untilStalled(`b) slider, ${name}`, async () => {
+    for (let run = 0; run < SLIDER_RUNS; run += 1) {
+      const { moved, released } = await dragStep(cdp);
+      steps.push(moved);
+      releases.push(released);
+      keys.push(await keyStep(cdp));
+    }
+    for (const cadence of CADENCES_MS) {
+      for (let run = 0; run < DRAG_RUNS; run += 1) {
+        drags[cadence].push(await continuingDrag(cdp, cadence));
+      }
+    }
+  });
   report(`b) slider, one drag step to the ${DRAG_EDGE} px preview, ${name}`, steps, 100);
   report(`b) slider, release to the ${RELEASE_EDGE} px preview, ${name}`, releases);
   report(`b) slider, one key step to the ${RELEASE_EDGE} px preview, ${name}`, keys);
-  const drags = {};
   for (const cadence of CADENCES_MS) {
-    const runs = [];
-    for (let run = 0; run < DRAG_RUNS; run += 1) runs.push(await continuingDrag(cdp, cadence));
-    reportDrags(`b) continuing drag, a move every ${cadence} ms, ${name}`, runs);
-    drags[cadence] = runs;
+    reportDrags(`b) continuing drag, a move every ${cadence} ms, ${name}`, drags[cadence]);
   }
   return { steps, releases, keys, drags };
 }
@@ -264,7 +281,10 @@ async function detailVisit(cdp, results) {
 async function detailRows(context, name, path) {
   const results = { entering: [], tone: [], noise: [], pans: [] };
   for (let run = 0; run < DETAIL_RUNS; run += 1) {
-    await withApp(context, path, async (app) => detailVisit(await onLibrary(app), results));
+    await withApp(context, path, async (app) => {
+      const cdp = await onLibrary(app);
+      await untilStalled(`c) 1:1, ${name}`, () => detailVisit(cdp, results));
+    });
   }
   report(`c) enter 1:1 to the first region, ${name}`, results.entering, 3000);
   report(`c) at 1:1, exposure step to the first region, ${name}`, results.tone, 3000);
@@ -285,12 +305,14 @@ export async function develop(context, libraries) {
         say(`b) and c), ${name}: NOT MEASURED, ${opened.problem}`);
         return;
       }
-      await idle(cdp);
-      const facts = await cdp.run(frameFacts);
-      say(
-        `frame in the window: ${facts.width} x ${facts.height} (${((facts.width * facts.height) / 1e6).toFixed(1)} MP), infrared ${facts.infrared}, dust ${facts.dust.cleaner} enabled ${facts.dust.enabled}, fallback ${facts.fallback}, dust_removal flag ${facts.dustFlag}; picture stage ${facts.stage} px at ${facts.pixelRatio}x`,
-      );
-      result.slider = await slider(cdp, name);
+      await untilStalled(`b) ${name}`, async () => {
+        await idle(cdp);
+        const facts = await cdp.run(frameFacts);
+        say(
+          `frame in the window: ${facts.width} x ${facts.height} (${((facts.width * facts.height) / 1e6).toFixed(1)} MP), infrared ${facts.infrared}, dust ${facts.dust.cleaner} enabled ${facts.dust.enabled}, fallback ${facts.fallback}, dust_removal flag ${facts.dustFlag}; picture stage ${facts.stage} px at ${facts.pixelRatio}x`,
+        );
+        result.slider = await slider(cdp, name);
+      });
     });
     result.detail = await detailRows(context, name, path);
     results[recipe] = result;

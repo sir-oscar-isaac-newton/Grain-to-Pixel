@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { processes, say, sleep, waitUntilUsable, withApp } from './window-app.mjs';
-import { enterOneToOne, onLibrary, openFrame } from './window-develop.mjs';
+import { STALLED, enterOneToOne, onLibrary, openFrame } from './window-develop.mjs';
 import { awaitIdle } from './window-probe.mjs';
 import { memoryPeaks, passProblem, processTree, summary } from './window-stats.mjs';
 
@@ -24,6 +24,7 @@ const RECIPES = { auto: 'automatic recipe', every_tool: 'every tool on' };
 async function exportFrame(folder) {
   const tauri = window.__TAURI_INTERNALS__;
   const { items } = await tauri.invoke('frame_list', { query: { page: 0, page_size: 1 } });
+  if (items.length === 0) throw new Error('the library has no frame');
   let end;
   const ended = new Promise((resolve) => {
     end = resolve;
@@ -89,10 +90,10 @@ async function oneExport(context, library, state, work) {
       cdp = await onLibrary(app);
       const opened = await openFrame(cdp);
       if (opened.problem) return opened;
-      await cdp.run(awaitIdle, 2000, 60_000);
+      if (!(await cdp.run(awaitIdle, 2000, 60_000))) return { problem: STALLED };
       const entered = await enterOneToOne(cdp);
       if (entered.problem) return entered;
-      await cdp.run(awaitIdle, 2000, 60_000);
+      if (!(await cdp.run(awaitIdle, 2000, 60_000))) return { problem: STALLED };
     } else {
       cdp = await app.page();
       await cdp.run(waitUntilUsable);

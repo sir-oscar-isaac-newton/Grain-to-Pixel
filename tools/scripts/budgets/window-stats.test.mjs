@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  coreLimit,
   countIdentifier,
+  documentReplaced,
   dragFigures,
   frameIntervals,
   listingChanges,
@@ -13,6 +15,7 @@ import {
   processTree,
   sumMemory,
   summary,
+  withoutFigures,
 } from './window-stats.mjs';
 
 describe('percentile', () => {
@@ -79,6 +82,36 @@ describe('processTree', () => {
 
   it('is empty when the root has gone', () => {
     assert.deepEqual(processTree([process(1, 0, 0)], 2), []);
+  });
+});
+
+describe('withoutFigures', () => {
+  it('names the processes without memory figures, and not one that uses none', () => {
+    const figures = [5, 0, null].map((privateWorkingSet, pid) => ({ pid, privateWorkingSet }));
+    assert.deepEqual(withoutFigures(figures), [2]);
+  });
+});
+
+describe('coreLimit', () => {
+  it('counts the threads of each core, one or two', () => {
+    assert.deepEqual(coreLimit(4, { physical: 6, logical: 12 }), { mask: 0xff, threads: 8 });
+    assert.deepEqual(coreLimit(4, { physical: 8, logical: 8 }), { mask: 0xf, threads: 4 });
+  });
+
+  it('refuses what it cannot pin', () => {
+    assert.throws(() => coreLimit(7, { physical: 6, logical: 12 }), /1 to 6/);
+    assert.throws(() => coreLimit(NaN, { physical: 6, logical: 12 }), /1 to 6/);
+    assert.throws(() => coreLimit(4, { physical: 14, logical: 20 }), /different/);
+  });
+});
+
+describe('documentReplaced', () => {
+  it('knows the debugger errors of a replaced document, and no error of the page', () => {
+    assert.ok(documentReplaced('Execution context was destroyed.'));
+    assert.ok(documentReplaced('Cannot find context with specified id'));
+    assert.ok(documentReplaced('Cannot find default execution context'));
+    assert.ok(documentReplaced('Inspected target navigated or closed'));
+    assert.ok(!documentReplaced('TypeError: canvas.getContext is not a function'));
   });
 });
 

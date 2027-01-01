@@ -615,7 +615,7 @@ Figures are median / worst. MB is 10^6 bytes. "Every tool" means noise reduction
 
 | Limit | 6 cores | 4 cores | Result |
 |---|---|---|---|
-| Start to a usable Library, <= 2 s | 0.52 / 0.63 s; first launch 0.80 to 0.88 s | 0.54 / 0.58 s; first launch 0.83 s | holds, but not cold (below) |
+| Start to a usable Library, <= 2 s | 0.52 / 0.63 s; first launch 0.80 to 0.88 s | 0.54 / 0.58 s; first launch 0.83 to 1.06 s | holds, but not cold (below) |
 | Idle memory, <= 300 MB | 114 / 118 MB | 116 / 122 MB | holds after the start; **over it in some runs after scrolling** (below) |
 | Installer, <= 40 MB | Windows 7.8 MB, macOS 12.2 MB | | holds |
 | Open a frame, <= 1.5 s | 1.23 / 1.29 s; every tool 1.38 / 1.41 s | 1.33 / 1.36 s; every tool 1.50 / 1.54 s | **missed on 4 cores with every tool**; tight otherwise |
@@ -645,7 +645,7 @@ The quality limits, with the four runs of "After P-48", give exactly the figures
 
 - **Slider.** With a normal drag (a move every 16 ms) the picture does not change at all until the mouse pauses: the 40 ms delay before a request starts again with every move. One step takes 182 ms: 46 ms before the request, 102 ms for the render and its transfer to the window, 34 ms in the window afterwards. The render alone takes 47 ms (118 ms with every tool, which is over the limit by itself). The earlier benches timed only the render. The first step on a frame that was never edited is the slowest (about 340 ms); why was not looked into.
 - **Region at 1:1.** The service needs 4 ms. Of the 102 ms on screen, about 70 ms are the service and the transfer. What was already on screen moves at once; the figure is for the newly uncovered part.
-- **Opening a frame** on 4 cores with every tool on is at the limit: two runs gave medians of 1.505 and 1.497 s, worst 1.54 s.
+- **Opening a frame** on 4 cores with every tool on is at the limit: three series gave medians of 1.50 to 1.52 s, worst 1.54 s.
 - **Import.** About 10 s of the 10.8 s is the compressed write of the scan and its infrared plane (188 MB). It does not get faster with more cores. The same write without compression takes 0.24 s.
 - **Memory during export.** TIFF 16 from the running app, highest private bytes (median of 3 runs, 6 cores):
 
@@ -656,7 +656,7 @@ The quality limits, with the four runs of "After P-48", give exactly the figures
 | Every tool, from the Library | 1487 MB | 1690 MB | 416 MB |
 | Every tool, Develop with the 1:1 picture open | 1925 MB | 2216 MB | 957 MB |
 
-- **Idle memory** is counted for the app and all its WebView2 processes, as private working set: the memory only they hold (the Memory column of the Task Manager). After the start it is 114 MB with 5,000 frames and 88 MB with an empty library. Ten seconds after scrolling through all 5,000 frames it is 294 MB, but 380 to 382 MB in two of the runs, and 260 to 270 MB after a minute. Counted in other ways it is more: private bytes, which also count memory that is reserved or paged out, are 246 MB after the start and about 1070 MB after scrolling, 840 MB of it in the graphics process of WebView2. The working sets added up are about 385 MB after the start, but that counts shared memory once for every process. Another graphics card may give other figures.
+- **Idle memory** is counted for the app and all its WebView2 processes, as private working set: the memory only they hold (the Memory column of the Task Manager). After the start it is 114 MB with 5,000 frames and 88 MB with an empty library. Ten seconds after scrolling through all 5,000 frames it is 294 to 299 MB, but 380 to 386 MB in one run of each series, and 260 to 272 MB after a minute. Counted in other ways it is more: private bytes, which also count memory that is reserved or paged out, are 246 MB after the start and about 1070 MB after scrolling, 840 MB of it in the graphics process of WebView2. The working sets added up are 385 to 405 MB after the start, but that counts shared memory once for every process. Another graphics card may give other figures.
 
 ### Proposed issues
 
@@ -677,10 +677,10 @@ Faults found while measuring, in the app as it is today:
 - **On screen** (`tools/scripts/budgets/measure-window.mjs`): start, idle memory, scrolling, opening, slider, 1:1 and export memory, in the real window with real mouse and key input. The clock runs from the input event to the animation frame after the new picture is drawn, so the time to show that frame is not in it. Only the export is started by its command instead of the dialog. The app is a build with its own identifier and a made-up library; the script refuses any other build and checks that the user's own settings folders did not change.
 - **In the services** (`crates/gtp-app/tests/budgets.rs`, run with `tools/scripts/budgets/run-budgets.ps1`): analysis, export time, import and triplets. Its `-ExportMemory` measures an export without the app around it (850 MB, every tool 1480 MB), which is less than the running app needs and not the verdict.
 - **Start is not cold.** Windows keeps the program's files in memory and this cannot be emptied without administrator rights. The first launch is one with a new WebView2 profile.
-- **Scrolling:** 0 to 0.6 % of the frames came late; the longest gap was 50 ms. One repeat ran with the display at 143 Hz and held 60 fps too. At most 60 of 5,000 thumbnails exist at a time.
+- **Scrolling:** 0 to 0.6 % of the frames came late; the longest gap was 50 ms. The repeats ran with the display at 143 Hz and held 60 fps too. At most 60 of 5,000 thumbnails exist at a time.
 - **Search** is the existing test (`search_scale.rs`), which takes the best of five for each query.
 - **Installers** are those of the bundle run on 0021337.
-- A second agent repeated the start, idle memory, scrolling, export, import and Develop measurements. Worst figures above include its runs.
+- A second agent repeated the start, idle memory, scrolling, export, import and Develop measurements, and the window measurements were made once more with 4 cores after the scripts were reviewed. Worst figures above include all of them.
 
 ```powershell
 $env:GTP_BUDGET_SCANS = "<folder of LS-50 scans>"

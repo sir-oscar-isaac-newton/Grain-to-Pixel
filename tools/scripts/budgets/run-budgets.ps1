@@ -7,8 +7,8 @@
   names: GTP_BUDGET_SCANS (folder of scans with infrared), GTP_BUDGET_TRIPLETS (folder of NEFs),
   optionally GTP_BUDGET_SCAN and GTP_BUDGET_RUNS.
 
-  -Cores 4 pins this process, and so every process it starts, to the first 4 cores (8 logical
-  processors) and sets RAYON_NUM_THREADS=8, since rayon does not look at the affinity on Windows.
+  -Cores 4 pins this process, and so every process it starts, to the first 4 cores, and sets
+  RAYON_NUM_THREADS to their threads, since rayon does not look at the affinity on Windows.
 
   -ExportMemory measures the peak working set and the peak private bytes (the operating system's
   own peak counters) of a process that only exports one frame.
@@ -19,7 +19,8 @@
 #>
 [CmdletBinding()]
 param(
-  [ValidateRange(1, 6)][int]$Cores = 6,
+  # 0 is all of them.
+  [ValidateRange(0, 64)][int]$Cores = 0,
   # Part of a test name; empty runs every measurement.
   [string]$Filter = '',
   [switch]$ExportMemory,
@@ -44,13 +45,20 @@ $exe = $messages |
   Select-Object -Last 1 -ExpandProperty executable
 if (-not $exe) { throw 'the test binary was not found' }
 
+$processors = @(Get-CimInstance Win32_Processor)
+$physical = ($processors | Measure-Object NumberOfCores -Sum).Sum
+$perCore = ($processors | Measure-Object NumberOfLogicalProcessors -Sum).Sum / $physical
+if ($Cores -gt $physical) { throw "this machine has $physical cores" }
+$limited = $Cores -gt 0 -and $Cores -lt $physical
+if ($limited -and $perCore -ne [math]::Floor($perCore)) { throw 'the cores have different numbers of threads' }
+
 $self = Get-Process -Id $PID
 $before = $self.ProcessorAffinity
 $threads = $env:RAYON_NUM_THREADS
-if ($Cores -lt 6) {
-  # Logical processors 0 and 1 are the two threads of the first core, and so on.
-  $self.ProcessorAffinity = [IntPtr]((1 -shl (2 * $Cores)) - 1)
-  $env:RAYON_NUM_THREADS = [string](2 * $Cores)
+if ($limited) {
+  # The threads of a core are logical processors next to each other.
+  $self.ProcessorAffinity = [IntPtr][int64]([math]::Pow(2, $perCore * $Cores) - 1)
+  $env:RAYON_NUM_THREADS = [string]($perCore * $Cores)
 }
 
 # Starts the test binary on one test and returns the process.
@@ -130,7 +138,7 @@ try {
     if ($process.ExitCode -ne 0) { throw "the measurements failed with code $($process.ExitCode)" }
   }
 } finally {
-  if ($Cores -lt 6) {
+  if ($limited) {
     $self.ProcessorAffinity = $before
     $env:RAYON_NUM_THREADS = $threads
   }

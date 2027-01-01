@@ -62,6 +62,33 @@ export function processTree(processes, rootPid) {
   return tree;
 }
 
+/** The ids of the processes the system gave no memory figures for. */
+export function withoutFigures(processes) {
+  return processes.filter((p) => p.privateWorkingSet === null).map((p) => p.pid);
+}
+
+/**
+ * The affinity mask and the number of threads of the first `cores` cores, on a machine with
+ * `physical` cores and `logical` processors. Windows numbers the threads of a core one after
+ * the other. Cores with different numbers of threads cannot be told apart here.
+ */
+export function coreLimit(cores, { physical, logical }) {
+  const perCore = logical / physical;
+  if (!Number.isInteger(perCore)) throw new Error('the cores have different numbers of threads');
+  if (!Number.isInteger(cores) || cores < 1 || cores > physical) {
+    throw new Error(`--cores must be 1 to ${physical}`);
+  }
+  const threads = cores * perCore;
+  return { mask: 2 ** threads - 1, threads };
+}
+
+/** Whether a debugger error means that the page's document was replaced under the call. */
+export function documentReplaced(message) {
+  return /^(Execution context was destroyed|Cannot find (default execution )?context|Inspected target navigated)/.test(
+    message,
+  );
+}
+
 /** The sum of each memory figure over `processes`, in bytes. */
 export function sumMemory(processes) {
   const total = { privateWorkingSet: 0, privateBytes: 0, workingSet: 0 };

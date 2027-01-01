@@ -2,8 +2,9 @@
 // window over WebView2's debugging port. Windows only.
 /* global document, requestAnimationFrame */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { documentReplaced } from './window-stats.mjs';
 
 export const IDENTIFIER = 'io.github.sir-oscar-isaac-newton.graintopixel';
 export const SUFFIX = '.budget';
@@ -47,16 +48,34 @@ export function listing(dir) {
   return rows.sort();
 }
 
-export function writeSettings(library) {
+/** Makes the folders, or takes those this script made before. Any other is refused. */
+export function claimFolders(dirs) {
+  for (const dir of dirs) {
+    if (existsSync(dir) && !existsSync(path.join(dir, MARKER))) {
+      throw new Error(`refused: ${dir} exists and was not made by this script`);
+    }
+  }
+  for (const dir of dirs) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, MARKER), '');
+  }
+}
+
+/** Removes the folders that carry this script's marker, and leaves any other. */
+export function removeFolders(dirs) {
+  for (const dir of dirs) {
+    if (!existsSync(path.join(dir, MARKER))) continue;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
+  }
+}
+
+function writeSettings(library) {
   const [config] = folders(ISOLATED);
-  if (path.basename(config) !== ISOLATED) throw new Error('not the isolated config folder');
-  mkdirSync(config, { recursive: true });
-  writeFileSync(path.join(config, MARKER), '');
   const settings = { last_library: library, flags: { update_check: false } };
   writeFileSync(path.join(config, 'settings.json'), JSON.stringify(settings));
 }
 
-/** Every process with its parent and memory, in bytes. */
+/** Every process with its parent and memory in bytes, null where the system gave no figures. */
 export function processes() {
   const json = powershell(
     `$m = @{}; Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { $m[[int]$_.IDProcess] = $_ };
@@ -65,8 +84,9 @@ export function processes() {
        [pscustomobject]@{ pid = [int]$_.ProcessId; parent = [int]$_.ParentProcessId; name = $_.Name
          kind = if ($_.CommandLine -match '--type=([a-z-]+)') { $Matches[1] } else { '' }
          created = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }
-         privateWorkingSet = [int64]$p.WorkingSetPrivate; privateBytes = [int64]$p.PrivateBytes
-         workingSet = [int64]$p.WorkingSet }
+         privateWorkingSet = if ($p) { [int64]$p.WorkingSetPrivate } else { $null }
+         privateBytes = if ($p) { [int64]$p.PrivateBytes } else { $null }
+         workingSet = if ($p) { [int64]$p.WorkingSet } else { $null } }
      } | ConvertTo-Json -Compress`,
   );
   return JSON.parse(json);
@@ -125,9 +145,11 @@ class App {
       await this.exited;
       say('note: the app did not close when asked and was ended');
     }
+    const deadline = Date.now() + 60_000;
     for (let wait = 0; ; wait += 1) {
       const left = isolatedWebViews();
       if (left.length === 0) return;
+      if (Date.now() > deadline) throw new Error(`WebView2 processes did not end: ${left}`);
       if (wait > 10) {
         for (const pid of left) spawnSync('taskkill', ['/PID', String(pid), '/F']);
       }
@@ -171,6 +193,11 @@ class Cdp {
       if (message.error) waiting.reject(new Error(message.error.message));
       else waiting.resolve(message.result);
     });
+    // An app that goes away must not leave a call waiting.
+    socket.addEventListener('close', () => {
+      for (const { reject } of this.waiting.values()) reject(new Error('the window has gone'));
+      this.waiting.clear();
+    });
   }
 
   send(method, params = {}) {
@@ -188,22 +215,24 @@ class Cdp {
    */
   async run(body, ...args) {
     const expression = `(${body})(...${JSON.stringify(args)})`;
-    for (let attempt = 0; ; attempt += 1) {
+    let result;
+    for (let attempt = 0; !result; attempt += 1) {
       try {
-        const result = await this.send('Runtime.evaluate', {
+        result = await this.send('Runtime.evaluate', {
           expression,
           awaitPromise: true,
           returnByValue: true,
         });
-        if (result.exceptionDetails) {
-          throw new Error(result.exceptionDetails.exception?.description ?? 'page error');
-        }
-        return result.result.value;
       } catch (error) {
-        if (attempt >= 100 || !/context/i.test(error.message)) throw error;
+        if (attempt >= 100 || !documentReplaced(error.message)) throw error;
         await sleep(10);
       }
     }
+    // An error of the page itself is never tried again: that would repeat a measured step.
+    if (result.exceptionDetails) {
+      throw new Error(result.exceptionDetails.exception?.description ?? 'page error');
+    }
+    return result.result.value;
   }
 
   /** Real mouse input through the browser; `buttons` is 1 while the left button is held. */
@@ -234,7 +263,8 @@ class Cdp {
 
 // Runs in the page. The Library view is usable when the grid has its frames, every cell on screen
 // holds a decoded picture and the search field takes input.
-export function waitUntilUsable() {
+export function waitUntilUsable(timeoutMs = 60_000) {
+  const deadline = performance.now() + timeoutMs;
   performance.setResourceTimingBufferSize(100_000);
   const look = () => {
     const grid = document.querySelector('[role="grid"]');
@@ -252,11 +282,21 @@ export function waitUntilUsable() {
     if (onScreen.length === 0 || !pictured || !search || search.disabled) return null;
     return { cellsOnScreen: onScreen.length };
   };
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let atFirstLook = true;
     const poll = () => {
-      const seen = look();
+      let seen;
+      try {
+        seen = look();
+      } catch (error) {
+        reject(error);
+        return;
+      }
       if (!seen) {
+        if (performance.now() > deadline) {
+          reject(new Error('the Library view did not become usable'));
+          return;
+        }
         atFirstLook = false;
         setTimeout(poll, 4);
         return;

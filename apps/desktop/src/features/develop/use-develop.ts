@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clampCrop } from './crop';
 import { geometryOf } from './recipe-parts';
+import { nextRenderSeq } from './render-seq';
 import { useHistory } from './use-history';
 import {
   IpcError,
@@ -190,12 +191,6 @@ export interface Develop {
    * (it was saved, or there was nothing), false when the save failed.
    */
   flush: () => Promise<boolean>;
-  /**
-   * The next sequence number for a render of any frame asked for next to this one. The backend
-   * drops a render older than the newest it saw for that frame, so the numbers must come from one
-   * counter when two frames take turns (as when compared and swapped).
-   */
-  nextSeq: () => number;
 }
 
 /** The detected frame as plain numbers (a NaN travels as null, and counts as no confidence). */
@@ -223,7 +218,6 @@ export function useDevelop(frameId: string | null): Develop {
   const [state, setState] = useState<State>(EMPTY);
   const frame = useRef<string | null>(null);
   const generation = useRef(0);
-  const sequence = useRef(0);
   const accepted = useRef<Record<Slot, number>>({ after: -1, before: -1, pick: -1 });
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -247,8 +241,7 @@ export function useDevelop(frameId: string | null): Develop {
 
   const send = useCallback(
     async (id: string, recipe: Recipe, edge: number, slot: Slot, gen: number) => {
-      sequence.current += 1;
-      const seq = sequence.current;
+      const seq = nextRenderSeq();
       setState((s) => ({ ...s, pending: s.pending + 1 }));
       let picture: Preview | null = null;
       let failure: string | null = null;
@@ -564,11 +557,6 @@ export function useDevelop(frameId: string | null): Develop {
     return pendingSave.current === null;
   }, [flushSave]);
 
-  const nextSeq = useCallback(() => {
-    sequence.current += 1;
-    return sequence.current;
-  }, []);
-
   const showingPick = state.pickView !== null && state.pick !== null;
   const showingScan = showingPick && state.pickView === 'scan';
   const showingBase = showingPick && state.pickView === 'base';
@@ -607,6 +595,5 @@ export function useDevelop(frameId: string | null): Develop {
     refresh,
     reload,
     flush,
-    nextSeq,
   };
 }

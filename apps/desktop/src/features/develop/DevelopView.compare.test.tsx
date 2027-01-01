@@ -101,6 +101,30 @@ describe('Develop: compare', () => {
     await waitFor(() => expect(slider.getAttribute('aria-valuenow')).toBe('10'));
   }
 
+  describe('opened again after an edit', () => {
+    // Frame 4 has not been rendered before, so only the reference can be behind there.
+    it.each([
+      { current: 1, id: F1, index: 0 },
+      { current: 4, id: F4, index: 3 },
+    ])('draws frame $current and the reference', async ({ current, id, index }) => {
+      const user = userEvent.setup();
+      const first = render(<DevelopView />);
+      await picture('Frame 1');
+      await editCurrent(user);
+      await user.click(button('Compare with'));
+      await user.click(await stripFrame(3));
+      await picture('Reference, Frame 3');
+      first.unmount();
+
+      useUiStore.setState({ developFrame: { id, index } });
+      render(<DevelopView />);
+      await picture(`Frame ${current}`);
+      await user.click(button('Compare with'));
+      await user.click(await stripFrame(3));
+      await picture('Reference, Frame 3');
+    });
+  });
+
   describe('entering', () => {
     it('waits for a click on the filmstrip, which chooses the reference and keeps the frame open', async () => {
       const user = userEvent.setup();

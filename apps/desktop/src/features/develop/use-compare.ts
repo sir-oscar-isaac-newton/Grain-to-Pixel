@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { IpcError, developOpen, developRender, type Preview, type Recipe } from '../../shared/ipc';
+import { nextRenderSeq } from './render-seq';
 import { RELEASE_EDGE } from './use-develop';
 import { PROXY_EDGE } from './viewport';
 
@@ -92,15 +93,10 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
  * It is rendered again only when the reference, the `edge` or the `revision` changes (the
  * revision is bumped when the reference's saved recipe may have changed, which reads it again); a picture older than the
  * newest one taken, or one that arrives after the reference changed or the pane closed, is dropped.
- * `nextSeq` is the Develop view's counter, so the backend sees one increasing series per frame even
- * when two frames swap places.
+ * Its requests are numbered like Develop's own, so the backend sees one increasing series per frame
+ * even when two frames swap places.
  */
-export function useReferenceRender(
-  id: string,
-  edge: number | null,
-  nextSeq: () => number,
-  revision = 0,
-): ReferenceState {
+export function useReferenceRender(id: string, edge: number | null, revision = 0): ReferenceState {
   const [state, setState] = useState<ReferenceState>({
     id,
     status: 'loading',
@@ -124,7 +120,7 @@ export function useReferenceRender(
         }
         const source = recipe.current;
         if (!source) return;
-        const picture = await developRender(id, source.recipe, edge, nextSeq());
+        const picture = await developRender(id, source.recipe, edge, nextRenderSeq());
         if (!alive || picture.seq <= accepted.current.seq) return;
         accepted.current.seq = picture.seq;
         setState({ id, status: 'ready', preview: picture, error: null });
@@ -142,7 +138,7 @@ export function useReferenceRender(
     return () => {
       alive = false;
     };
-  }, [id, edge, nextSeq, revision]);
+  }, [id, edge, revision]);
 
   return state;
 }

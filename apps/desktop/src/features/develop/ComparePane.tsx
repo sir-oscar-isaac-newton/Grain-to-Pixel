@@ -18,8 +18,6 @@ interface ComparePaneProps {
   id: string;
   /** The frame's name in words, such as "Frame 3". */
   frameLabel: string;
-  /** The Develop view's counter for render sequence numbers. */
-  nextSeq: () => number;
   /** Follow this view (zoom and pan linked), or null to show the reference fitted. */
   link: LinkedTo | null;
   /** Changes when the reference's saved recipe may have changed: it is read again. */
@@ -33,7 +31,7 @@ interface ComparePaneProps {
  * the long edge it needs (from the pane size, or from the zoom while linked) changes; a pan never
  * draws it again.
  */
-export function ComparePane({ id, frameLabel, nextSeq, link, revision }: ComparePaneProps) {
+export function ComparePane({ id, frameLabel, link, revision }: ComparePaneProps) {
   const { t } = useTranslation();
   const stageRef = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<Size>({ width: 0, height: 0 });
@@ -66,7 +64,7 @@ export function ComparePane({ id, frameLabel, nextSeq, link, revision }: Compare
   const following = link !== null && !link.view.fit;
   const fitEdge = edgeFor(stage.width, stage.height);
   const edge = fitEdge !== null && following ? zoomedEdge(link.view.zoom) : fitEdge;
-  const shown = useReferenceRender(id, edge, nextSeq, revision);
+  const shown = useReferenceRender(id, edge, revision);
   const picture = shown.id === id ? shown.preview : null;
   const status = shown.id === id ? shown.status : 'loading';
   const view = useMemo<View | null>(() => {

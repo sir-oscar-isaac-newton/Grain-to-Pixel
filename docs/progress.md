@@ -1452,6 +1452,15 @@
       "title": "Budget and quality verification",
       "branch": "test/issue-67-budget-verification",
       "status": "in_progress",
+      "pr": 477,
+      "commit": "b8e8d62"
+    },
+    {
+      "id": "U-41",
+      "number": 478,
+      "title": "Show the picture when an edited frame is opened again",
+      "branch": "fix/issue-478-reopened-preview",
+      "status": "in_progress",
       "pr": null,
       "commit": null
     }

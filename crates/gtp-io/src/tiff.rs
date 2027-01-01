@@ -5,7 +5,8 @@
 //! or marks it as alpha; one declared "unspecified" is refused, because the TIFF decoder would drop
 //! it silently. Anything else is `UnsupportedFormat`. Files are untrusted (docs/specification.md section 9): the declared
 //! size is checked against [`Limits`] before any pixel buffer is allocated, and every failure is
-//! a typed [`AppError`], never a panic.
+//! a typed [`AppError`], never a panic. The strips of a compressed file are read and written on all
+//! cores.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -15,13 +16,13 @@ use std::path::{Path, PathBuf};
 use gtp_core::{AppError, ErrorCode, ImageF32};
 use rayon::prelude::*;
 use tiff::decoder::{ChunkType, Decoder, DecodingResult, Limits as DecoderLimits};
-use tiff::encoder::colortype::{Gray16, RGB16, RGBA16};
-use tiff::encoder::compression::DeflateLevel;
-use tiff::encoder::{Compression as TiffCompression, TiffEncoder};
-use tiff::tags::{Predictor, Tag};
+use tiff::encoder::colortype::{ColorType as TiffColorType, Gray16, RGB16, RGBA16};
+use tiff::encoder::TiffEncoder;
+use tiff::tags::Tag;
 use tiff::{ColorType, TiffError};
 
 use crate::limits::Limits;
+use crate::tiff_strips::{write_deflated, DEFLATE_LEVEL};
 
 const BYTES_PER_SAMPLE: u8 = 2;
 /// Each IFD value (tag payload) may be at most this large; real files need a few hundred bytes.
@@ -261,20 +262,29 @@ fn encode(
     image: &Tiff16,
     compression: Compression,
 ) -> Result<(), TiffError> {
-    let mut encoder = TiffEncoder::new(&mut *writer)?;
-    if compression == Compression::DeflatePredictor {
-        encoder = encoder
-            .with_compression(TiffCompression::Deflate(DeflateLevel::Balanced))
-            .with_predictor(Predictor::Horizontal);
-    }
-    let (w, h) = (image.width, image.height);
     match image.channels {
-        1 => encoder.write_image::<Gray16>(w, h, &image.data),
-        3 => encoder.write_image::<RGB16>(w, h, &image.data),
+        1 => encode_as::<Gray16>(writer, image, compression),
+        3 => encode_as::<RGB16>(writer, image, compression),
         // Four interleaved samples per pixel and no ExtraSamples tag, which the reader returns whole.
         // (Viewers may show the fourth channel as alpha; the library stores IR as a separate file.)
         // The predictor needs the sample count built into the colour type, hence RGBA16.
-        _ => encoder.write_image::<RGBA16>(w, h, &image.data),
+        _ => encode_as::<RGBA16>(writer, image, compression),
+    }
+}
+
+/// [`encode`] for the colour type that has the image's channel count.
+fn encode_as<C: TiffColorType<Inner = u16>>(
+    writer: &mut BufWriter<File>,
+    image: &Tiff16,
+    compression: Compression,
+) -> Result<(), TiffError> {
+    let mut encoder = TiffEncoder::new(writer)?;
+    let (w, h) = (image.width, image.height);
+    match compression {
+        Compression::None => encoder.write_image::<C>(w, h, &image.data),
+        Compression::DeflatePredictor => {
+            write_deflated::<C, _>(&mut encoder, (w, h), &image.data, DEFLATE_LEVEL, |_| Ok(()))
+        }
     }
 }
 
@@ -504,7 +514,9 @@ mod tests {
     use gtp_core::testing::synthetic::{self, Params};
     use proptest::prelude::*;
     use tiff::encoder::colortype::{Gray8, CMYK16, RGB8, RGBA8};
-    use tiff::tags::ExtraSamples;
+    use tiff::encoder::compression::DeflateLevel;
+    use tiff::encoder::Compression as TiffCompression;
+    use tiff::tags::{ExtraSamples, Predictor};
 
     use super::*;
     use crate::testkit::TempFile;
@@ -798,6 +810,43 @@ mod tests {
             read_tiff16_before_p31(&path, &tight, MAX_INTERMEDIATE_BYTES).unwrap_err()
         );
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn odd_sizes_and_noisy_data_round_trip_through_the_compressed_writer() {
+        // One pixel, one strip, several strips with a short last one, rows wider than a strip.
+        let sizes = [(1, 1), (7, 3), (1, 999), (333, 1111), (500_003, 2)];
+        let limits = Limits {
+            max_side: 1_000_000,
+            ..Limits::default()
+        };
+        let path = temp_path("odd");
+        for channels in [1_u8, 3, 4] {
+            for (width, height) in sizes {
+                let image = noisy(width, height, channels, 3);
+                write_tiff16(&path, &image, Compression::DeflatePredictor).unwrap();
+                let back = read_tiff16(&path, &limits).unwrap();
+                // Not `assert_eq`: a failure would print megabytes.
+                assert!(back == image, "{width}x{height}x{channels}");
+            }
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_compressed_file_is_the_one_the_tiff_crate_writes_at_the_apps_level() {
+        let image = noisy(91, 57, 3, 5);
+        let (ours, theirs) = (temp_path("ours"), temp_path("theirs"));
+        write_tiff16(&ours, &image, Compression::DeflatePredictor).unwrap();
+        TiffEncoder::new(File::create(&theirs).unwrap())
+            .unwrap()
+            .with_compression(TiffCompression::Deflate(DEFLATE_LEVEL))
+            .with_predictor(Predictor::Horizontal)
+            .write_image::<RGB16>(image.width, image.height, &image.data)
+            .unwrap();
+        assert_eq!(fs::read(&ours).unwrap(), fs::read(&theirs).unwrap());
+        fs::remove_file(ours).unwrap();
+        fs::remove_file(theirs).unwrap();
     }
 
     #[test]

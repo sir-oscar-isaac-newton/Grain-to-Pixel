@@ -1,6 +1,7 @@
 //! Export encoders: a converted image ([`to_output`]) written as a 16-bit TIFF or an 8-bit JPEG,
 //! each with its ICC profile embedded, and a negative ([`write_negative_tiff16`]) written as it is
-//! stored, without a profile. All write through a temporary file and a rename.
+//! stored, without a profile. All write through a temporary file and a rename. TIFF strips are
+//! compressed on all cores.
 
 use std::borrow::Cow;
 use std::io::{Seek, Write};
@@ -10,13 +11,13 @@ use gtp_core::recipe::OutputSpace;
 use gtp_core::{AppError, ErrorCode, ImageF32};
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use tiff::encoder::colortype::{ColorType as TiffColorType, Gray16, RGB16};
-use tiff::encoder::compression::DeflateLevel;
-use tiff::encoder::{Compression as TiffCompression, TiffEncoder, TiffValue};
-use tiff::tags::{Predictor, Tag, Type};
+use tiff::encoder::{TiffEncoder, TiffValue};
+use tiff::tags::{Tag, Type};
 
 use crate::icc::{to_grey_output, to_output, Grey16Output, Tiff16Output};
 use crate::metadata::{jpeg_exif_block, ExportMetadata, Fields, EXIF_VERSION};
 use crate::tiff::{check_samples, write_through_temp, Tiff16};
+use crate::tiff_strips::{write_deflated, DEFLATE_LEVEL};
 
 const TAG_EXIF_VERSION: u16 = 0x9000;
 const TAG_PHOTOGRAPHIC_SENSITIVITY: u16 = 0x8827;
@@ -80,35 +81,34 @@ fn encode_tiff_as<C: TiffColorType<Inner = u16>>(
     let fields = metadata
         .map(ExportMetadata::fields)
         .filter(|f| !f.is_empty());
-    let mut encoder = TiffEncoder::new(writer)?
-        .with_compression(TiffCompression::Deflate(DeflateLevel::Balanced))
-        .with_predictor(Predictor::Horizontal);
+    let mut encoder = TiffEncoder::new(writer)?;
     let exif_offset = match &fields {
         Some(fields) if fields.has_exif_tags() => Some(write_exif_directory(&mut encoder, fields)?),
         _ => None,
     };
-    let mut tiff = encoder.new_image::<C>(width, height)?;
-    let dir = tiff.encoder();
-    if let Some(icc) = icc {
-        dir.write_tag(Tag::IccProfile, UndefinedValue(icc))?;
-    }
-    if let Some(fields) = &fields {
-        for (tag, text) in [
-            (Tag::ImageDescription, &fields.description),
-            (Tag::Make, &fields.make),
-            (Tag::Model, &fields.model),
-            (Tag::Software, &fields.software),
-        ] {
-            if let Some(text) = text {
-                dir.write_tag(tag, text.as_str())?;
+    write_deflated::<C, _>(&mut encoder, (width, height), data, DEFLATE_LEVEL, |dir| {
+        if let Some(icc) = icc {
+            dir.write_tag(Tag::IccProfile, UndefinedValue(icc))?;
+        }
+        if let Some(fields) = &fields {
+            for (tag, text) in [
+                (Tag::ImageDescription, &fields.description),
+                (Tag::Make, &fields.make),
+                (Tag::Model, &fields.model),
+                (Tag::Software, &fields.software),
+            ] {
+                if let Some(text) = text {
+                    dir.write_tag(tag, text.as_str())?;
+                }
             }
         }
-    }
-    if let Some(offset) = exif_offset {
-        // Type LONG, as Exif asks (the tiff crate's IFD type is not read as a pointer by Exif readers).
-        dir.write_tag(Tag::ExifDirectory, offset)?;
-    }
-    tiff.write_data(data)
+        if let Some(offset) = exif_offset {
+            // Type LONG, as Exif asks (the tiff crate's IFD type is not read as a pointer by Exif
+            // readers).
+            dir.write_tag(Tag::ExifDirectory, offset)?;
+        }
+        Ok(())
+    })
 }
 
 fn encode_tiff(
@@ -345,6 +345,8 @@ mod tests {
     use gtp_core::testing::TempDir;
     use lcms2::{ColorSpaceSignature, Profile};
     use tiff::decoder::Decoder;
+    use tiff::encoder::Compression as TiffCompression;
+    use tiff::tags::Predictor;
 
     use super::*;
     use crate::{grey_icc_profile, read_tiff16, ExifDate, Limits};
@@ -736,6 +738,64 @@ mod tests {
             without_date(&jpeg_icc(&plain)),
             without_date(&jpeg_icc(&tagged))
         );
+    }
+
+    /// The export written by the `tiff` crate's own image encoder, with the same tags.
+    fn by_the_crate<C: TiffColorType<Inner = u16>>(
+        (width, height): (u32, u32),
+        data: &[u16],
+        icc: Option<&[u8]>,
+        metadata: Option<&ExportMetadata>,
+    ) -> Vec<u8> {
+        let fields = metadata.map(ExportMetadata::fields);
+        let mut file = std::io::Cursor::new(Vec::new());
+        let mut encoder = TiffEncoder::new(&mut file)
+            .unwrap()
+            .with_compression(TiffCompression::Deflate(DEFLATE_LEVEL))
+            .with_predictor(Predictor::Horizontal);
+        let exif_offset = fields
+            .as_ref()
+            .map(|fields| write_exif_directory(&mut encoder, fields).unwrap());
+        let mut image = encoder.new_image::<C>(width, height).unwrap();
+        let dir = image.encoder();
+        if let Some(icc) = icc {
+            dir.write_tag(Tag::IccProfile, UndefinedValue(icc)).unwrap();
+        }
+        if let Some(fields) = &fields {
+            for (tag, text) in [
+                (Tag::ImageDescription, &fields.description),
+                (Tag::Make, &fields.make),
+                (Tag::Model, &fields.model),
+                (Tag::Software, &fields.software),
+            ] {
+                dir.write_tag(tag, text.as_deref().unwrap()).unwrap();
+            }
+        }
+        if let Some(offset) = exif_offset {
+            dir.write_tag(Tag::ExifDirectory, offset).unwrap();
+        }
+        image.write_data(data).unwrap();
+        file.into_inner()
+    }
+
+    #[test]
+    fn a_tiff_export_with_its_tags_is_the_file_the_tiff_crate_writes() {
+        let output = to_output(&picture(64, 40), OutputSpace::AdobeRgb).unwrap();
+        let grey = to_grey_output(&picture(64, 40)).unwrap();
+        let meta = sample_metadata();
+        for metadata in [None, Some(&meta)] {
+            for icc in [None, Some(output.icc.as_slice())] {
+                let mut ours = std::io::Cursor::new(Vec::new());
+                encode_tiff_as::<RGB16>(&mut ours, (64, 40), &output.data, icc, metadata).unwrap();
+                let theirs = by_the_crate::<RGB16>((64, 40), &output.data, icc, metadata);
+                assert_eq!(ours.into_inner(), theirs, "{} icc", icc.is_some());
+            }
+            let icc = Some(grey.icc.as_slice());
+            let mut ours = std::io::Cursor::new(Vec::new());
+            encode_tiff_as::<Gray16>(&mut ours, (64, 40), &grey.data, icc, metadata).unwrap();
+            let theirs = by_the_crate::<Gray16>((64, 40), &grey.data, icc, metadata);
+            assert_eq!(ours.into_inner(), theirs, "grey");
+        }
     }
 
     #[test]

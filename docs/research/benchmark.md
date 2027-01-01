@@ -660,7 +660,7 @@ The quality limits, with the four runs of "After P-48", give exactly the figures
 
 ### Proposed issues
 
-The first one was done in P-50 ([results](#previews-that-follow-the-slider-p-50)) and the fifth in U-41. Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
+The first one was done in P-50 ([results](#previews-that-follow-the-slider-p-50)), the second in P-51 ([results](#importing-on-all-cores-p-51)) and the fifth in U-41. Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
 
 1. **Slider previews while dragging, and regions at 1:1:** draw during the drag instead of after it, and cut the transfer and window time. Covers the slider, the 1:1 region and opening with every tool on.
 2. **Faster import of LS-50 scans:** compress the original on several cores.
@@ -721,3 +721,27 @@ Measured on 2027-01-01 in the real window, as in Q-06 (the same machine, scan an
 - **The size** was 640 px throughout: the picture is at most 530 px high in this window. Zoomed in to 1:1, where more pixels are on screen, it starts at 768 px, goes to 1024 px after three pictures and stays there (4 cores, automatic recipe, three drags). Render and transfer alone, on 4 cores: 768 px 37 ms (every tool 56), 1024 px 59 ms (90), 1600 px 130 ms (220), 2048 px 164 ms (314). With the automatic recipe about half of it is the transfer to the window, some 10 ms per MB.
 - **The sharp picture** after the release takes as long as before (175 to 181 ms, every tool 291 to 319), and so does a step by key, which asks for it directly. When a frame opens it follows the first picture after 0.2 to 0.4 s.
 - **At 1:1** the time is for the newly uncovered part in this window. In a much larger window a jump over its whole width moves more data and takes longer.
+
+## Importing on all cores (P-51)
+
+Measured on 2027-01-01 with `budgets.rs`, release build, on the machine of Q-06 and with the same scan. "Before" is the old writer on the same day, except where Q-06 is named. Median / worst of 5 runs, "before" and the exports of the scan of 3.
+
+| Limit | 6 cores, before | 6 cores, after | 4 cores, before (Q-06) | 4 cores, after |
+|---|---|---|---|---|
+| Import a scan with infrared, <= 8 s | 10.9 / 10.9 s | 1.08 / 1.15 s | 10.8 to 11.0 / 11.1 s | 1.14 / 1.22 s |
+| Import a camera triplet, <= 10 s | 5.0 / 5.2 s | 3.0 / 3.1 s | 4.9 to 5.0 / 5.3 s | 3.5 / 3.5 s |
+| Export the scan as TIFF, <= 10 s | 4.5 / 4.5 s | 1.6 / 1.7 s | 4.8 / 5.1 s | 2.0 / 2.1 s |
+| The same, every tool on | 6.0 / 6.0 s | 2.9 / 2.9 s | 6.4 / 6.6 s | 3.4 / 3.5 s |
+
+- **What changed.** The strips of about 1 MB are compressed on all cores and written in order, laid out as before. At one level the file is byte for byte the one the `tiff` crate writes, whatever the number of threads.
+- **The level.** Stored sizes, the default level against the fast one, both on all cores:
+
+| Original | Default level | Fast level | Import, 6 cores |
+|---|---|---|---|
+| Scan and infrared plane (188 MB raw) | 141.2 MB | **139.9 MB** | 2.35 s, fast **1.08 s** |
+| Three planes of a camera triplet (145 MB raw) | **57.6 MB** | 74.4 MB | **3.0 s**, fast 2.1 s |
+
+- So scans and exports use the fast level, and camera planes and unconverted negatives the default one (bold). On 3 scans and 8 finished pictures the fast level gave files from 1.3 % smaller to 0.1 % larger.
+- **Memory** did not change: at most 870 MB private bytes during the import of a scan before, and 885 MB after; 1.67 and 1.68 GB for the triplets with their exports.
+- **Another reader.** Windows' own TIFF decoder (WIC) opens a stored scan and its infrared plane, and every value is identical.
+- **Editing during an import** is a little slower, since both now want all cores. A 1024 px preview in the service, 6 cores, while three scans are imported (4.2 s instead of 41 s): median 35 ms instead of 27 with the automatic recipe, and 90 ms instead of 59 with every tool on, worst 167 ms.

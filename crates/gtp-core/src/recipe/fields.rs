@@ -78,6 +78,7 @@ mod tests {
         r.tone.curve.master = vec![[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]];
         // Dust removal is on by default, so turn it off to make a difference.
         r.dust.enabled = false;
+        r.dust.cleaner = super::super::DustCleaner::Fill;
         r.dust.threshold = 0.3;
         r.noise.luminance = 35.0;
         r.noise.color = 60.0;

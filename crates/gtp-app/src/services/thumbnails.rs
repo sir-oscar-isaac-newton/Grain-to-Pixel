@@ -23,6 +23,7 @@ use crate::jobs::LibraryEvents;
 use crate::library_fs::thumb_rel;
 use crate::pipeline::{analyze_for_film, render, RenderTarget};
 use crate::services::develop::{together, DevelopService};
+use crate::services::dust;
 use crate::services::film_recipe;
 use crate::services::import::{THUMB_EDGE, THUMB_QUALITY};
 use crate::services::library::Library;
@@ -159,7 +160,7 @@ impl ThumbnailService {
             Err(err) if err.code == ErrorCode::NotFound => return Ok(false),
             Err(err) => return Err(err),
         }
-        let mut input = develop.thumbnail_input(library, frame)?;
+        let (mut input, cleaned) = develop.thumbnail_input(library, frame)?;
         let (_, hint) = roll_frame::hint_for_frame(library, frame)?;
         // Read together, and after the decode: an import may have replaced the roll's base and
         // moved the points meanwhile (ADR 0024).
@@ -176,6 +177,12 @@ impl ThumbnailService {
             }
             None => analyze_for_film(&input, hint, Look::Neutral, roll.film_type)?.auto_recipe,
         };
+        // After the analysis, which measures the scan as stored. The roll may have become a
+        // black-and-white one since the scan was cleaned.
+        let may_clean = dust::wants_nkscan(&recipe) && !roll.film_type.is_black_and_white();
+        if let Some(cleaned) = cleaned.filter(|_| may_clean) {
+            dust::on_cleaned(&mut input, cleaned);
+        }
         let image = render(
             &input,
             &recipe,
@@ -398,7 +405,7 @@ mod tests {
         assert_ne!(before, after, "the picture changed with the recipe");
 
         // It is exactly what that recipe renders: same bytes as rendering it directly.
-        let input = t.service.thumbnail_input(&t.library, id).unwrap();
+        let (input, _) = t.service.thumbnail_input(&t.library, id).unwrap();
         let direct = render(
             &input,
             &brighter(),

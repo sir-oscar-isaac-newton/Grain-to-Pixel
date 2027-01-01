@@ -539,6 +539,7 @@ describe('Develop undo, redo and reset', () => {
                 recipe: moved,
                 roll_base: [0.5, 0.5, 0.5],
                 roll_base_confidence: 0.9,
+                dust_fallback: null,
               });
           }),
       );

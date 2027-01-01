@@ -151,7 +151,7 @@ pub struct AppError { pub code: ErrorCode, pub message: String, pub details: Opt
   "base": { "source": "roll" },
   "color": { "temperature": 0, "tint": 0, "saturation": 1.0 },
   "tone": { "exposure_ev": 0, "contrast": 0 },
-  "dust": { "enabled": true, "threshold": 0.5, "grow_px": 2 } }
+  "dust": { "enabled": true, "cleaner": "nkscan", "threshold": 0.5, "grow_px": 2 } }
 ```
 
 ## 3. Key files

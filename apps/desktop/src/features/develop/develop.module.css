@@ -411,6 +411,23 @@
   font-size: 0.9rem;
 }
 
+/* A short list of radio buttons under its own legend, without the fieldset's frame. */
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.choice legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+  font-size: 0.85rem;
+}
+
 /* Picking: a crosshair on the picture, and the box being dragged. */
 .picking {
   cursor: crosshair;

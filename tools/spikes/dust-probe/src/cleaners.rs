@@ -101,6 +101,7 @@ pub fn ours(mut rgb: ImageF32, ir: &ImageF32, threshold: f32, grow: u32) -> Resu
         enabled: true,
         threshold,
         grow_px: grow,
+        ..Dust::default()
     };
     let report = remove_dust(&mut rgb, ir, &dust)?;
     let status = if report.applied {

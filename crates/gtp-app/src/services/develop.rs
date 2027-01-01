@@ -2,7 +2,10 @@
 //!
 //! Opening a frame decodes its original once and keeps a [`PROXY_EDGE`] proxy (linear f32) in an
 //! in-memory LRU of [`CACHE_FRAMES`] frames; renders, analysis and the Develop view's previews all
-//! work on that proxy. The original is never touched. A preview travels as one buffer: a
+//! work on that proxy. A frame nkscan's dust cleaner applies to keeps a second proxy, made of the
+//! scan cleaned at full size (see [`crate::services::dust`]), which the renders take when the
+//! recipe asks for that cleaner; analysis always measures the first. The original is never
+//! touched. A preview travels as one buffer: a
 //! [`HEADER_BYTES`]-byte header followed by RGBA8 sRGB pixels (no JSON, no base64).
 //!
 //! Dragging a slider sends many renders. Each carries a sequence number, and per frame only the
@@ -27,8 +30,8 @@ use serde::{Deserialize, Serialize};
 
 use gtp_core::recipe::{Base, BaseSource, Color, Crop, Dust, Invert, Noise, BASE_MAX, BASE_MIN};
 use gtp_core::{
-    AppError, ErrorCode, FlatField, Frame, FrameId, FrameKind, ImageF32, Look, Recipe, RecipeField,
-    RollId, SourceFile, SourceRole,
+    AppError, ErrorCode, FilmType, FlatField, Frame, FrameId, FrameKind, ImageF32, Look, Recipe,
+    RecipeField, RollId, SourceFile, SourceRole,
 };
 use gtp_edit::{neutral_balance, Area};
 use gtp_io::{read_tiff16, to_f32_linear, Limits};
@@ -39,13 +42,14 @@ use crate::pipeline::{
     render_up_to_noise, to_rgba8_srgb, Histogram, PipelineInput, RenderTarget, PROXY_EDGE,
 };
 use crate::services::counters;
+use crate::services::dust::{self, DustFallback};
 use crate::services::export::{read_full_with, render_full_from_noise};
 use crate::services::film_recipe;
 use crate::services::flat_field::{apply_flat_field, flat_field_light};
 use crate::services::library::Library;
 use crate::services::roll_frame::{hint_for_frame, record_frame_measurement};
 
-/// Frames whose proxy is kept in memory (about 34 MB each).
+/// Frames whose proxy is kept in memory (about 34 MB each, twice that with a cleaned one).
 pub const CACHE_FRAMES: usize = 4;
 /// The smallest and largest long edge a preview may ask for.
 pub const MIN_EDGE: u32 = 256;
@@ -95,6 +99,10 @@ pub struct DevelopInfo {
     /// How sure the automatic measurement of `roll_base` was (0 to 1); `None` when it was picked by
     /// hand, or there is none. Below 0.5 the base is a guess.
     pub roll_base_confidence: Option<f32>,
+    /// Why the app's dust fill runs on this frame in place of nkscan's cleaner, whatever the
+    /// recipe says; `None` when the cleaner applies, and when nothing is cleaned (no infrared
+    /// plane, or dust removal is off in Settings).
+    pub dust_fallback: Option<DustFallback>,
 }
 
 /// 256-bin histograms of the display values, one list of 256 counts per channel.
@@ -183,6 +191,8 @@ struct CurrentEdit {
     moved: bool,
     /// The roll's film base now.
     film_base: Option<[f32; 3]>,
+    /// The roll's film type now: the user can change it under the open view.
+    film_type: FilmType,
 }
 
 /// The roll's film base as it is now, and `recipe` as it would be saved: an import may have
@@ -196,6 +206,7 @@ fn current(library: &Library, frame: FrameId, recipe: &Recipe) -> Result<Current
             recipe,
             moved,
             film_base: roll.film_base_rgb,
+            film_type: roll.film_type,
         })
     })
 }
@@ -418,12 +429,18 @@ fn pixel_area(region: Crop, image: &ImageF32) -> Result<Rect, AppError> {
     Ok(Rect { x, y, w, h })
 }
 
+/// What nkscan's cleaner made of a frame: the proxy of the cleaned scan, or why ours runs.
+type Cleaned = Result<Arc<ImageF32>, DustFallback>;
+
 /// One frame's proxy and the state of its renders.
 struct Entry {
     rgb: Arc<ImageF32>,
     /// The infrared plane at the size of `rgb`, when the frame has one that could be read.
     ir: Option<Arc<ImageF32>>,
     has_ir: bool,
+    /// The cleaned scan at the size of `rgb`, once the cleaner has been tried (see
+    /// [`DevelopService::cleaned`]); `None` until then.
+    cleaned: Mutex<Option<Cleaned>>,
     /// The flat field the proxy was divided by (see [`applied_light`]).
     light: Option<Arc<ImageF32>>,
     /// The long edge of the full scan the proxy was made from, so a render knows its scale.
@@ -460,8 +477,16 @@ impl Entry {
         }
     }
 
+    fn cleaned_slot(&self) -> std::sync::MutexGuard<'_, Option<Cleaned>> {
+        self.cleaned.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn bytes(&self) -> usize {
-        self.rgb.data.len() * std::mem::size_of::<f32>()
+        let cleaned = match self.cleaned_slot().as_ref() {
+            Some(Ok(image)) => image.data.len(),
+            _ => 0,
+        };
+        (self.rgb.data.len() + cleaned) * std::mem::size_of::<f32>()
     }
 }
 
@@ -497,6 +522,8 @@ struct DetailPicture {
 #[derive(Clone, Copy, PartialEq)]
 struct DetailContext {
     film_base: Option<[f32; 3]>,
+    /// Decides whether nkscan's dust cleaner may run.
+    film_type: FilmType,
     dust_removal: bool,
 }
 
@@ -522,8 +549,10 @@ struct KeptPicture {
 ///   is a miss, never a wrong picture.
 /// - `flat_field`: the roll's flat field itself (it is small: one grid of light values), the very
 ///   value the scan is decoded with.
-/// - `film_base`, `dust_removal`: the context of the detail picture, read at the request.
-/// - `dust`, `crop`, `base`, `invert`, `noise`: the parts of the clamped recipe those stages read.
+/// - `film_base`, `film_type`, `dust_removal`: the context of the detail picture, read at the
+///   request.
+/// - `dust` (the cleaner among it), `crop`, `base`, `invert`, `noise`: the parts of the clamped
+///   recipe those stages read.
 ///   Straighten, turns, flips, colour, black and white, mixer, tone, split toning, the vignette and
 ///   the output sharpening come after noise reduction and are not in it.
 #[derive(Clone, PartialEq)]
@@ -534,6 +563,7 @@ struct KeptKey {
     files: Vec<Option<(u64, Option<SystemTime>)>>,
     flat_field: Option<FlatField>,
     film_base: Option<[f32; 3]>,
+    film_type: FilmType,
     dust_removal: bool,
     dust: Dust,
     crop: Crop,
@@ -563,6 +593,7 @@ impl KeptKey {
             files: sources.iter().map(stamp).collect(),
             flat_field,
             film_base: context.film_base,
+            film_type: context.film_type,
             dust_removal: context.dust_removal,
             dust: recipe.dust,
             crop: recipe.geometry.crop,
@@ -811,22 +842,52 @@ pub(crate) fn skip_unusable_ir(
     }
 }
 
-/// Decodes a frame's original and builds its proxy (and that of its infrared plane).
-fn load(library: &Library, sources: &[SourceFile], frame: &Frame) -> Result<Entry, AppError> {
+/// Runs nkscan's cleaner on the full-size scan, in place, and makes the proxy of the result.
+fn cleaned_proxy(
+    full: &mut ImageF32,
+    plane: &ImageF32,
+    film_type: FilmType,
+) -> Result<Cleaned, AppError> {
+    Ok(match dust::clean(full, plane, film_type) {
+        Ok(()) => Ok(Arc::new(build_proxy(full, PROXY_EDGE)?)),
+        Err(reason) => Err(reason),
+    })
+}
+
+/// Decodes a frame's original and builds its proxy (and that of its infrared plane). With
+/// `clean_for`, the roll's film type, nkscan's cleaner is tried on the decoded scan at once when
+/// it is not ruled out, so the scan is not decoded a second time for it.
+fn load(
+    library: &Library,
+    sources: &[SourceFile],
+    frame: &Frame,
+    clean_for: Option<FilmType>,
+) -> Result<Entry, AppError> {
     let flat = library.read(|c| c.get_flat_field(frame.roll_id))?;
-    let full = read_scan(library, sources, flat.as_ref())?;
+    let mut full = read_scan(library, sources, flat.as_ref())?;
     let light = applied_light(sources, flat.as_ref(), &full);
     let proxy = build_proxy(&full, PROXY_EDGE)?;
-    let ir = read_ir_or_skip(library, sources, frame, (full.width, full.height))
-        .map(|plane| build_plane_proxy(&plane, PROXY_EDGE))
+    let full_long_edge = full.width.max(full.height);
+    let plane = read_ir_or_skip(library, sources, frame, (full.width, full.height));
+    let ir = plane
+        .as_ref()
+        .map(|plane| build_plane_proxy(plane, PROXY_EDGE))
         .transpose()?
         .map(Arc::new);
+    // After the proxy of the scan as stored, which the cleaner then writes over.
+    let cleaned = match (clean_for, &plane) {
+        (Some(film_type), Some(plane)) if dust::ruled_out(film_type, full_long_edge).is_none() => {
+            Some(cleaned_proxy(&mut full, plane, film_type)?)
+        }
+        _ => None,
+    };
     Ok(Entry {
         rgb: Arc::new(proxy),
         ir,
         has_ir: frame.has_ir,
+        cleaned: Mutex::new(cleaned),
         light,
-        full_long_edge: full.width.max(full.height),
+        full_long_edge,
         kind: frame.kind,
         latest: AtomicU64::new(0),
         render_lock: Mutex::new(()),
@@ -878,25 +939,88 @@ impl DevelopService {
         if let Some(entry) = self.get(id) {
             return Ok(entry);
         }
-        let (frame, sources) = library.read(|c| Ok((c.get_frame(id)?, c.sources_of(id)?)))?;
-        let entry = load(library, &sources, &frame)?;
-        Ok(self.put(id, entry))
-    }
-
-    /// What a thumbnail is rendered from: the cached proxy when the frame is open, otherwise the
-    /// original decoded just for this and not cached, so a batch of thumbnails cannot push the
-    /// frame being edited out of the cache. The roll's film base is read fresh.
-    pub(crate) fn thumbnail_input(
-        &self,
-        library: &Library,
-        id: FrameId,
-    ) -> Result<PipelineInput, AppError> {
         let (frame, sources, roll) = library.read(|c| {
             let frame = c.get_frame(id)?;
             let sources = c.sources_of(id)?;
             let roll = c.get_roll(frame.roll_id)?;
             Ok((frame, sources, roll))
         })?;
+        // Cleaned here whatever the recipe says, so that changing the cleaner in the panel only
+        // takes another proxy.
+        let clean_for = self.dust_removal().then_some(roll.film_type);
+        let entry = load(library, &sources, &frame, clean_for)?;
+        Ok(self.put(id, entry))
+    }
+
+    /// What stands in for the frame's scan under nkscan's cleaner: the proxy of the cleaned scan,
+    /// or why ours runs instead. `None` when there is nothing to clean: dust removal is off in
+    /// Settings, or the frame has no usable infrared plane. The cleaner runs once per cached
+    /// frame; a frame that was opened while the cleaner was ruled out (the film type, the flag)
+    /// is decoded again here when it is first wanted.
+    fn cleaned(
+        &self,
+        library: &Library,
+        id: FrameId,
+        entry: &Entry,
+        film_type: FilmType,
+    ) -> Result<Option<Cleaned>, AppError> {
+        if !self.dust_removal() || entry.ir.is_none() {
+            return Ok(None);
+        }
+        if let Some(reason) = dust::ruled_out(film_type, entry.full_long_edge) {
+            return Ok(Some(Err(reason)));
+        }
+        let mut slot = entry.cleaned_slot();
+        if slot.is_none() {
+            let (frame, sources) = library.read(|c| Ok((c.get_frame(id)?, c.sources_of(id)?)))?;
+            // Only a scan has an infrared plane, and a scan has no flat field.
+            let mut full = read_scan(library, &sources, None)?;
+            let size = (full.width, full.height);
+            let Some(plane) = read_ir_or_skip(library, &sources, &frame, size) else {
+                return Ok(None);
+            };
+            *slot = Some(cleaned_proxy(&mut full, &plane, film_type)?);
+        }
+        Ok(slot.clone())
+    }
+
+    /// Puts the cleaned scan in place of `input`'s when `recipe` asks for nkscan's cleaner and it
+    /// applies; otherwise `input` keeps the scan and its plane, and the Dust stage runs ours.
+    fn use_cleaner(
+        &self,
+        library: &Library,
+        id: FrameId,
+        entry: &Entry,
+        film_type: FilmType,
+        recipe: &Recipe,
+        input: &mut PipelineInput,
+    ) -> Result<(), AppError> {
+        if !dust::wants_nkscan(recipe) {
+            return Ok(());
+        }
+        if let Some(Ok(image)) = self.cleaned(library, id, entry, film_type)? {
+            dust::on_cleaned(input, image);
+        }
+        Ok(())
+    }
+
+    /// What a thumbnail is rendered from: the cached proxy when the frame is open, otherwise the
+    /// original decoded just for this and not cached, so a batch of thumbnails cannot push the
+    /// frame being edited out of the cache. The roll's film base is read fresh. The second value
+    /// is the cleaned scan, when the saved recipe (or the default, without one) asks for nkscan's
+    /// cleaner and it applies; the input itself stays on the scan as stored, for the analysis.
+    pub(crate) fn thumbnail_input(
+        &self,
+        library: &Library,
+        id: FrameId,
+    ) -> Result<(PipelineInput, Option<Arc<ImageF32>>), AppError> {
+        let (frame, sources, roll, saved) = library.read(|c| {
+            let frame = c.get_frame(id)?;
+            let sources = c.sources_of(id)?;
+            let roll = c.get_roll(frame.roll_id)?;
+            Ok((frame, sources, roll, c.load_recipe(id)?))
+        })?;
+        let wanted = dust::wants_nkscan(&saved.unwrap_or_default());
         let cached = self
             .cache()
             .iter()
@@ -904,16 +1028,26 @@ impl DevelopService {
             .map(|(_, entry)| Arc::clone(entry));
         let entry = match cached {
             Some(entry) => entry,
-            None => Arc::new(load(library, &sources, &frame)?),
+            None => {
+                let clean_for = (wanted && self.dust_removal()).then_some(roll.film_type);
+                Arc::new(load(library, &sources, &frame, clean_for)?)
+            }
+        };
+        let cleaned = if wanted {
+            self.cleaned(library, id, &entry, roll.film_type)?
+                .and_then(Result::ok)
+        } else {
+            None
         };
         #[cfg(test)]
         if let Some(hook) = self.after_decode.lock().unwrap().take() {
             hook();
         }
-        Ok(PipelineInput {
+        let input = PipelineInput {
             film_base_trusted: roll.film_base_trusted(),
             ..entry.input_on(self.dust_removal(), roll.film_base_rgb)
-        })
+        };
+        Ok((input, cleaned))
     }
 
     /// Opens a frame for editing: decodes the original into the cache (when it is not there) and
@@ -940,6 +1074,9 @@ impl DevelopService {
                 })
             })
             .transpose()?;
+        let dust_fallback = self
+            .cleaned(library, id, &entry, roll.film_type)?
+            .and_then(Result::err);
         // The screen's copy carries the base it is shown on, read with it (ADR 0024).
         let (recipe, roll) = together(library, |c| {
             let mut recipe = recipe.unwrap_or_default();
@@ -953,6 +1090,7 @@ impl DevelopService {
             recipe,
             roll_base: roll.film_base_rgb,
             roll_base_confidence: roll.film_base_confidence,
+            dust_fallback,
         })
     }
 
@@ -1040,7 +1178,9 @@ impl DevelopService {
         } else {
             now.film_base
         };
-        let frame = normalized_frame(&entry.input_on(self.dust_removal(), base), recipe)?;
+        let mut input = entry.input_on(self.dust_removal(), base);
+        self.use_cleaner(library, id, &entry, now.film_type, recipe, &mut input)?;
+        let frame = normalized_frame(&input, recipe)?;
         let area = pixel_area(region, &frame)?;
         levels_from_sample(&frame, area, point.into(), &recipe.clone().clamped().invert)
     }
@@ -1059,7 +1199,8 @@ impl DevelopService {
     ) -> Result<Color, AppError> {
         let entry = self.ensure(library, id)?;
         let now = current(library, id, recipe)?;
-        let input = entry.input_on(self.dust_removal(), now.film_base);
+        let mut input = entry.input_on(self.dust_removal(), now.film_base);
+        self.use_cleaner(library, id, &entry, now.film_type, &now.recipe, &mut input)?;
         let frame = inverted_frame(&input, &now.recipe)?;
         let Rect { x, y, w, h } = pixel_area(region, &frame)?;
         neutral_balance(&frame, Area { x, y, w, h }, &recipe.clone().clamped().color)
@@ -1094,11 +1235,10 @@ impl DevelopService {
             return Err(superseded());
         }
         let now = current(library, id, recipe)?;
-        let image = crate::pipeline::render(
-            &entry.input_on(self.dust_removal(), now.film_base),
-            &now.recipe,
-            RenderTarget::Preview { max_edge },
-        )?;
+        let mut input = entry.input_on(self.dust_removal(), now.film_base);
+        self.use_cleaner(library, id, &entry, now.film_type, &now.recipe, &mut input)?;
+        let image =
+            crate::pipeline::render(&input, &now.recipe, RenderTarget::Preview { max_edge })?;
         let rgba = to_rgba8_srgb(&image)?;
         if entry.latest.load(Ordering::SeqCst) > seq {
             return Err(superseded());
@@ -1153,7 +1293,10 @@ impl DevelopService {
         detail_pixels(region, 1, 1)?;
         // The base that goes with these points: an import may replace it while this waits its turn.
         let CurrentEdit {
-            recipe, film_base, ..
+            recipe,
+            film_base,
+            film_type,
+            ..
         } = current(library, id, &recipe.clone().clamped())?;
         let detail = &self.detail;
         let generation = detail.generation.load(Ordering::SeqCst);
@@ -1185,6 +1328,7 @@ impl DevelopService {
         Self::release_kept_if_idle(&mut kept, now);
         let context = DetailContext {
             film_base,
+            film_type,
             dust_removal: self.dust_removal(),
         };
         let held = slot
@@ -1268,13 +1412,14 @@ impl DevelopService {
             Some(after_noise) => render_full_from_noise(after_noise, recipe, None)?,
             None => {
                 self.detail.file_reads.fetch_add(1, Ordering::SeqCst);
-                let (full, ir) = read_full_with(
+                let (mut full, mut ir) = read_full_with(
                     library,
                     &frame,
                     &sources,
                     context.dust_removal,
                     key.flat_field.as_ref(),
                 )?;
+                dust::clean_full(&mut full, &mut ir, context.film_type, recipe);
                 let input = PipelineInput {
                     rgb: Arc::new(full),
                     ir: ir.map(Arc::new),
@@ -1544,7 +1689,8 @@ mod tests {
             ..Params::default()
         };
         let id = t.frame_params(1, &dusty);
-        let recipe = t.service.analyze(&t.library, id, None).unwrap().auto_recipe;
+        let mut recipe = t.service.analyze(&t.library, id, None).unwrap().auto_recipe;
+        recipe.dust.cleaner = gtp_core::recipe::DustCleaner::Fill;
         let render = |seq: u64| {
             t.service.render(&t.library, id, &recipe, 400, seq).unwrap()[HEADER_BYTES..].to_vec()
         };
@@ -1644,7 +1790,7 @@ mod tests {
         // So a preview of that proxy is rendered at a scale below 1, and thumbnails likewise.
         let scale = crate::pipeline::render_scale(PROXY_EDGE, &input);
         assert!((scale - PROXY_EDGE as f32 / 2400.0).abs() < 1e-6, "{scale}");
-        let thumb = t.service.thumbnail_input(&t.library, id).unwrap();
+        let (thumb, _) = t.service.thumbnail_input(&t.library, id).unwrap();
         assert_eq!(thumb.full_long_edge, Some(2400));
     }
 
@@ -3523,6 +3669,7 @@ mod tests {
             recipe: recipe.clone(),
             context: DetailContext {
                 film_base: None,
+                film_type: FilmType::ColorNegative,
                 dust_removal: true,
             },
             width: image.width,

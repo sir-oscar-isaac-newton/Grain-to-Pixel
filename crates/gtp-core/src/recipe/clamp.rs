@@ -230,6 +230,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::recipe::DustCleaner;
 
     /// A recipe whose floats can be anything, including NaN and infinities.
     fn any_recipe() -> impl Strategy<Value = Recipe> {
@@ -313,6 +314,11 @@ mod tests {
                     r.tone.curve.b = cb;
                     r.dust = Dust {
                         enabled: flag,
+                        cleaner: if flag {
+                            DustCleaner::Fill
+                        } else {
+                            DustCleaner::Nkscan
+                        },
                         threshold: n(),
                         grow_px,
                     };

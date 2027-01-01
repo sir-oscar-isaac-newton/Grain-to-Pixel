@@ -6,12 +6,13 @@
 //! that still cannot be removed is reported in [`DeleteReport::files_left`] (and logged by the
 //! caller), never silently kept.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gtp_core::recipe::BaseSource;
 use gtp_core::{
     AppError, BaseChange, ErrorCode, FilmFormat, FilmType, Frame, FrameFlag, FrameId, FrameKind,
-    FrameSize, ImageF32, Roll, RollId,
+    FrameSize, ImageF32, ImportResult, Roll, RollId,
 };
 use gtp_negative::{auto_film_base_lit, BaseEstimate};
 use serde::{Deserialize, Serialize};
@@ -257,6 +258,36 @@ pub fn frames_following_roll_base(
         }
         Ok(following)
     })
+}
+
+/// The frames of `roll` whose thumbnails an import or a scan left out of date. A better film base
+/// changes how the frames that follow it look, and a new frame with an infrared plane was stored
+/// with a thumbnail of the uncleaned scan: the dust cleaner needs about a second a frame, which
+/// the import does not wait for (ADR 0036).
+///
+/// The frames are stored by now, so a failure here (such as a new frame that was deleted
+/// meanwhile) must not make the import one: it is logged, and the thumbnails stay as they are.
+pub fn thumbnails_to_refresh(
+    library: &Library,
+    roll: RollId,
+    result: &ImportResult,
+) -> Vec<FrameId> {
+    let mut stale = Vec::new();
+    if result.base_replaced {
+        match frames_following_roll_base(library, roll) {
+            Ok(following) => stale = following,
+            Err(err) => tracing::warn!(%roll, %err, "thumbnails of the roll not refreshed"),
+        }
+    }
+    let mut listed: HashSet<FrameId> = stale.iter().copied().collect();
+    for &id in &result.frames {
+        match library.read(|c| c.get_frame(id)) {
+            Ok(frame) if frame.has_ir && listed.insert(id) => stale.push(id),
+            Ok(_) => {}
+            Err(err) => tracing::warn!(frame = %id, %err, "thumbnail of a new frame not refreshed"),
+        }
+    }
+    stale
 }
 
 /// The roll's film base after [`ensure_roll_base`].

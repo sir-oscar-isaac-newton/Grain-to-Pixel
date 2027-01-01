@@ -1135,7 +1135,12 @@ describe('DevelopView', () => {
 
     describe('the Dust panel', () => {
       const dustOf = (recipe: unknown) =>
-        (recipe as { dust: { enabled: boolean; threshold: number; grow_px: number } }).dust;
+        (
+          recipe as {
+            dust: { enabled: boolean; cleaner: string; threshold: number; grow_px: number };
+          }
+        ).dust;
+      const simpleFill = () => screen.getByRole('radio', { name: 'Simple fill' });
 
       async function openFrame(hasIr = true) {
         state.hasIr = hasIr;
@@ -1156,6 +1161,7 @@ describe('DevelopView', () => {
       it('saves a changed sensitivity and growth, and draws the picture again', async () => {
         const user = await openFrame();
         expect(screen.getByRole('heading', { name: 'Dust removal' })).toBeInTheDocument();
+        await user.click(simpleFill());
         ipc.developRender.mockClear();
         screen.getByRole('slider', { name: 'Sensitivity' }).focus();
         await user.keyboard('{ArrowRight}');
@@ -1167,9 +1173,35 @@ describe('DevelopView', () => {
         await waitFor(() => expect(dustOf(savedRecipe())).toMatchObject({ grow_px: 3 }), {
           timeout: SAVE_DELAY_MS * 4,
         });
-        expect(dustOf(savedRecipe())).toEqual({ enabled: true, threshold: 0.49, grow_px: 3 });
+        expect(dustOf(savedRecipe())).toEqual({
+          enabled: true,
+          cleaner: 'fill',
+          threshold: 0.49,
+          grow_px: 3,
+        });
         // Dust removal changes the picture, so the preview is asked for again.
         await waitFor(() => expect(ipc.developRender).toHaveBeenCalled());
+      });
+
+      it('saves the chosen cleaner and draws the picture again', async () => {
+        const user = await openFrame();
+        expect(screen.getByRole('radio', { name: 'nkscan' })).toBeChecked();
+        ipc.developRender.mockClear();
+        await user.click(simpleFill());
+        await waitFor(() => expect(dustOf(savedRecipe()).cleaner).toBe('fill'), {
+          timeout: SAVE_DELAY_MS * 4,
+        });
+        await waitFor(() => expect(ipc.developRender).toHaveBeenCalled());
+        expect(ipc.developRender.mock.calls.at(-1)?.[1]).toMatchObject({
+          dust: { cleaner: 'fill' },
+        });
+      });
+
+      it('says why the simple fill runs instead of nkscan', async () => {
+        state.dustFallback = 'black_and_white';
+        await openFrame();
+        expect(screen.getByText(/only Simple fill is available/)).toBeInTheDocument();
+        expect(screen.getByRole('radio', { name: 'nkscan' })).toBeDisabled();
       });
 
       it('switches off and saves it', async () => {
@@ -1193,9 +1225,8 @@ describe('DevelopView', () => {
         render(<DevelopView />);
         await canvas();
         expect(screen.getByRole('checkbox', { name: 'Remove dust' })).toBeDisabled();
-        expect(screen.getByRole('slider', { name: 'Sensitivity' })).toHaveAttribute(
-          'data-disabled',
-        );
+        expect(screen.getByRole('radio', { name: 'nkscan' })).toBeDisabled();
+        expect(simpleFill()).toBeDisabled();
       });
 
       it('has no accessibility violations', async () => {

@@ -42,7 +42,9 @@ pub struct PipelineInput {
     /// The scan (or a proxy of it): linear RGB, 3 channels.
     pub rgb: Arc<ImageF32>,
     /// The infrared plane (1 channel), if the scan has one and dust removal is wanted. It is the size
-    /// of `rgb`; a render at another size resizes it.
+    /// of `rgb`; a render at another size resizes it. `None` too when `rgb` was already cleaned by
+    /// nkscan's cleaner (see `services::dust`): that one is not a stage of this pipeline, because it
+    /// works on the scan at full size, before any proxy.
     pub ir: Option<Arc<ImageF32>>,
     /// The roll's measured film base, if there is one.
     pub film_base: Option<[f32; 3]>,

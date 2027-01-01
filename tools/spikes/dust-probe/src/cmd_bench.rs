@@ -181,6 +181,7 @@ pub fn child(
             enabled: true,
             threshold: tuned.0,
             grow_px: tuned.1,
+            ..Dust::default()
         };
         time(
             || image.borrow_mut().data.copy_from_slice(&pristine),

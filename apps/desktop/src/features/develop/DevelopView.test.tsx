@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
@@ -1915,8 +1915,9 @@ describe('DevelopView', () => {
         expect(level('Black point, red')).toBeCloseTo(0.7 + Math.log10(0.8 / 0.4), 6);
       });
 
-      it('drops the answer to a pick once another frame is open', async () => {
-        for (const late of ['the sample', 'the moved recipe']) {
+      it.each(['the sample', 'the moved recipe'])(
+        'drops the answer to a pick once another frame is open: %s',
+        async (late) => {
           const answer = deferred<never>();
           const command = late === 'the sample' ? ipc.developSampleBase : ipc.recipeChangeBase;
           command.mockImplementationOnce(() => answer.promise);
@@ -1939,10 +1940,8 @@ describe('DevelopView', () => {
           expect(screen.queryByText('Picked on this frame.')).not.toBeInTheDocument();
           expect(screen.queryByText(picked)).not.toBeInTheDocument();
           expect(pickButton()).toBeEnabled();
-          cleanup();
-          command.mockClear();
-        }
-      });
+        },
+      );
 
       it('drops a late “Use the roll’s base” once another frame is open', async () => {
         showTab('film');

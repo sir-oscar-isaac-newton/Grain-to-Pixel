@@ -1469,6 +1469,15 @@
       "number": 479,
       "title": "Update the preview while a slider is dragged",
       "branch": "feat/issue-479-drag-preview",
+      "status": "completed",
+      "pr": 486,
+      "commit": "c32a1bd"
+    },
+    {
+      "id": "P-51",
+      "number": 480,
+      "title": "Import LS-50 scans within 8 seconds",
+      "branch": "feat/issue-480-parallel-tiff",
       "status": "in_progress",
       "pr": null,
       "commit": null

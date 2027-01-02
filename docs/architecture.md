@@ -454,7 +454,7 @@ FILES (crates/gtp-io):
 - src/lib.rs, limits.rs (Limits { max_side: 20_000, max_decoded_bytes: 2 GiB }, check before allocating), tiff.rs, hash.rs, icc.rs, export/{tiff16,jpeg}.rs.
 TYPES/INTERFACES:
 - `read_tiff16(path, &Limits) -> Result<Tiff16>`; `Tiff16 { width, height, channels, data: Vec<u16> }`; `to_f32_linear(&Tiff16) -> ImageF32` (scale only; no gamma).
-- `write_tiff16(path, &Tiff16, Compression::DeflatePredictor)`; `mark_read_only(path)`; `sha256_file(path) -> Result<String>`.
+- `write_tiff16(path, &Tiff16, Compression::DeflatePredictor)` (or `DeflatePredictorFast`; the strips are compressed on all cores); `mark_read_only(path)`; `sha256_file(path) -> Result<String>`.
 - `enum OutputSpace { Srgb, AdobeRgb, ProPhoto }`; `fn to_output(img: &ImageF32, space: OutputSpace) -> Result<Tiff16Output>` (lcms2: linear Rec.2020 -> space); `encode_tiff16(img, space, path)` and `encode_jpeg(img, space, quality, path)` embedding the ICC profile.
 ROUTES/MIGRATIONS: none.
 TESTS: bit-exact round trip (RGB and gray); crafted header with huge dimensions rejected without large allocation; corrupt/truncated files return typed errors; Deflate+predictor output smaller than raw on synthetic data; reference patches convert within ΔE2000 <= 1; ICC profile parsed back from outputs; JPEG size monotonic in quality. Never use unwrap outside tests.

@@ -572,6 +572,9 @@ fn import_a_scan() {
         let (frames, frame_ms) = import_scans(&library, roll, vec![scan.clone()]);
         assert!(library.read(|c| c.get_frame(frames[0])).unwrap().has_ir);
         times.push(Duration::from_millis(u64::from(frame_ms[0])));
+        if run == 0 {
+            print_stored_sizes(&library, frames[0]);
+        }
         for source in library.read(|c| c.sources_of(frames[0])).unwrap() {
             let stored = library.resolve(Path::new(&source.rel_path)).unwrap();
             parts.time(&stored, &temp.join("again.tif"));
@@ -581,6 +584,18 @@ fn import_a_scan() {
     }
     report("import per frame, scan TIFF with infrared", &times);
     parts.report(runs());
+}
+
+/// The size of each original the library stored for `frame`.
+fn print_stored_sizes(library: &Library, frame: FrameId) {
+    let sources = library.read(|c| c.sources_of(frame)).unwrap();
+    for source in &sources {
+        print(&format!(
+            "stored original {:?}: {:.1} MB",
+            source.role,
+            source.bytes as f64 / 1e6
+        ));
+    }
 }
 
 /// Where an import's time goes: what it does with each original it stores, done again here on the
@@ -598,7 +613,7 @@ impl OriginalParts {
     fn time(&mut self, stored: &Path, again: &Path) {
         let (image, read) = timed(|| read_tiff16(stored, &Limits::default()).unwrap());
         let (_, write) =
-            timed(|| write_tiff16(again, &image, Compression::DeflatePredictor).unwrap());
+            timed(|| write_tiff16(again, &image, Compression::DeflatePredictorFast).unwrap());
         let (_, hash) = timed(|| sha256_file(again).unwrap());
         std::fs::remove_file(again).unwrap();
         let (_, plain) = timed(|| write_tiff16(again, &image, Compression::None).unwrap());
@@ -678,6 +693,7 @@ fn import_and_develop_triplets() {
     };
     assert!(result.skipped.is_empty(), "{:?}", result.skipped);
     print(&format!("triplet import warnings: {:?}", result.warnings));
+    print_stored_sizes(&library, result.frames[0]);
     let frame = library.read(|c| c.get_frame(result.frames[0])).unwrap();
     print(&format!(
         "triplet frame {} x {} ({:.1} MP); {} frames in {:.1} s",

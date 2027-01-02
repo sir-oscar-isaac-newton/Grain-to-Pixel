@@ -10,6 +10,7 @@ mod raw;
 #[cfg(test)]
 mod testkit;
 mod tiff;
+mod tiff_strips;
 
 pub use export::{
     encode_jpeg, encode_jpeg_bytes, encode_jpeg_grey, encode_jpeg_grey_bytes, encode_tiff16,

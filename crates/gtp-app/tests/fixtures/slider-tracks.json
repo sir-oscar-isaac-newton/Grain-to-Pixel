@@ -1,0 +1,685 @@
+{
+  "about": [
+    "The direction of every coloured slider track of Develop (U-45): what moving the slider from low to high does to a patch.",
+    "crates/gtp-app/tests/slider_tracks.rs asks the render pipeline; apps/desktop/src/features/develop/slider-tracks.test.tsx asks the ends of the tracks. Each checks every claim a case makes.",
+    "track: panel and accessible name. field and recipe: JSON pointers into the recipe, on top of the default one. patch: the positive before the edit, linear Rec.2020 or Oklch. at: where on the track low and high are, when not at its ends.",
+    "brightness: Oklab L up, down or same. rises and falls: the share of a channel among the three. colourfulness: Oklab chroma up or same. hue: Oklab hue up.",
+    "A claim a track cannot show is left out: temperature, tint, the axes, the colour points and split balance show colour only, so their brightness is not compared; the channel mix is drawn in its channel’s colour, so its colourfulness is not."
+  ],
+  "cases": [
+    {
+      "track": "levels: Daylight correction",
+      "field": "/invert/daylight",
+      "low": 0,
+      "high": 200,
+      "patch": {
+        "rgb": [0.18, 0.18, 0.18]
+      },
+      "brightness": "up",
+      "rises": ["r"],
+      "falls": ["b"],
+      "colourfulness": "up"
+    },
+    {
+      "track": "levels: Black point, red",
+      "field": "/invert/black/0",
+      "low": 0,
+      "high": 0.25,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "rises": ["g", "b"],
+      "falls": ["r"]
+    },
+    {
+      "track": "levels: Black point, green",
+      "field": "/invert/black/1",
+      "low": 0,
+      "high": 0.25,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "rises": ["r", "b"],
+      "falls": ["g"]
+    },
+    {
+      "track": "levels: Black point, blue",
+      "field": "/invert/black/2",
+      "low": 0,
+      "high": 0.25,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "rises": ["r", "g"],
+      "falls": ["b"]
+    },
+    {
+      "track": "levels bw: Black point, red",
+      "recipe": {
+        "/invert/combine": [0.3, 0.4, 0.3]
+      },
+      "field": "/invert/black/0",
+      "low": 0,
+      "high": 0.45,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "brightness": "down",
+      "colourfulness": "same"
+    },
+    {
+      "track": "levels bw: Black point, green",
+      "recipe": {
+        "/invert/combine": [0.3, 0.4, 0.3]
+      },
+      "field": "/invert/black/1",
+      "low": 0,
+      "high": 0.45,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "brightness": "down",
+      "colourfulness": "same"
+    },
+    {
+      "track": "levels bw: Black point, blue",
+      "recipe": {
+        "/invert/combine": [0.3, 0.4, 0.3]
+      },
+      "field": "/invert/black/2",
+      "low": 0,
+      "high": 0.45,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "brightness": "down",
+      "colourfulness": "same"
+    },
+    {
+      "track": "levels: White point, red",
+      "field": "/invert/white/0",
+      "low": 1,
+      "high": 1.6,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "rises": ["g", "b"],
+      "falls": ["r"]
+    },
+    {
+      "track": "levels: White point, green",
+      "field": "/invert/white/1",
+      "low": 1,
+      "high": 1.6,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "rises": ["r", "b"],
+      "falls": ["g"]
+    },
+    {
+      "track": "levels: White point, blue",
+      "field": "/invert/white/2",
+      "low": 1,
+      "high": 1.6,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "rises": ["r", "g"],
+      "falls": ["b"]
+    },
+    {
+      "track": "levels bw: White point, red",
+      "recipe": {
+        "/invert/combine": [0.3, 0.4, 0.3]
+      },
+      "field": "/invert/white/0",
+      "low": 1,
+      "high": 1.8,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "brightness": "down",
+      "colourfulness": "same"
+    },
+    {
+      "track": "levels bw: White point, green",
+      "recipe": {
+        "/invert/combine": [0.3, 0.4, 0.3]
+      },
+      "field": "/invert/white/1",
+      "low": 1,
+      "high": 1.8,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "brightness": "down",
+      "colourfulness": "same"
+    },
+    {
+      "track": "levels bw: White point, blue",
+      "recipe": {
+        "/invert/combine": [0.3, 0.4, 0.3]
+      },
+      "field": "/invert/white/2",
+      "low": 1,
+      "high": 1.8,
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "brightness": "down",
+      "colourfulness": "same"
+    },
+    {
+      "track": "light: Exposure",
+      "field": "/tone/exposure_ev",
+      "low": -2,
+      "high": 2,
+      "patch": {
+        "rgb": [0.18, 0.18, 0.18]
+      },
+      "brightness": "up",
+      "colourfulness": "same"
+    },
+    {
+      "track": "light: Highlights",
+      "field": "/tone/highlights",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.6, 0.6, 0.6]
+      },
+      "brightness": "up",
+      "colourfulness": "same"
+    },
+    {
+      "track": "light: Shadows",
+      "field": "/tone/shadows",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.03, 0.03, 0.03]
+      },
+      "brightness": "up",
+      "colourfulness": "same"
+    },
+    {
+      "track": "light: Whites",
+      "field": "/tone/whites",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.7, 0.7, 0.7]
+      },
+      "brightness": "up",
+      "colourfulness": "same"
+    },
+    {
+      "track": "light: Blacks",
+      "field": "/tone/blacks",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.02, 0.02, 0.02]
+      },
+      "brightness": "up",
+      "colourfulness": "same"
+    },
+    {
+      "track": "effects: Vignette",
+      "field": "/tone/vignette/amount",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.3, 0.3, 0.3]
+      },
+      "brightness": "up",
+      "colourfulness": "same"
+    },
+    {
+      "track": "colour: Temperature",
+      "field": "/color/temperature",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.18, 0.18, 0.18]
+      },
+      "rises": ["r"],
+      "falls": ["b"]
+    },
+    {
+      "track": "colour: Tint",
+      "field": "/color/tint",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.18, 0.18, 0.18]
+      },
+      "rises": ["r", "b"],
+      "falls": ["g"]
+    },
+    {
+      "track": "colour: Cyan / red",
+      "field": "/color/red_cyan",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.18, 0.18, 0.18]
+      },
+      "rises": ["r"],
+      "falls": ["g", "b"]
+    },
+    {
+      "track": "colour: Magenta / green",
+      "field": "/color/green_magenta",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.18, 0.18, 0.18]
+      },
+      "rises": ["g"],
+      "falls": ["r", "b"]
+    },
+    {
+      "track": "colour: Yellow / blue",
+      "field": "/color/blue_yellow",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.18, 0.18, 0.18]
+      },
+      "rises": ["b"],
+      "falls": ["r", "g"]
+    },
+    {
+      "track": "colour: Saturation",
+      "field": "/color/saturation",
+      "low": 0,
+      "high": 2,
+      "patch": {
+        "rgb": [0.35, 0.22, 0.15]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "colour: Vibrance",
+      "field": "/color/vibrance",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.3, 0.25, 0.2]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "mixer hue: Red",
+      "field": "/color/mixer/hue/0",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 20]
+      },
+      "brightness": "same",
+      "hue": "up"
+    },
+    {
+      "track": "mixer hue: Orange",
+      "field": "/color/mixer/hue/1",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 58]
+      },
+      "brightness": "same",
+      "hue": "up"
+    },
+    {
+      "track": "mixer hue: Yellow",
+      "field": "/color/mixer/hue/2",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 110]
+      },
+      "brightness": "same",
+      "hue": "up"
+    },
+    {
+      "track": "mixer hue: Green",
+      "field": "/color/mixer/hue/3",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 143]
+      },
+      "brightness": "same",
+      "hue": "up"
+    },
+    {
+      "track": "mixer hue: Aqua",
+      "field": "/color/mixer/hue/4",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 195]
+      },
+      "brightness": "same",
+      "hue": "up"
+    },
+    {
+      "track": "mixer hue: Blue",
+      "field": "/color/mixer/hue/5",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 264]
+      },
+      "brightness": "same",
+      "hue": "up"
+    },
+    {
+      "track": "mixer hue: Purple",
+      "field": "/color/mixer/hue/6",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 296]
+      },
+      "brightness": "same",
+      "hue": "up"
+    },
+    {
+      "track": "mixer hue: Magenta",
+      "field": "/color/mixer/hue/7",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 328]
+      },
+      "brightness": "same",
+      "hue": "up"
+    },
+    {
+      "track": "mixer saturation: Red",
+      "field": "/color/mixer/saturation/0",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 20]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "mixer saturation: Orange",
+      "field": "/color/mixer/saturation/1",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 58]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "mixer saturation: Yellow",
+      "field": "/color/mixer/saturation/2",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 110]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "mixer saturation: Green",
+      "field": "/color/mixer/saturation/3",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 143]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "mixer saturation: Aqua",
+      "field": "/color/mixer/saturation/4",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 195]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "mixer saturation: Blue",
+      "field": "/color/mixer/saturation/5",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 264]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "mixer saturation: Purple",
+      "field": "/color/mixer/saturation/6",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 296]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "mixer saturation: Magenta",
+      "field": "/color/mixer/saturation/7",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 328]
+      },
+      "brightness": "same",
+      "colourfulness": "up"
+    },
+    {
+      "track": "mixer lightness: Red",
+      "field": "/color/mixer/lightness/0",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 20]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mixer lightness: Orange",
+      "field": "/color/mixer/lightness/1",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 58]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mixer lightness: Yellow",
+      "field": "/color/mixer/lightness/2",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 110]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mixer lightness: Green",
+      "field": "/color/mixer/lightness/3",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 143]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mixer lightness: Aqua",
+      "field": "/color/mixer/lightness/4",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 195]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mixer lightness: Blue",
+      "field": "/color/mixer/lightness/5",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 264]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mixer lightness: Purple",
+      "field": "/color/mixer/lightness/6",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 296]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mixer lightness: Magenta",
+      "field": "/color/mixer/lightness/7",
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "oklch": [0.65, 0.08, 328]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mono: Mix, red",
+      "recipe": {
+        "/mono/enabled": true
+      },
+      "field": "/mono/mix/0",
+      "low": 0,
+      "high": 1,
+      "patch": {
+        "rgb": [0.4, 0.3, 0.25]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mono: Mix, green",
+      "recipe": {
+        "/mono/enabled": true
+      },
+      "field": "/mono/mix/1",
+      "low": 0,
+      "high": 1,
+      "patch": {
+        "rgb": [0.4, 0.3, 0.25]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "mono: Mix, blue",
+      "recipe": {
+        "/mono/enabled": true
+      },
+      "field": "/mono/mix/2",
+      "low": 0,
+      "high": 1,
+      "patch": {
+        "rgb": [0.4, 0.3, 0.25]
+      },
+      "brightness": "up"
+    },
+    {
+      "track": "split: Highlights hue",
+      "field": "/color/split_tone/highlight_hue",
+      "recipe": {
+        "/color/split_tone/highlight_strength": 100
+      },
+      "low": 0,
+      "high": 120,
+      "at": [0, 0.3333333333333333],
+      "patch": {
+        "rgb": [0.5, 0.5, 0.5]
+      },
+      "rises": ["g"],
+      "falls": ["r"],
+      "hue": "up"
+    },
+    {
+      "track": "split: Highlights strength",
+      "field": "/color/split_tone/highlight_strength",
+      "low": 0,
+      "high": 100,
+      "patch": {
+        "rgb": [0.3, 0.3, 0.3]
+      },
+      "brightness": "same",
+      "rises": ["r"],
+      "falls": ["b"],
+      "colourfulness": "up"
+    },
+    {
+      "track": "split: Shadows hue",
+      "field": "/color/split_tone/shadow_hue",
+      "recipe": {
+        "/color/split_tone/shadow_strength": 100
+      },
+      "low": 0,
+      "high": 120,
+      "at": [0, 0.3333333333333333],
+      "patch": {
+        "rgb": [0.05, 0.05, 0.05]
+      },
+      "rises": ["g"],
+      "falls": ["r"],
+      "hue": "up"
+    },
+    {
+      "track": "split: Shadows strength",
+      "field": "/color/split_tone/shadow_strength",
+      "low": 0,
+      "high": 100,
+      "patch": {
+        "rgb": [0.05, 0.05, 0.05]
+      },
+      "brightness": "same",
+      "rises": ["b"],
+      "falls": ["r"],
+      "colourfulness": "up"
+    },
+    {
+      "track": "split: Balance",
+      "field": "/color/split_tone/balance",
+      "recipe": {
+        "/color/split_tone/highlight_strength": 50,
+        "/color/split_tone/shadow_strength": 50
+      },
+      "low": -100,
+      "high": 100,
+      "patch": {
+        "rgb": [0.18, 0.18, 0.18]
+      },
+      "rises": ["r"],
+      "falls": ["b"]
+    }
+  ]
+}

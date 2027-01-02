@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import slider from '../../../../../packages/ui/src/Slider.module.css?raw';
 import tokens from './tokens.css?raw';
 
 /** Every CSS module of the app and of packages/ui. */
@@ -59,6 +60,15 @@ function faults(css: string): string[] {
     .map((name) => `undefined token: ${name}`);
   return [...literals, ...unknown];
 }
+
+describe('a slider track with a gradient', () => {
+  it('has a thin edge inside the height of 8px, so the rows do not grow', () => {
+    const track = /\.track\[data-gradient\] \{([^}]*)\}/.exec(slider)?.[1] ?? '';
+    expect(track).toContain('box-sizing: border-box;');
+    expect(track).toContain('height: 8px;');
+    expect(track).toContain('border: 1px solid var(--control-edge);');
+  });
+});
 
 describe('the CSS modules', () => {
   it('are all found', () => {

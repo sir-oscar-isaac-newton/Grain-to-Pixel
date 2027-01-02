@@ -81,10 +81,14 @@
   border: 1px solid var(--text-muted);
 }
 
-/* A gradient track (--track-gradient): the range would hide it, so it is transparent. */
+/*
+ * A gradient track (--track-gradient): the range would hide it, so it is transparent. The thin edge
+ * shows where a track ends that is close to the panel in colour; it is inside the 8px.
+ */
 .track[data-gradient] {
+  box-sizing: border-box;
   height: 8px;
-  border: 0;
+  border: 1px solid var(--control-edge);
   background: var(--track-gradient);
   border-radius: 4px;
 }

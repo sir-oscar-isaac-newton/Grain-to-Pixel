@@ -203,6 +203,8 @@ describe('camera steps', () => {
       const red = await screen.findByRole('slider', { name: 'Red level' });
       expect(red).toHaveAttribute('aria-valuenow', '44');
       expect(slider('Blue level')).toHaveAttribute('aria-valuenow', '2');
+      // The light's sliders have plain tracks (U-45).
+      expect(slider('Blue level')).not.toHaveAttribute('data-gradient');
       expect(screen.getByText('Default levels')).toBeInTheDocument();
       expect(ipc.captureLevelsGet).toHaveBeenCalledWith(state.rolls[0]?.id);
     });

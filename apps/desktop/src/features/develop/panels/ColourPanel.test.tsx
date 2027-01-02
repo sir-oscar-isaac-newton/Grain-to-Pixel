@@ -11,6 +11,7 @@ import {
   tintCss,
 } from '../hue-colour';
 import { colourOf, mixerOf, monoOf, splitToneOf } from '../recipe-parts';
+import { sliderTrack } from '../slider-tracks';
 import { ColourBalancePanel, MixerPanel, MonoPanel, SplitTonePanel } from './ColourPanel';
 
 type Props = Parameters<typeof ColourBalancePanel>[0];
@@ -416,47 +417,37 @@ describe('the colour sections', () => {
       });
     });
 
-    it.each(['Saturation', 'Lightness'])(
-      'gives each mixer slider its band swatch, with no gradient, in %s mode',
-      async (modeName) => {
+    it.each([
+      ['Saturation', 'saturation'],
+      ['Lightness', 'lightness'],
+    ] as const)(
+      'gives each mixer slider its band swatch and a gradient in %s mode',
+      async (modeName, mode) => {
         const user = userEvent.setup();
-        const { container } = setup();
+        setup();
+        // "Saturation" names a slider too, so the button of the switch is asked for.
         await user.click(screen.getByRole('button', { name: modeName }));
         BANDS.forEach((band, index) => {
           expect(decorationOf(band, '[data-swatch]')?.getAttribute('style')).toContain(
             bandCss(index),
           );
-          expect(slider(band)).not.toHaveAttribute('data-gradient');
+          expect(slider(band)).toHaveAttribute('data-gradient');
+          expect(
+            decorationOf(band, '[data-gradient]:not([role="slider"])')?.getAttribute('style'),
+          ).toContain(sliderTrack({ kind: 'mixer', mode, band: index }));
         });
-        // Only the two split toning sliders and the three balance sliders keep a gradient (track,
-        // range and thumb each).
-        expect(container.querySelectorAll('[data-gradient]')).toHaveLength(
-          (hueSliders.length + AXES.length) * 3,
-        );
       },
     );
 
-    it('leaves the other sliders without a swatch or a gradient', async () => {
-      const user = userEvent.setup();
+    it('has a swatch on the hue and band sliders only, and a gradient on all of these', () => {
       const { container } = setup();
       expect(container.querySelectorAll('[data-swatch]')).toHaveLength(
         hueSliders.length + BANDS.length,
       );
-      // The track, the range and the thumb of each hue slider, and of each band in Hue mode.
-      await user.click(screen.getByRole('button', { name: 'Hue' }));
+      // The track, the range and the thumb of every slider of these sections.
       expect(container.querySelectorAll('[data-gradient]')).toHaveLength(
-        (hueSliders.length + BANDS.length + AXES.length) * 3,
+        screen.getAllByRole('slider').length * 3,
       );
-      for (const name of [
-        'Temperature',
-        'Tint',
-        'Saturation',
-        'Vibrance',
-        'Highlights strength',
-        'Balance',
-      ]) {
-        expect(slider(name)).not.toHaveAttribute('data-gradient');
-      }
     });
   });
 

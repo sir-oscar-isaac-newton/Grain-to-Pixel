@@ -1514,6 +1514,15 @@
       "number": 491,
       "title": "Put the editing controls in five tabs",
       "branch": "feat/issue-491-develop-tabs",
+      "status": "completed",
+      "pr": 494,
+      "commit": "5f88a04"
+    },
+    {
+      "id": "U-45",
+      "number": 492,
+      "title": "Show on each slider what it changes",
+      "branch": "feat/issue-492-slider-tracks",
       "status": "in_progress",
       "pr": null,
       "commit": null

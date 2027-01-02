@@ -103,6 +103,8 @@ describe('ExportDialog', () => {
         'aria-valuenow',
         '92',
       );
+      // A plain track: it changes no colour or brightness (U-45).
+      expect(d.getByRole('slider', { name: 'JPEG quality' })).not.toHaveAttribute('data-gradient');
       expect(d.getByText('Example: Roll_001.jpg')).toBeInTheDocument();
 
       expect(d.getByText('The safe choice for screens and sharing.')).toBeInTheDocument();

@@ -140,4 +140,10 @@ describe('contrast themes (forced colours)', () => {
     expect(rule(forced, 'select:not([multiple])')).toContain('appearance: auto;');
     expect(rule(forced, '[data-keep-colours], [data-gradient]')).toBe('forced-color-adjust: none;');
   });
+
+  it('give the edge of a gradient track the text colour, and leave the thumb its look', () => {
+    expect(rule(forced, ":root [data-gradient]:not([role='slider'])")).toBe(
+      'border-color: CanvasText;',
+    );
+  });
 });

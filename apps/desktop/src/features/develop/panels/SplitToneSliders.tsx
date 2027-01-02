@@ -2,8 +2,9 @@ import { useTranslation } from 'react-i18next';
 import { Slider } from '@gtp/ui';
 import type { Recipe } from '../../../shared/ipc';
 import styles from '../develop.module.css';
-import { hueGradientCss, tintCss } from '../hue-colour';
+import { tintCss } from '../hue-colour';
 import { splitToneOf, withSplitTone, type SplitToneKey } from '../recipe-parts';
+import { sliderTrack } from '../slider-tracks';
 
 /** The split toning sliders in the order they are shown: label key, range and whether it is a hue. */
 const SPLIT_TONE_SLIDERS: ReadonlyArray<{
@@ -36,7 +37,6 @@ export function SplitToneSliders({ recipe, locked, auto = null, onChange }: Spli
   const whole = (value: number) =>
     new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 0 }).format(value);
   const degrees = (value: number) => `${whole(value)}°`;
-  const gradient = hueGradientCss();
   return (
     <div className={styles.sliders}>
       {SPLIT_TONE_SLIDERS.map(({ key, min, max, hue }) => (
@@ -49,7 +49,7 @@ export function SplitToneSliders({ recipe, locked, auto = null, onChange }: Spli
           step={1}
           format={hue ? degrees : whole}
           swatch={hue ? tintCss(split[key]) : undefined}
-          trackGradient={hue ? gradient : undefined}
+          trackGradient={sliderTrack({ kind: 'split', key, split })}
           disabled={locked}
           onReset={
             autoSplit &&

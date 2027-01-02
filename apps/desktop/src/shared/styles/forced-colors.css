@@ -59,4 +59,9 @@
   [data-gradient] {
     forced-color-adjust: none;
   }
+
+  /* The edge of a gradient track (not the thumb) is not replaced then, so it is set here. */
+  :root [data-gradient]:not([role='slider']) {
+    border-color: CanvasText;
+  }
 }

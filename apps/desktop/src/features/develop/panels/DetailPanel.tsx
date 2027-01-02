@@ -15,6 +15,7 @@ import {
   withTone,
 } from '../recipe-parts';
 import { resetEffects, resetNoise, resetSharpen } from '../recipe-reset';
+import { sliderTrack } from '../slider-tracks';
 import { fixed } from './format';
 import { PanelSection } from './PanelSection';
 
@@ -228,6 +229,7 @@ export function EffectsPanel({
             step={1}
             format={whole}
             disabled={locked}
+            trackGradient={sliderTrack({ kind: 'tone', key })}
             onReset={autoTone && (() => resetSlider(withTone(recipe, { [key]: autoTone[key] })))}
             onChange={(next, dragging) => onChange(withTone(recipe, { [key]: next }), { dragging })}
           />

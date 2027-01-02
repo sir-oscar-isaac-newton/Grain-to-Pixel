@@ -185,6 +185,8 @@ In Develop, the histogram and a status line sit above five tabs. Only the contro
 
 A black-and-white frame has **Paper grade** in place of **Colour balance**, and its **Colour** tab is called **Toning**. The app opens on **Basic** and then keeps the tab you chose, also when you open another frame, until you quit. With the keyboard, Tab to the tabs, then use Left, Right, Home and End.
 
+**The slider tracks.** A coloured track shows what its slider changes: the left end is what you get at the lowest value, the right end at the highest. It is a guide, not a preview of your picture. Sliders such as Contrast or Straighten, which do not move colour or brightness one way, have a plain track.
+
 **The dot.** A tab has a dot when one of its settings differs from the automatic conversion. Differences in the levels or the crop that are too small to see do not count.
 
 **Reset.** Every group has its own **Reset**. It puts that group back to automatic and leaves the others as they are, and one **Undo** takes it back. The **Reset** of **Film base** goes back to the roll's base. **Reset all** in the toolbar puts the whole frame back.

@@ -17,6 +17,8 @@ import { resetThumbnails } from '../library/thumbnails';
 import { DevelopView } from './DevelopView';
 import { colourOf, daylightOf, levelsOf } from './recipe-parts';
 import { MERGE_WINDOW_MS } from './history';
+import { showTab } from './tab-test-support';
+import type { DevelopTab } from './tab-store';
 import { SAVE_DELAY_MS } from './use-develop';
 
 vi.mock('../../shared/ipc', async () => (await import('../library/fake-ipc')).ipc);
@@ -40,9 +42,39 @@ const canvas = () =>
 
 const lastRender = () => ipc.developRender.mock.calls.at(-1)?.[1] as never;
 const savedRecipe = () => state.saved[state.saved.length - 1]?.recipe as never;
-const slider = (name: string) => screen.getByRole('slider', { name });
+/** The tab each control used here is on. Other buttons are outside the tabs. */
+const TAB_OF: Record<string, DevelopTab> = {
+  'Black point, red': 'film',
+  'Daylight correction': 'film',
+  'Re-run auto levels': 'film',
+  'Use as the roll’s default': 'film',
+  'Reset Film base to automatic': 'film',
+  'Reset Levels to automatic': 'film',
+  'Rotate right': 'crop',
+  'Flip horizontally': 'crop',
+  Straighten: 'crop',
+  'Reset Turn and straighten to automatic': 'crop',
+  Contrast: 'basic',
+  'Cyan / red': 'basic',
+  'Reset Light to automatic': 'basic',
+  'Reset Colour balance to automatic': 'basic',
+  Amount: 'detail',
+  'Reset Output sharpening to automatic': 'detail',
+};
+/** Opens the tab of a control, if it is on one, so that it can be reached. */
+const reach = (name: string) => {
+  const tab = TAB_OF[name];
+  if (tab) showTab(tab);
+};
+const slider = (name: string) => {
+  reach(name);
+  return screen.getByRole('slider', { name });
+};
 const value = (name: string) => Number(slider(name).getAttribute('aria-valuenow'));
-const button = (name: string) => screen.getByRole('button', { name });
+const button = (name: string) => {
+  reach(name);
+  return screen.getByRole('button', { name });
+};
 
 /** The black point of red: the saved recipe has 0.1, the automatic one 0.05. */
 const BLACK_RED = 'Black point, red';
@@ -147,6 +179,7 @@ describe('Develop undo, redo and reset', () => {
 
     it('still undoes while a checkbox has the focus', async () => {
       const { user } = await openFrame();
+      showTab('colour');
       await user.click(screen.getByRole('checkbox', { name: 'Black and white' }));
       await user.keyboard('{Control>}z{/Control}');
       await waitFor(() =>
@@ -209,6 +242,7 @@ describe('Develop undo, redo and reset', () => {
 
     it('goes back on a double click anywhere on the slider, the label and value included', async () => {
       await openFrame();
+      showTab('film');
       fireEvent.doubleClick(screen.getByText(BLACK_RED));
       await waitFor(() => expect(value(BLACK_RED)).toBe(0.05));
     });
@@ -328,13 +362,24 @@ describe('Develop undo, redo and reset', () => {
     });
   });
 
-  describe('Reset panel', () => {
-    it('puts the Film base panel back to the automatic base and levels, as one step', async () => {
+  describe('the section resets', () => {
+    /** Every section of a colour frame without infrared, by the tab it is on. */
+    const SECTIONS: Array<[DevelopTab, string[]]> = [
+      ['film', ['Film base', 'Levels']],
+      ['crop', ['Crop', 'Turn and straighten']],
+      ['basic', ['Light', 'Colour balance', 'Curves']],
+      ['colour', ['Colour mixer', 'Split toning', 'Black and white']],
+      ['detail', ['Noise reduction', 'Output sharpening', 'Effects']],
+    ];
+    const reset = (panel: string) =>
+      screen.getByRole('button', { name: `Reset ${panel} to automatic` });
+
+    it('puts the Levels section back to the automatic levels, as one step', async () => {
       const { user } = await openFrame();
       slider(BLACK_RED).focus();
       await user.keyboard('{ArrowRight}');
       await waitFor(() => expect(value(BLACK_RED)).toBeCloseTo(0.105));
-      await user.click(button('Reset Film base to automatic'));
+      await user.click(button('Reset Levels to automatic'));
       await waitFor(() => expect(value(BLACK_RED)).toBe(0.05));
       expect(levelsOf(lastRender())).toEqual({
         black: [0.05, 0.06, 0.07],
@@ -344,40 +389,66 @@ describe('Develop undo, redo and reset', () => {
       await waitFor(() => expect(value(BLACK_RED)).toBeCloseTo(0.105));
     });
 
-    it('puts the Tone panel back, sliders and curves, and leaves the other panels alone', async () => {
+    it('puts the Film base section back to the roll’s base and keeps the levels, as one step', async () => {
+      const picked = { source: 'manual', rgb: [0.5, 0.5, 0.5] };
+      state.recipes['summer-f00001'] = makeRecipe('saved', { base: picked });
+      const { user } = await openFrame();
+      await user.click(button('Reset Film base to automatic'));
+      await waitFor(() =>
+        expect((lastRender() as { base: { source: string } }).base.source).toBe('roll'),
+      );
+      // It kept the focus, so it says it is off without leaving the Tab order.
+      await waitFor(() =>
+        expect(button('Reset Film base to automatic')).toHaveAttribute('aria-disabled', 'true'),
+      );
+      await user.click(button('Undo'));
+      await waitFor(() => expect((lastRender() as { base: unknown }).base).toEqual(picked));
+      expect(button('Undo')).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('puts the Light sliders back and leaves the other sections alone', async () => {
       const { user } = await openFrame();
       await nudgeContrast(user);
       slider(BLACK_RED).focus();
       await user.keyboard('{ArrowRight}');
       await waitFor(() => expect(value(BLACK_RED)).toBeCloseTo(0.105));
-      await user.click(button('Reset Tone to automatic'));
+      await user.click(button('Reset Light to automatic'));
       await waitFor(() => expect(value('Contrast')).toBe(0));
       expect(value(BLACK_RED)).toBeCloseTo(0.105);
       await user.click(button('Undo'));
       await waitFor(() => expect(value('Contrast')).toBe(10));
     });
 
-    it('has a button in the header of every panel', async () => {
+    it('has a button in the header of every section, on every tab', async () => {
       await openFrame();
-      for (const panel of ['Crop, turn and straighten', 'Film base', 'Colour', 'Tone', 'Detail']) {
-        expect(button(`Reset ${panel} to automatic`)).toBeEnabled();
+      for (const [tab, panels] of SECTIONS) {
+        showTab(tab);
+        const found = screen.getAllByRole('button', { name: /^Reset .* to automatic$/ });
+        expect(found.map((b) => b.getAttribute('aria-label'))).toEqual(
+          panels.map((panel) => `Reset ${panel} to automatic`),
+        );
+        for (const panel of panels) {
+          // The frame follows the roll's base already.
+          if (panel === 'Film base') expect(reset(panel)).toBeDisabled();
+          else expect(reset(panel)).toBeEnabled();
+        }
       }
     });
 
-    it('puts the Colour and Detail panels back too', async () => {
+    it('puts Colour balance and Output sharpening back too', async () => {
       const { user } = await openFrame();
       await user.keyboard('q');
       await waitFor(() => expect(value('Cyan / red')).toBe(10));
-      await user.click(button('Reset Colour to automatic'));
+      await user.click(button('Reset Colour balance to automatic'));
       await waitFor(() => expect(value('Cyan / red')).toBe(0));
       slider('Amount').focus();
       await user.keyboard('{PageUp}');
       await waitFor(() => expect(value('Amount')).toBeGreaterThan(0));
-      await user.click(button('Reset Detail to automatic'));
+      await user.click(button('Reset Output sharpening to automatic'));
       await waitFor(() => expect(value('Amount')).toBe(0));
     });
 
-    it('puts the whole geometry back to the automatic one: turns, flips and angle', async () => {
+    it('puts the turns, flips and angle back to the automatic ones', async () => {
       const { user } = await openFrame();
       // The saved and the automatic recipe are turned once, flipped, and at 1.5 degrees.
       await user.click(button('Rotate right'));
@@ -388,7 +459,7 @@ describe('Develop undo, redo and reset', () => {
         expect(lastRender()).toMatchObject({ geometry: { rot90: 2, flip_h: false } }),
       );
       expect(value('Straighten')).not.toBe(1.5);
-      await user.click(button('Reset Crop, turn and straighten to automatic'));
+      await user.click(button('Reset Turn and straighten to automatic'));
       await waitFor(() =>
         expect(lastRender()).toMatchObject({
           geometry: { rot90: 1, flip_h: true, angle_deg: 1.5 },
@@ -397,7 +468,7 @@ describe('Develop undo, redo and reset', () => {
       expect(value('Straighten')).toBe(1.5);
     });
 
-    it('is the only reset of the Tone, Detail and Crop panels', async () => {
+    it('has one reset per section and no other', async () => {
       await openFrame();
       for (const old of [
         'Reset tone',
@@ -405,15 +476,18 @@ describe('Develop undo, redo and reset', () => {
         'Reset dust removal',
         'Reset turns and straighten',
       ]) {
-        expect(screen.queryByRole('button', { name: old })).toBeNull();
+        expect(screen.queryByRole('button', { name: old, hidden: true })).toBeNull();
       }
-      expect(screen.getAllByRole('button', { name: /^Reset .* to automatic$/ }).length).toBe(5);
+      expect(
+        screen.getAllByRole('button', { name: /^Reset .* to automatic$/, hidden: true }),
+      ).toHaveLength(SECTIONS.flatMap(([, panels]) => panels).length);
     });
 
     it('is off while the automatic recipe is not known', async () => {
       await openFrame({ analysis: false });
-      for (const panel of ['Film base', 'Colour', 'Tone', 'Detail']) {
-        expect(button(`Reset ${panel} to automatic`)).toBeDisabled();
+      for (const [tab, panels] of SECTIONS) {
+        showTab(tab);
+        for (const panel of panels) expect(reset(panel)).toBeDisabled();
       }
     });
   });
@@ -585,7 +659,7 @@ describe('Develop undo, redo and reset', () => {
       await waitFor(() => expect(value(DAYLIGHT)).toBe(50));
     });
 
-    it.each(['Re-run auto levels', 'Reset Film base to automatic'])(
+    it.each(['Re-run auto levels', 'Reset Levels to automatic'])(
       'goes back to 0 with "%s", and undo brings it back',
       async (name) => {
         const { user } = await openFrame();

@@ -16,6 +16,8 @@ import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { resetThumbnails } from '../library/thumbnails';
 import { DevelopView } from './DevelopView';
 import { DETAIL_REST_MS } from './use-detail';
+import { showTab } from './tab-test-support';
+import { SAVE_DELAY_MS } from './use-develop';
 
 vi.mock('../../shared/ipc', async () => (await import('../library/fake-ipc')).ipc);
 
@@ -37,7 +39,7 @@ function openLibrary() {
 
 const button = (name: string) => screen.getByRole('button', { name });
 const zoomText = () => screen.getByText('Zoom level').nextElementSibling?.textContent;
-const NOTICE = 'Full size, with output sharpening as in a full-size export.';
+const NOTICE = 'Full size, sharpened';
 const RENDERING = 'Rendering detail…';
 /** The full-size layer, once it is on screen. */
 const layerNow = () => screen.queryByRole('img', { name: 'Frame 1 at full size' });
@@ -145,6 +147,15 @@ describe('Develop: full-size detail', () => {
       expect(Number.parseFloat(shown.style.width)).toBeLessThan(1803);
       expect(shown.className).not.toMatch(/enlarged/);
       expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    });
+
+    it('shows the notice and "Saved" on the one status line', async () => {
+      await atOneToOne();
+      const line = screen.getByText(NOTICE).parentElement as HTMLElement;
+      expect(line.className).toContain('statusLine');
+      tap();
+      const saved = await screen.findByText('Saved', undefined, { timeout: SAVE_DELAY_MS * 4 });
+      expect(line).toContainElement(saved);
     });
 
     it('lets the zoom reach 200% of the scan once its size is known', async () => {
@@ -309,6 +320,7 @@ describe('Develop: full-size detail', () => {
 
     it('is off while the crop is edited, which works on the preview', async () => {
       const { user, container } = await atOneToOne();
+      showTab('crop');
       await user.click(button('Edit crop'));
       expect(layerNow()).not.toBeInTheDocument();
       expect(button('1:1')).toBeDisabled();
@@ -322,6 +334,7 @@ describe('Develop: full-size detail', () => {
 
     it('is off while a picker is active, which works on the preview', async () => {
       const { user, container } = await atOneToOne();
+      showTab('film');
       await user.click(button('Pick film base'));
       expect(layerNow()).not.toBeInTheDocument();
       expect(button('1:1')).toBeDisabled();

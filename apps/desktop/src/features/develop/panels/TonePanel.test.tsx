@@ -4,9 +4,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { expectNoA11yViolations } from '../../../test-support';
 import { makeRecipe } from '../../library/fake-ipc';
 import { curvesOf, toneOf } from '../recipe-parts';
-import { TonePanel } from './TonePanel';
+import { EffectsPanel } from './DetailPanel';
+import { CurvesPanel, LightPanel } from './TonePanel';
 
-type Props = Parameters<typeof TonePanel>[0];
+type Props = Parameters<typeof CurvesPanel>[0];
+
+/** The three sections that share the tone block of the recipe: Light, Curves and Effects. */
+function ToneSections(props: Props) {
+  return (
+    <>
+      <LightPanel {...props} />
+      <CurvesPanel {...props} />
+      <EffectsPanel {...props} />
+    </>
+  );
+}
 
 function setup(over: Partial<Props> = {}) {
   const mocks = { onChange: vi.fn(), onApplyStartingLook: vi.fn() };
@@ -17,12 +29,12 @@ function setup(over: Partial<Props> = {}) {
     ...mocks,
     ...over,
   };
-  return { props, mocks, ...render(<TonePanel {...props} />) };
+  return { props, mocks, ...render(<ToneSections {...props} />) };
 }
 
 const slider = (name: string) => screen.getByRole('slider', { name });
 
-describe('TonePanel', () => {
+describe('the Light, Curves and Effects sections', () => {
   it('shows the tone sliders with the recipe’s values and ranges', () => {
     setup();
     expect(slider('Exposure')).toHaveAttribute('aria-valuenow', '0.5');
@@ -92,13 +104,13 @@ describe('TonePanel', () => {
     expect(secondOptions).toEqual({ dragging: false, merge: true });
   });
 
-  it('puts the vignette back to the automatic one with the panel reset', async () => {
+  it('puts the vignette back to the automatic one with the Effects reset', async () => {
     const user = userEvent.setup();
     const { mocks } = setup({
       auto: makeRecipe('auto', { tone: { vignette: { amount: 0, midpoint: 50 } } }),
       recipe: makeRecipe('x', { tone: { vignette: { amount: 45, midpoint: 5 } } }),
     });
-    await user.click(screen.getByRole('button', { name: 'Reset Tone to automatic' }));
+    await user.click(screen.getByRole('button', { name: 'Reset Effects to automatic' }));
     const [recipe] = mocks.onChange.mock.calls[0] ?? [];
     expect(recipe.tone.vignette).toEqual({ amount: 0, midpoint: 50 });
   });
@@ -119,33 +131,41 @@ describe('TonePanel', () => {
     expect(toneOf(second).shadows).toBe(10);
   });
 
-  it('has one reset, the header one, which puts the sliders and curves to the automatic ones', async () => {
+  it('has a reset per section, each putting back its own settings only', async () => {
     const user = userEvent.setup();
+    const curve = {
+      master: [
+        [0, 0.05],
+        [1, 1],
+      ],
+      r: [],
+      g: [],
+      b: [],
+    };
     const auto = makeRecipe('auto', {
-      tone: {
-        exposure_ev: 0.2,
-        contrast: 5,
-        curve: {
-          master: [
-            [0, 0.05],
-            [1, 1],
-          ],
-          r: [],
-          g: [],
-          b: [],
-        },
-      },
+      tone: { exposure_ev: 0.2, contrast: 5, dehaze: 3, curve },
     });
-    const { mocks } = setup({
-      auto,
-      recipe: makeRecipe('x', { tone: { exposure_ev: 1, whites: 30 } }),
-    });
-    expect(screen.getAllByRole('button', { name: /^Reset(?! curve)/ })).toHaveLength(1);
-    await user.click(screen.getByRole('button', { name: 'Reset Tone to automatic' }));
-    const [recipe, options] = mocks.onChange.mock.calls[0] ?? [];
-    expect(toneOf(recipe)).toEqual(toneOf(auto));
-    expect(curvesOf(recipe).master[0]).toEqual([0, 0.05]);
-    expect(options).toEqual({ dragging: false });
+    const recipe = makeRecipe('x', { tone: { exposure_ev: 1, whites: 30, dehaze: 40 } });
+    const { mocks } = setup({ auto, recipe });
+    expect(screen.getAllByRole('button', { name: /^Reset(?! curve)/ })).toHaveLength(3);
+    const reset = async (name: string) => {
+      await user.click(screen.getByRole('button', { name: `Reset ${name} to automatic` }));
+      const [next, options] = mocks.onChange.mock.calls.at(-1) ?? [];
+      expect(options).toEqual({ dragging: false });
+      return next;
+    };
+
+    const light = await reset('Light');
+    expect(toneOf(light)).toEqual({ ...toneOf(auto), dehaze: 40 });
+    expect(curvesOf(light)).toEqual(curvesOf(recipe));
+
+    const curves = await reset('Curves');
+    expect(curvesOf(curves).master[0]).toEqual([0, 0.05]);
+    expect(toneOf(curves)).toEqual(toneOf(recipe));
+
+    const effects = await reset('Effects');
+    expect(toneOf(effects)).toEqual({ ...toneOf(recipe), dehaze: 3 });
+    expect(curvesOf(effects)).toEqual(curvesOf(recipe));
   });
 
   it('marks a slider reset as one to merge with a change just made', async () => {

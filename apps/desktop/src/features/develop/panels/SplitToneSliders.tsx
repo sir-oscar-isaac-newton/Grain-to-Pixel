@@ -28,7 +28,7 @@ interface SplitToneSlidersProps {
   onChange: (recipe: Recipe, options: { dragging: boolean; merge?: boolean }) => void;
 }
 
-/** The five split toning sliders, shared by the Colour panel and the Black and white panel. */
+/** The five split toning sliders, shared by the Split toning section and the Toning section of a black-and-white frame. */
 export function SplitToneSliders({ recipe, locked, auto = null, onChange }: SplitToneSlidersProps) {
   const { t, i18n } = useTranslation();
   const split = splitToneOf(recipe);

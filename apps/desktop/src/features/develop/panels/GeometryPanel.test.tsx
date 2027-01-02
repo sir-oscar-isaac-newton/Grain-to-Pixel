@@ -1,13 +1,23 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { expectNoA11yViolations } from '../../../test-support';
 import { makeRecipe } from '../../library/fake-ipc';
 import { FREE_RATIO, ratioOfCrop, type RatioState, type ScanSize } from '../crop-ratio';
 import { geometryOf } from '../recipe-parts';
-import { GeometryPanel } from './GeometryPanel';
+import { CropPanel, TurnPanel } from './GeometryPanel';
 
-type Props = Parameters<typeof GeometryPanel>[0];
+type Props = Parameters<typeof CropPanel>[0] & Parameters<typeof TurnPanel>[0];
+
+/** The two sections of the Crop tab. */
+function GeometrySections(props: Props) {
+  return (
+    <>
+      <CropPanel {...props} />
+      <TurnPanel {...props} />
+    </>
+  );
+}
 
 /** A 6000 x 4000 scan: 3:2, landscape. */
 const scan: ScanSize = { width: 6000, height: 4000 };
@@ -33,7 +43,7 @@ function setup(over: Partial<Props> = {}) {
     ...mocks,
     ...over,
   };
-  return { props, mocks, ...render(<GeometryPanel {...props} />) };
+  return { props, mocks, ...render(<GeometrySections {...props} />) };
 }
 
 const whole = makeRecipe('x', {
@@ -50,7 +60,7 @@ const button = (name: string) => screen.getByRole('button', { name });
 const lastGeometry = (mocks: { onChange: ReturnType<typeof vi.fn> }) =>
   geometryOf(mocks.onChange.mock.calls[mocks.onChange.mock.calls.length - 1]?.[0]);
 
-describe('GeometryPanel', () => {
+describe('the Crop and Turn and straighten sections', () => {
   describe('turning and flipping', () => {
     it('turns a quarter either way, round the four positions', async () => {
       const user = userEvent.setup();
@@ -114,21 +124,30 @@ describe('GeometryPanel', () => {
       expect(mocks.onGuideChange).toHaveBeenLastCalledWith(false);
     });
 
-    it('has one reset, the header one, which puts crop, turns, flips and angle to the automatic ones', async () => {
+    it('has a reset per section: the crop, and the turns, flips and angle', async () => {
       const user = userEvent.setup();
       const auto = makeRecipe('auto', {
         geometry: {
           crop: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 },
-          angle_deg: 1.5,
-          rot90: 1,
-          flip_h: true,
-          flip_v: false,
+          angle_deg: -0.5,
+          rot90: 2,
+          flip_h: false,
+          flip_v: true,
         },
       });
-      const { mocks } = setup({ auto });
-      expect(screen.getAllByRole('button', { name: /^Reset/ })).toHaveLength(1);
-      await user.click(button('Reset Crop, turn and straighten to automatic'));
-      expect(lastGeometry(mocks)).toEqual(geometryOf(auto));
+      const { props, mocks } = setup({ auto });
+      expect(screen.getAllByRole('button', { name: /^Reset/ })).toHaveLength(2);
+      await user.click(button('Reset Crop to automatic'));
+      expect(lastGeometry(mocks)).toEqual({
+        ...geometryOf(props.recipe),
+        crop: geometryOf(auto).crop,
+      });
+      await user.click(button('Reset Turn and straighten to automatic'));
+      expect(lastGeometry(mocks)).toEqual({
+        ...geometryOf(auto),
+        crop: geometryOf(props.recipe).crop,
+      });
+      expect(mocks.onChange.mock.calls.at(-1)?.[1]).toEqual({ dragging: false });
     });
 
     it('marks a slider reset as one to merge with a change just made', () => {
@@ -139,8 +158,26 @@ describe('GeometryPanel', () => {
   });
 
   describe('the crop', () => {
+    it('shows the four side sliders only while the crop is edited', () => {
+      const { props, rerender } = setup();
+      for (const name of ['Left side', 'Top side', 'Right side', 'Bottom side']) {
+        expect(screen.queryByRole('slider', { name })).not.toBeInTheDocument();
+      }
+      rerender(<GeometrySections {...props} cropping />);
+      for (const name of ['Left side', 'Top side', 'Right side', 'Bottom side']) {
+        expect(slider(name)).toBeInTheDocument();
+      }
+    });
+
+    it('gives the focus back to Edit crop when the side that had it goes away', async () => {
+      const { props, rerender } = setup({ cropping: true });
+      slider('Left side').focus();
+      rerender(<GeometrySections {...props} cropping={false} />);
+      await waitFor(() => expect(button('Edit crop')).toHaveFocus());
+    });
+
     it('shows the four sides in percent, each free to move up to the opposite one', () => {
-      setup();
+      setup({ cropping: true });
       expect(slider('Left side')).toHaveAttribute('aria-valuetext', '10.0%');
       expect(slider('Right side')).toHaveAttribute('aria-valuetext', '90.0%');
       expect(slider('Top side')).toHaveAttribute('aria-valuetext', '10.0%');
@@ -153,7 +190,7 @@ describe('GeometryPanel', () => {
 
     it('moves one side with the keyboard and leaves the others', async () => {
       const user = userEvent.setup();
-      const { mocks } = setup();
+      const { mocks } = setup({ cropping: true });
       slider('Left side').focus();
       await user.keyboard('{ArrowRight}');
       const crop = lastGeometry(mocks).crop;
@@ -174,10 +211,10 @@ describe('GeometryPanel', () => {
       await user.click(button('Edit crop'));
       expect(mocks.onCroppingChange).toHaveBeenLastCalledWith(true);
 
-      rerender(<GeometryPanel {...props} cropping />);
+      rerender(<GeometrySections {...props} cropping />);
       expect(button('Edit crop')).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByText('Preparing the whole scan…')).toBeInTheDocument();
-      rerender(<GeometryPanel {...props} cropping cropReady />);
+      rerender(<GeometrySections {...props} cropping cropReady />);
       expect(screen.getByText(/Drag the frame or its sides/)).toBeInTheDocument();
       await user.click(button('Edit crop'));
       expect(mocks.onCroppingChange).toHaveBeenLastCalledWith(false);
@@ -188,7 +225,7 @@ describe('GeometryPanel', () => {
       const { props, mocks, rerender } = setup();
       await user.click(button('Use this crop as the roll’s frame size'));
       expect(mocks.onUseAsRollFrameSize).toHaveBeenCalledTimes(1);
-      rerender(<GeometryPanel {...props} readOnly />);
+      rerender(<GeometrySections {...props} readOnly />);
       expect(button('Use this crop as the roll’s frame size')).toHaveAttribute(
         'aria-disabled',
         'true',
@@ -202,7 +239,7 @@ describe('GeometryPanel', () => {
       expect(lastGeometry(mocks).crop).toEqual(detected.rect);
 
       rerender(
-        <GeometryPanel
+        <GeometrySections
           {...props}
           recipe={makeRecipe('x', { geometry: { crop: detected.rect } })}
         />,
@@ -215,7 +252,7 @@ describe('GeometryPanel', () => {
       const { props, mocks, rerender } = setup();
       await user.click(button('Use the whole scan'));
       expect(lastGeometry(mocks).crop).toEqual({ x: 0, y: 0, w: 1, h: 1 });
-      rerender(<GeometryPanel {...props} recipe={whole} />);
+      rerender(<GeometrySections {...props} recipe={whole} />);
       expect(button('Use the whole scan')).toHaveAttribute('aria-disabled', 'true');
     });
 
@@ -231,7 +268,7 @@ describe('GeometryPanel', () => {
       const { rerender, props } = setup({ detected: null });
       expect(screen.queryByRole('note')).not.toBeInTheDocument();
       expect(button('Use the detected frame')).toBeDisabled();
-      rerender(<GeometryPanel {...props} detected={detected} />);
+      rerender(<GeometrySections {...props} detected={detected} />);
       expect(screen.queryByRole('note')).not.toBeInTheDocument();
     });
   });
@@ -296,24 +333,24 @@ describe('GeometryPanel', () => {
       const { rerender, props } = setup({ recipe: whole, ratio: locked('4:3') });
       expect(screen.getByText(/keeps the ratio 4:3 \(width to height\)/)).toBeInTheDocument();
       rerender(
-        <GeometryPanel {...props} recipe={whole} ratio={locked('4:3', { portrait: true })} />,
+        <GeometrySections {...props} recipe={whole} ratio={locked('4:3', { portrait: true })} />,
       );
       expect(screen.getByText(/keeps the ratio 3:4/)).toBeInTheDocument();
       rerender(
-        <GeometryPanel
+        <GeometrySections
           {...props}
           recipe={whole}
           ratio={locked('custom', { custom: { w: '1.85', h: '1' } })}
         />,
       );
       expect(screen.getByText(/keeps the ratio 1\.85 to 1/)).toBeInTheDocument();
-      rerender(<GeometryPanel {...props} recipe={whole} ratio={locked('scan')} />);
+      rerender(<GeometrySections {...props} recipe={whole} ratio={locked('scan')} />);
       expect(screen.getByText(/keeps the ratio 1\.50 to 1/)).toBeInTheDocument();
     });
 
     it('keeps the ratio when a side is set with its slider', async () => {
       const user = userEvent.setup();
-      const { mocks } = setup({ recipe: whole, ratio: locked('3:2') });
+      const { mocks } = setup({ recipe: whole, ratio: locked('3:2'), cropping: true });
       slider('Left side').focus();
       await user.keyboard('{ArrowRight}');
       const crop = lastCrop(mocks);
@@ -344,7 +381,7 @@ describe('GeometryPanel', () => {
       await user.click(button('Fit the largest crop'));
       expect(ratioOfCrop(lastCrop(mocks), scan, 0)).toBeCloseTo(1.5, 9);
       // Fitted already, so there is nothing more to do.
-      rerender(<GeometryPanel {...props} recipe={whole} ratio={locked('3:2')} />);
+      rerender(<GeometrySections {...props} recipe={whole} ratio={locked('3:2')} />);
       expect(button('Fit the largest crop')).toHaveAttribute('aria-disabled', 'true');
     });
 
@@ -362,6 +399,28 @@ describe('GeometryPanel', () => {
       await user.click(button('Rotate left'));
       expect(lastGeometry(mocks).rot90).toBe(3);
       expect(ratioOfCrop(lastGeometry(mocks).crop, scan, 3)).toBeCloseTo(1.5, 9);
+    });
+
+    it('refits the crop too when the reset turns the picture back a quarter', async () => {
+      const user = userEvent.setup();
+      const turned = (rot90: number) =>
+        makeRecipe('turned', { geometry: { ...geometryOf(whole), rot90 } });
+      const { props, mocks, rerender } = setup({
+        recipe: turned(1),
+        auto: turned(0),
+        ratio: locked('3:2'),
+      });
+      await user.click(button('Reset Turn and straighten to automatic'));
+      expect(lastGeometry(mocks).rot90).toBe(0);
+      expect(ratioOfCrop(lastCrop(mocks), scan, 0)).toBeCloseTo(1.5, 9);
+
+      // A half turn keeps the shape, and without a lock the crop is left alone.
+      rerender(<GeometrySections {...props} recipe={turned(2)} />);
+      await user.click(button('Reset Turn and straighten to automatic'));
+      expect(lastCrop(mocks)).toEqual({ x: 0, y: 0, w: 1, h: 1 });
+      rerender(<GeometrySections {...props} recipe={turned(1)} ratio={FREE_RATIO} />);
+      await user.click(button('Reset Turn and straighten to automatic'));
+      expect(lastCrop(mocks)).toEqual({ x: 0, y: 0, w: 1, h: 1 });
     });
 
     it('does not move the crop when the picture is turned with no lock', async () => {
@@ -440,9 +499,9 @@ describe('GeometryPanel', () => {
     it('has no accessibility violations, free, locked and custom', async () => {
       const { container, props, rerender } = setup({ recipe: whole });
       await expectNoA11yViolations(container);
-      rerender(<GeometryPanel {...props} recipe={whole} ratio={locked('16:9')} />);
+      rerender(<GeometrySections {...props} recipe={whole} ratio={locked('16:9')} />);
       await expectNoA11yViolations(container);
-      rerender(<GeometryPanel {...props} recipe={whole} ratio={locked('custom')} />);
+      rerender(<GeometrySections {...props} recipe={whole} ratio={locked('custom')} />);
       await expectNoA11yViolations(container);
     });
   });
@@ -452,7 +511,7 @@ describe('GeometryPanel', () => {
       ['a read-only library', { readOnly: true }],
       ['something being done', { working: true }],
     ])('disables every control for %s', (_name, over) => {
-      setup(over);
+      setup({ cropping: true, ...over });
       for (const b of screen.getAllByRole('button')) expect(b).toBeDisabled();
       for (const s of screen.getAllByRole('slider')) expect(s).toHaveAttribute('data-disabled');
     });
@@ -462,7 +521,7 @@ describe('GeometryPanel', () => {
     const { container, props, rerender } = setup();
     await expectNoA11yViolations(container);
     rerender(
-      <GeometryPanel
+      <GeometrySections
         {...props}
         cropping
         cropReady

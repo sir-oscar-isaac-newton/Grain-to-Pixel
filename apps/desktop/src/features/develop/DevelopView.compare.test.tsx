@@ -17,6 +17,7 @@ import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { resetThumbnails } from '../library/thumbnails';
 import { DevelopView } from './DevelopView';
 import { SAVE_DELAY_MS } from './use-develop';
+import { showTab } from './tab-test-support';
 
 vi.mock('../../shared/ipc', async () => (await import('../library/fake-ipc')).ipc);
 
@@ -536,6 +537,7 @@ describe('Develop: compare', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       expect(screen.getByText('Reference: Frame 3')).toBeInTheDocument();
 
+      showTab('film');
       await user.click(screen.getByRole('button', { name: 'Pick white point' }));
       await user.keyboard('{Escape}');
       expect(screen.getByText('Reference: Frame 3')).toBeInTheDocument();

@@ -1,4 +1,4 @@
-// The parts of a recipe the Base and Invert panel works with, read and changed without touching
+// The parts of a recipe the Develop view's sections work with, read and changed without touching
 // the rest. The generated recipe type allows missing fields and null numbers (a NaN travels as
 // null), so reading goes through these and always gives plain numbers.
 import { identityCurve, type CurveChannel, type CurvePoint, type CurveSet } from '@gtp/ui';
@@ -113,7 +113,7 @@ export function withSplitTone(recipe: Recipe, values: Partial<SplitToneSetting>)
 }
 
 /**
- * The paper grades of the Black and white panel, as the Tone panel's contrast (-100 to 100). Grade 2
+ * The paper grades of a black-and-white frame, as the Light section's contrast (-100 to 100). Grade 2
  * is normal paper: no change to the contrast.
  */
 export const PAPER_GRADES: Readonly<Record<0 | 1 | 2 | 3 | 4 | 5, number>> = {
@@ -125,7 +125,7 @@ export const PAPER_GRADES: Readonly<Record<0 | 1 | 2 | 3 | 4 | 5, number>> = {
   5: 75,
 };
 
-/** The toning presets of the Black and white panel: all five split toning values of each. */
+/** The toning presets of a black-and-white frame: all five split toning values of each. */
 export const TONING_PRESETS = {
   none: SPLIT_TONE_DEFAULT,
   sepia: {

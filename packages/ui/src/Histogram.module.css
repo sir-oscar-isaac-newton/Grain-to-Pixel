@@ -5,7 +5,8 @@
 .picture {
   display: block;
   width: 100%;
-  height: 96px;
+  /* A narrow column may ask for a lower graph. */
+  height: var(--histogram-height, 96px);
   background: var(--plot);
   border: 1px solid;
   border-color: var(--edge-dark) var(--edge-light) var(--edge-light) var(--edge-dark);

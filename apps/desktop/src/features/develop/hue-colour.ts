@@ -1,5 +1,5 @@
 /**
- * Screen colours for the hue and band sliders of the Colour panel. They are decoration and a guide
+ * Screen colours for the hue and band sliders of the colour controls. They are decoration and a guide
  * for the screen in sRGB, not a proof of what the pipeline makes of an image.
  */
 import type { ColourKey } from './recipe-parts';

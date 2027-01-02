@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -59,15 +60,16 @@ import {
   type RatioState,
 } from './crop-ratio';
 import styles from './develop.module.css';
+import { TabList, TabPanel } from './DevelopTabs';
 import { Filmstrip } from './Filmstrip';
 import { clipping as clippingShare, computeHistogram } from './histogram';
-import { BaseInvertPanel } from './panels/BaseInvertPanel';
-import { BlackWhitePanel } from './panels/BlackWhitePanel';
-import { ColourPanel } from './panels/ColourPanel';
+import { FilmBasePanel, LevelsPanel } from './panels/BaseInvertPanel';
+import { PaperGradePanel, ToningPanel } from './panels/BlackWhitePanel';
+import { ColourBalancePanel, MixerPanel, MonoPanel, SplitTonePanel } from './panels/ColourPanel';
+import { EffectsPanel, NoisePanel, SharpenPanel } from './panels/DetailPanel';
 import { DustPanel } from './panels/DustPanel';
-import { GeometryPanel } from './panels/GeometryPanel';
-import { DetailPanel } from './panels/DetailPanel';
-import { TonePanel } from './panels/TonePanel';
+import { CropPanel, TurnPanel } from './panels/GeometryPanel';
+import { CurvesPanel, LightPanel } from './panels/TonePanel';
 import { PickCursor } from './PickCursor';
 import type { ScreenNow } from './drag-size';
 import type { Fractions } from './picker';
@@ -89,6 +91,8 @@ import {
   isBlackAndWhite,
   type BaseSetting,
 } from './recipe-parts';
+import { changedTabs } from './tab-changes';
+import { useTabStore, type DevelopTab } from './tab-store';
 import { useCompare } from './use-compare';
 import { useDetail, type FullSize } from './use-detail';
 import { useDevelop, type PickView } from './use-develop';
@@ -193,6 +197,27 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
 
   const [pick, setPick] = useState<PickTarget | null>(null);
   const blackAndWhite = recipe ? isBlackAndWhite(recipe) : false;
+  const tab = useTabStore((s) => s.tab);
+  const setTab = useTabStore((s) => s.setTab);
+  // The tab's controls scroll. While a frame is loading there are none and the browser pulls the
+  // scroller to its top, so the place is kept here and put back with the recipe.
+  const loaded = recipe !== null;
+  const scroller = useRef<HTMLDivElement>(null);
+  const scrolled = useRef(0);
+  useLayoutEffect(() => {
+    if (loaded && scroller.current) scroller.current.scrollTop = scrolled.current;
+  }, [loaded]);
+  /** Opens another tab, at its top. Cropping and picking end: their controls are out of sight. */
+  const openTab = (next: DevelopTab) => {
+    if (next === tab) return;
+    setPick(null);
+    scrolled.current = 0;
+    if (scroller.current) scroller.current.scrollTop = 0;
+    setTab(next);
+  };
+  // The Colour tab's name is kept while the next frame is loading, so that it does not flicker.
+  const toning = useRef(false);
+  if (recipe) toning.current = blackAndWhite;
   // A black-and-white frame has no neutral to pick (the panel with the picker is not shown), so a
   // pick that was on when the frame became black and white is turned off.
   useEffect(() => {
@@ -839,6 +864,35 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
   const zoomText = isOneToOne(viewport.view.zoom, oneToOne)
     ? t('develop.oneToOneText')
     : percent(i18n.language, viewport.view.zoom);
+  // One line is kept for what the view is doing, with "Saved" after it, so that the controls do not
+  // move at each step of a slider. At full size "Rendering detail" stands for "Updating".
+  const stateLine =
+    stateText || (develop.busy && preview && !detail.rendering ? t('develop.updating') : '');
+
+  const tabLabels: Record<DevelopTab, string> = {
+    film: t('develop.tabs.film'),
+    crop: t('develop.tabs.crop'),
+    basic: t('develop.tabs.basic'),
+    colour: t(toning.current ? 'develop.tabs.toning' : 'develop.tabs.colour'),
+    detail: t('develop.tabs.detail'),
+  };
+  const changed = changedTabs({
+    recipe,
+    auto,
+    levelAuto,
+    hasIr: info?.has_ir ?? false,
+    dustFallback: info?.dust_fallback ?? null,
+  });
+  /** While the crop is edited on the whole scan the edit is not drawn. */
+  const cropChange = (next: Recipe, options: { dragging: boolean; merge?: boolean }) =>
+    setRecipe(next, pick === 'crop' ? { ...options, preview: false } : options);
+  const panelProps = recipe && {
+    recipe,
+    auto,
+    readOnly,
+    working,
+    onChange: setRecipe,
+  };
 
   return (
     <div className={styles.frameView}>
@@ -1056,153 +1110,181 @@ function OpenFrame({ frame }: { frame: DevelopFrame }) {
           )}
         </div>
         <aside className={styles.side} aria-label={t('develop.side')}>
-          <Histogram
-            data={bins}
-            channels={blackAndWhite ? 'luma' : 'rgb'}
-            label={t('develop.histogram.label')}
-            caption={
-              lost
-                ? t('develop.histogram.clipping', {
-                    black: percent(i18n.language, lost.black),
-                    white: percent(i18n.language, lost.white),
-                  })
-                : undefined
-            }
-          />
-          <div className={styles.statusArea}>
-            {/* Shown here, and read out by the effects above (`aria-live="off"`). */}
-            <p role="status" aria-live="off" className={styles.state}>
-              {stateText || (develop.busy && preview ? t('develop.updating') : '')}
-            </p>
-            {detail.rendering && (
-              <p role="status" aria-live="off" className={styles.state}>
-                {t('develop.detailRendering')}
-              </p>
-            )}
-            {detail.layer && <p className={styles.state}>{t('develop.detailNotice')}</p>}
-            {detail.error && (
-              <p role="alert" className={styles.state}>
-                {t('develop.detailFailed', { message: detail.error })}
-              </p>
-            )}
-            {develop.renderError && (
-              <p role="alert" className={styles.state}>
-                {t('develop.renderFailed', { message: develop.renderError })}
-              </p>
-            )}
-            {notice?.tone === 'info' && (
-              <p role="status" aria-live="off" className={styles.state}>
-                {notice.text}
-              </p>
-            )}
-            {notice?.tone === 'error' && (
-              <p role="alert" className={styles.state}>
-                {notice.text}
-              </p>
-            )}
-            {readOnly && <p className={styles.state}>{t('develop.readOnly')}</p>}
-            {develop.saveStatus === 'error' ? (
-              <p key="failed" role="alert" className={styles.state}>
-                {t('develop.save.failed', { message: develop.saveError })}
-              </p>
-            ) : (
-              <p key="state" role="status" aria-live="off" className={styles.state}>
-                {develop.saveStatus === 'saving'
-                  ? t('develop.save.saving')
-                  : develop.saveStatus === 'saved'
-                    ? t('develop.save.saved')
-                    : ''}
-              </p>
-            )}
+          <div className={styles.sideHead}>
+            <Histogram
+              data={bins}
+              channels={blackAndWhite ? 'luma' : 'rgb'}
+              label={t('develop.histogram.label')}
+              caption={
+                lost
+                  ? t('develop.histogram.clipping', {
+                      black: percent(i18n.language, lost.black),
+                      white: percent(i18n.language, lost.white),
+                    })
+                  : undefined
+              }
+            />
+            <div className={styles.statusArea}>
+              {/* Shown here, and read out by the effects above (`aria-live="off"`). */}
+              <div className={styles.statusLine}>
+                <p role="status" aria-live="off" className={styles.state}>
+                  {stateLine}
+                </p>
+                {detail.rendering && (
+                  <p role="status" aria-live="off" className={styles.state}>
+                    {t('develop.detailRendering')}
+                  </p>
+                )}
+                {detail.layer && !detail.rendering && !stateLine && (
+                  <p className={styles.state}>{t('develop.detailNotice')}</p>
+                )}
+                {develop.saveStatus !== 'error' && (
+                  <p key="state" role="status" aria-live="off" className={styles.state}>
+                    {develop.saveStatus === 'saving'
+                      ? t('develop.save.saving')
+                      : develop.saveStatus === 'saved'
+                        ? t('develop.save.saved')
+                        : ''}
+                  </p>
+                )}
+              </div>
+              {detail.error && (
+                <p role="alert" className={styles.state}>
+                  {t('develop.detailFailed', { message: detail.error })}
+                </p>
+              )}
+              {develop.renderError && (
+                <p role="alert" className={styles.state}>
+                  {t('develop.renderFailed', { message: develop.renderError })}
+                </p>
+              )}
+              {notice?.tone === 'info' && (
+                <p role="status" aria-live="off" className={styles.state}>
+                  {notice.text}
+                </p>
+              )}
+              {notice?.tone === 'error' && (
+                <p role="alert" className={styles.state}>
+                  {notice.text}
+                </p>
+              )}
+              {readOnly && <p className={styles.state}>{t('develop.readOnly')}</p>}
+              {develop.saveStatus === 'error' && (
+                <p key="failed" role="alert" className={styles.state}>
+                  {t('develop.save.failed', { message: develop.saveError })}
+                </p>
+              )}
+            </div>
+            <TabList selected={tab} labels={tabLabels} changed={changed} onSelect={openTab} />
           </div>
-          {recipe && (
-            <>
-              <GeometryPanel
-                recipe={recipe}
-                readOnly={readOnly}
-                working={working}
-                cropping={pick === 'crop'}
-                cropReady={develop.showingScan}
-                onCroppingChange={(on) => setPick(on ? 'crop' : null)}
-                escapeKey={escapeKey}
-                auto={auto}
-                onUseAsRollFrameSize={() => void makeRollFrameSize()}
-                detected={develop.detected}
-                onGuideChange={setGuide}
-                ratio={ratio}
-                onRatioChange={setRatio}
-                scan={scan}
-                onChange={(next, options) =>
-                  setRecipe(next, pick === 'crop' ? { ...options, preview: false } : options)
-                }
-              />
-              <BaseInvertPanel
-                escapeKey={escapeKey}
-                recipe={recipe}
-                auto={auto}
-                levelAuto={levelAuto}
-                rollBase={info?.roll_base ? triple(info.roll_base, 1) : null}
-                rollBaseConfidence={info?.roll_base_confidence ?? null}
-                readOnly={readOnly}
-                pick={pick === 'neutral' || pick === 'crop' ? null : pick}
-                pickReady={pick === 'base' ? develop.showingBase : develop.showingFrame}
-                working={working}
-                onPickChange={setPick}
-                onChange={(next, options) => setRecipe(next, options)}
-                onAutoLevels={() => void autoLevels()}
-                onUseRollBase={() => void followRollBase()}
-                onUseAsRollDefault={() => void makeRollDefault()}
-              />
-              {info?.has_ir && (
-                <DustPanel
-                  recipe={recipe}
-                  auto={auto}
-                  readOnly={readOnly}
-                  working={working}
-                  flagOn={dustFlag}
-                  fallback={info.dust_fallback}
-                  onChange={(next, options) => setRecipe(next, options)}
-                />
+          <div
+            ref={scroller}
+            className={styles.sideScroll}
+            onScroll={(event) => {
+              if (loaded) scrolled.current = event.currentTarget.scrollTop;
+            }}
+          >
+            <TabPanel tab="film" selected={tab}>
+              {panelProps && (
+                <>
+                  <FilmBasePanel
+                    escapeKey={escapeKey}
+                    recipe={panelProps.recipe}
+                    rollBase={info?.roll_base ? triple(info.roll_base, 1) : null}
+                    rollBaseConfidence={info?.roll_base_confidence ?? null}
+                    readOnly={readOnly}
+                    pick={pick === 'neutral' || pick === 'crop' ? null : pick}
+                    pickReady={pick === 'base' ? develop.showingBase : develop.showingFrame}
+                    working={working}
+                    onPickChange={setPick}
+                    onUseRollBase={() => void followRollBase()}
+                    onUseAsRollDefault={() => void makeRollDefault()}
+                  />
+                  <LevelsPanel
+                    {...panelProps}
+                    escapeKey={escapeKey}
+                    levelAuto={levelAuto}
+                    pick={pick === 'neutral' || pick === 'crop' ? null : pick}
+                    pickReady={pick === 'base' ? develop.showingBase : develop.showingFrame}
+                    onPickChange={setPick}
+                    onAutoLevels={() => void autoLevels()}
+                  />
+                  {info?.has_ir && (
+                    <DustPanel {...panelProps} flagOn={dustFlag} fallback={info.dust_fallback} />
+                  )}
+                </>
               )}
-              {blackAndWhite ? (
-                <BlackWhitePanel
-                  recipe={recipe}
-                  auto={auto}
-                  readOnly={readOnly}
-                  working={working}
-                  onChange={(next, options) => setRecipe(next, options)}
-                />
-              ) : (
-                <ColourPanel
-                  escapeKey={escapeKey}
-                  recipe={recipe}
-                  auto={auto}
-                  readOnly={readOnly}
-                  working={working}
-                  picking={pick === 'neutral'}
-                  pickReady={develop.showingFrame}
-                  onPickingChange={(on) => setPick(on ? 'neutral' : null)}
-                  onChange={(next, options) => setRecipe(next, options)}
-                />
+            </TabPanel>
+            <TabPanel tab="crop" selected={tab}>
+              {panelProps && (
+                <>
+                  <CropPanel
+                    {...panelProps}
+                    cropping={pick === 'crop'}
+                    cropReady={develop.showingScan}
+                    onCroppingChange={(on) => setPick(on ? 'crop' : null)}
+                    escapeKey={escapeKey}
+                    onUseAsRollFrameSize={() => void makeRollFrameSize()}
+                    detected={develop.detected}
+                    ratio={ratio}
+                    onRatioChange={setRatio}
+                    scan={scan}
+                    onChange={cropChange}
+                  />
+                  <TurnPanel
+                    {...panelProps}
+                    onGuideChange={setGuide}
+                    ratio={ratio}
+                    scan={scan}
+                    onChange={cropChange}
+                  />
+                </>
               )}
-              <TonePanel
-                recipe={recipe}
-                auto={auto}
-                readOnly={readOnly}
-                working={working}
-                onChange={(next, options) => setRecipe(next, options)}
-                onApplyStartingLook={() => void applyStartingLook()}
-              />
-              <DetailPanel
-                blackAndWhite={blackAndWhite}
-                recipe={recipe}
-                auto={auto}
-                readOnly={readOnly}
-                working={working}
-                onChange={(next, options) => setRecipe(next, options)}
-              />
-            </>
-          )}
+            </TabPanel>
+            <TabPanel tab="basic" selected={tab}>
+              {panelProps && (
+                <>
+                  <LightPanel {...panelProps} />
+                  {blackAndWhite ? (
+                    <PaperGradePanel {...panelProps} />
+                  ) : (
+                    <ColourBalancePanel
+                      {...panelProps}
+                      escapeKey={escapeKey}
+                      picking={pick === 'neutral'}
+                      pickReady={develop.showingFrame}
+                      onPickingChange={(on) => setPick(on ? 'neutral' : null)}
+                    />
+                  )}
+                  <CurvesPanel
+                    {...panelProps}
+                    onApplyStartingLook={() => void applyStartingLook()}
+                  />
+                </>
+              )}
+            </TabPanel>
+            <TabPanel tab="colour" selected={tab}>
+              {panelProps &&
+                (blackAndWhite ? (
+                  <ToningPanel {...panelProps} />
+                ) : (
+                  <>
+                    <MixerPanel {...panelProps} />
+                    <SplitTonePanel {...panelProps} />
+                    <MonoPanel {...panelProps} />
+                  </>
+                ))}
+            </TabPanel>
+            <TabPanel tab="detail" selected={tab}>
+              {panelProps && (
+                <>
+                  <NoisePanel {...panelProps} blackAndWhite={blackAndWhite} />
+                  <SharpenPanel {...panelProps} />
+                  <EffectsPanel {...panelProps} />
+                </>
+              )}
+            </TabPanel>
+          </div>
         </aside>
       </div>
 

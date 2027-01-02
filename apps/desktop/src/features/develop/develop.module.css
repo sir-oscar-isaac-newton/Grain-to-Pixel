@@ -221,31 +221,135 @@
   background: var(--mark-badge);
 }
 
+/*
+ * The side column: histogram, status and tabs stay in view, and only the open tab's controls
+ * scroll under them.
+ */
 .side {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
   min-width: 0;
+  min-height: 0;
   /* Room for the focus ring of what sits at the edge, which the scroller would cut off. */
+  padding: 4px;
+  overflow: hidden;
+  --histogram-height: 72px;
+}
+
+/* It keeps the room of the scrollbar too, so that it is as wide as the controls below. */
+.sideHead {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: -4px -4px 0;
+  padding: 4px 4px 0;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+.sideScroll {
+  flex: 1;
+  min-height: 0;
+  margin: -4px;
   padding: 4px;
   overflow: auto;
   /* Room for the scrollbar is always there, so the panel does not shift when it appears. */
   scrollbar-gutter: stable;
 }
 
-/* What the view has to say (updating, picked, saved...) in one place above the panel. It keeps
-   room for three lines, so the controls below do not move when a message comes and goes. */
+/* A low window (the app at 200 % zoom): the whole column scrolls together. */
+@media (max-height: 600px) {
+  .side {
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+
+  .sideHead,
+  .sideScroll {
+    flex: none;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    scrollbar-gutter: auto;
+  }
+}
+
+/* What the view has to say (updating, picked, saved...) in one place above the tabs. */
 .statusArea {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-height: 4.2em;
+}
+
+/* One line is always kept, so the controls below do not move when "Saved" comes and goes. */
+.statusLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-height: 1.1rem;
+}
+
+.statusLine > p:not(:empty) {
+  margin-right: var(--space-2);
 }
 
 .state {
   margin: 0;
   color: var(--text-muted);
   font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+/* Tabs: raised boxes on a line; the open one is taller and joined to what is below it. */
+.tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  margin: 4px 0 8px;
+  border-bottom: 1px solid var(--edge-light);
+}
+
+.tab {
+  position: relative;
+  flex: 1 0 auto;
+  padding: 2px 4px;
+  border-bottom: 0;
+}
+
+.tab[aria-selected='true'] {
+  margin-bottom: -1px;
+  padding-block: 4px 5px;
+  background: var(--surface);
+  box-shadow:
+    inset 1px 1px 0 var(--edge-light),
+    inset -1px 0 0 var(--edge-dark);
+}
+
+.tab:focus-visible {
+  z-index: 1;
+}
+
+/* A border, not a background: contrast themes keep it, in the colour of the text. */
+.tabDot {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border: 3px solid;
+  border-radius: 50%;
+}
+
+.tabPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* Room for the first heading, which sits on the top edge of its box. */
+  padding-top: 10px;
+}
+
+/* The class above would show a closed tab's controls despite the attribute. */
+.tabPanel[hidden] {
+  display: none;
 }
 
 /* Filmstrip */
@@ -325,56 +429,30 @@
   font-size: 0.75rem;
 }
 
-/* Panels in the side column */
-.panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-/* A group box: a frame with the heading sitting on its top edge. */
+/* A group box of the side column: a frame with the heading and its reset on the top edge. */
 .panelSection {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  margin-top: var(--space-2);
   padding: 0 var(--space-2) var(--space-2);
   border: 1px solid var(--border);
   box-shadow: var(--etched);
 }
 
-.panelSection > .panelTitle {
-  align-self: flex-start;
-  margin-top: calc(-0.6em - 1px);
-  padding: 0 var(--space-1);
-  background: var(--surface);
-}
-
-/* The head with its reset button is centred on the edge too. */
+/* The head is centred on the edge. */
 .panelSection > .panelHead {
-  margin-top: -12px;
+  margin-top: -11px;
 }
 
 .panelHead > .panelTitle {
-  padding: 0 var(--space-1);
+  padding: 0 2px;
   background: var(--surface);
-}
-
-/* A section that is only the panel's head has nothing to frame. */
-.panelSection:has(> .panelHead:only-child) {
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.panelSection > .panelHead:only-child {
-  margin-top: 0;
 }
 
 .panelTitle {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
 }
 
 .panelText,
@@ -401,7 +479,7 @@
 .sliders {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 2px;
 }
 
 .check {
@@ -639,9 +717,26 @@
   font-size: 0.85rem;
 }
 
+/*
+ * One row, also for the longest: a heading and two buttons in the 260 px column. The row reaches
+ * into the box's padding and its buttons are narrow for that. With a wider font it wraps.
+ */
 .panelHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  margin-inline: calc(-1 * var(--space-1));
+  white-space: nowrap;
+}
+
+.panelActions {
+  display: flex;
+  gap: var(--space-1);
+  background: var(--surface);
+}
+
+.panelActions button {
+  padding-inline: 5px;
 }

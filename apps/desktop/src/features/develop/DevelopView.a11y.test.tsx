@@ -12,6 +12,7 @@ import { resetThumbnails } from '../library/thumbnails';
 import { CROP_MARGIN, DevelopView, SAVED_QUIET_MS } from './DevelopView';
 import { PICK_BIG_STEP, PICK_STEP } from './PickCursor';
 import { CLICK_FRACTION } from './picker';
+import { showTab } from './tab-test-support';
 import { SAVE_DELAY_MS } from './use-develop';
 
 vi.mock('../../shared/ipc', async () => (await import('../library/fake-ipc')).ipc);
@@ -93,6 +94,8 @@ describe('Develop view accessibility (Q-04)', () => {
 
     async function pick(name: string) {
       const user = await openFrame();
+      // The neutral picker is on the Basic tab, the others on Film.
+      showTab(name === 'Pick grey' ? 'basic' : 'film');
       button(name).focus();
       await user.keyboard('{Enter}');
       await waitFor(() => expect(cursor()).toHaveFocus());
@@ -100,7 +103,7 @@ describe('Develop view accessibility (Q-04)', () => {
     }
 
     it('moves a marker with the arrows, in larger steps with Shift', async () => {
-      const user = await pick('Pick neutral grey');
+      const user = await pick('Pick grey');
       expect(marker()).toHaveStyle({ left: '50%', top: '50%' });
       await user.keyboard('{ArrowRight}{Shift>}{ArrowDown}{/Shift}');
       expect(marker()).toHaveStyle({
@@ -112,7 +115,7 @@ describe('Develop view accessibility (Q-04)', () => {
 
     it.each([
       ['Pick film base', () => ipc.developSampleBase, 1],
-      ['Pick neutral grey', () => ipc.developSampleNeutral, 2],
+      ['Pick grey', () => ipc.developSampleNeutral, 2],
       ['Pick white point', () => ipc.developSampleLevels, 2],
       ['Pick black point', () => ipc.developSampleLevels, 2],
     ] as const)('%s: Enter samples at the marker, then focus returns', async (name, call, at) => {
@@ -127,16 +130,17 @@ describe('Develop view accessibility (Q-04)', () => {
     });
 
     it('is cancelled with Escape, without leaving the view', async () => {
-      const user = await pick('Pick neutral grey');
+      const user = await pick('Pick grey');
       await user.keyboard('{Escape}');
-      expect(button('Pick neutral grey')).toHaveAttribute('aria-pressed', 'false');
-      await waitFor(() => expect(button('Pick neutral grey')).toHaveFocus());
+      expect(button('Pick grey')).toHaveAttribute('aria-pressed', 'false');
+      await waitFor(() => expect(button('Pick grey')).toHaveFocus());
       expect(useUiStore.getState().view).toBe('develop');
       expect(ipc.developSampleNeutral).not.toHaveBeenCalled();
     });
 
     it('moves to the new marker when another picker is turned on, and back to that one', async () => {
       const user = await openFrame();
+      showTab('film');
       button('Pick white point').focus();
       await user.keyboard('{Enter}');
       button('Pick black point').focus();
@@ -155,6 +159,7 @@ describe('Develop view accessibility (Q-04)', () => {
         </StrictMode>,
       );
       await waitFor(() => expect(picture()).toHaveAccessibleName(/^Frame 1/));
+      showTab('film');
       button('Pick white point').focus();
       await user.keyboard('{Enter}');
       await act(async () => {});
@@ -163,7 +168,7 @@ describe('Develop view accessibility (Q-04)', () => {
 
     it('names the key that cancels as it is bound', async () => {
       state.keys = { 'develop.backToLibrary': 'k' };
-      await pick('Pick neutral grey');
+      await pick('Pick grey');
       expect(
         await screen.findByText(/grey, or drag a box over it\. K cancels/),
       ).toBeInTheDocument();
@@ -191,7 +196,7 @@ describe('Develop view accessibility (Q-04)', () => {
       state.frameTags[F1] = ['harbour'];
       const user = await openFrame();
       await waitFor(() => expect(picture()).toHaveAccessibleName('Frame 1, tags: harbour'));
-      await user.click(button('Pick neutral grey'));
+      await user.click(button('Pick grey'));
       await waitFor(() =>
         expect(picture()).toHaveAccessibleName(
           'Frame 1, tags: harbour: the picture, for picking on it',
@@ -263,6 +268,7 @@ describe('Develop view accessibility (Q-04)', () => {
 
   it('keeps room around the picture while cropping, for the handles and ring at its edges', async () => {
     const user = await openFrame();
+    showTab('crop');
     const size = () => ({
       width: Number.parseFloat(picture()?.style.width ?? ''),
       height: Number.parseFloat(picture()?.style.height ?? ''),
@@ -288,6 +294,7 @@ describe('Develop view accessibility (Q-04)', () => {
     expect(squares).toHaveLength(2);
     for (const square of squares) expect(square).toHaveAttribute('data-keep-colours');
     await user.click(button('Clipping'));
+    showTab('crop');
     screen.getByRole('slider', { name: 'Straighten' }).focus();
     await waitFor(() =>
       expect(document.querySelector('[class*="guide"]')).toHaveAttribute('data-keep-colours'),

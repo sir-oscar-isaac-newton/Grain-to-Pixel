@@ -4,9 +4,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { expectNoA11yViolations } from '../../../test-support';
 import { makeRecipe } from '../../library/fake-ipc';
 import { noiseOf, sharpenOf } from '../recipe-parts';
-import { DetailPanel } from './DetailPanel';
+import { NoisePanel, SharpenPanel } from './DetailPanel';
 
-type Props = Parameters<typeof DetailPanel>[0];
+type Props = Parameters<typeof NoisePanel>[0];
+
+/** The two sections that change the detail of the picture (Effects is tested with the tone). */
+function DetailSections(props: Props) {
+  return (
+    <>
+      <NoisePanel {...props} />
+      <SharpenPanel {...props} />
+    </>
+  );
+}
 
 const sharp = makeRecipe('x', {
   output: { space: 'srgb', sharpen: { amount: 60, radius_px: 1.5 } },
@@ -21,7 +31,7 @@ function setup(over: Partial<Props> = {}) {
     ...mocks,
     ...over,
   };
-  return { props, mocks, ...render(<DetailPanel {...props} />) };
+  return { props, mocks, ...render(<DetailSections {...props} />) };
 }
 
 const slider = (name: string) => screen.getByRole('slider', { name });
@@ -36,10 +46,9 @@ const noisy = makeRecipe('x', {
   output: { space: 'srgb', sharpen: { amount: 60, radius_px: 1.5 } },
 });
 
-describe('DetailPanel', () => {
-  it('is called Detail and has a section for the noise reduction and one for the sharpening', () => {
+describe('the Noise reduction and Output sharpening sections', () => {
+  it('have a section for the noise reduction and one for the sharpening', () => {
     setup();
-    expect(screen.getByRole('heading', { name: 'Detail' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Noise reduction' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Output sharpening' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Noise reduction' })).toBeInTheDocument();
@@ -62,8 +71,7 @@ describe('DetailPanel', () => {
 
   it('says that fine grain only shows in the exported file', () => {
     setup();
-    const note = screen.getByText(/Fine grain only shows in the exported file/);
-    expect(note).toHaveTextContent('the preview is smaller');
+    const note = screen.getByText('Fine grain only shows in the export.');
     const group = screen.getByRole('group', { name: 'Noise reduction' });
     expect(group).toHaveAccessibleDescription(note.textContent ?? '');
   });
@@ -105,10 +113,9 @@ describe('DetailPanel', () => {
     expect(slider('Radius')).toHaveAttribute('aria-valuetext', '1.0 px');
   });
 
-  it('says the preview is not sharpened and what the radius is measured in', () => {
+  it('says the preview is not sharpened', () => {
     setup();
-    const note = screen.getByText(/Applied when you export, not in the preview/);
-    expect(note).toHaveTextContent('pixels of the exported image');
+    const note = screen.getByText('Applied at export, not in the preview.');
     const group = screen.getByRole('group', { name: 'Output sharpening' });
     expect(group).toHaveAccessibleDescription(note.textContent ?? '');
   });
@@ -157,24 +164,29 @@ describe('DetailPanel', () => {
     expect(next.geometry).toBeDefined();
   });
 
-  it('has one reset, the header one, which puts the noise reduction and the sharpening back', async () => {
+  it('has a reset per section, each putting back its own settings only', async () => {
     const user = userEvent.setup();
     const auto = makeRecipe('auto', {
       noise: { luminance: 5, color: 10 },
       output: { space: 'srgb', sharpen: { amount: 25, radius_px: 0.8 } },
     });
     const { mocks } = setup({ recipe: noisy, auto });
-    expect(screen.getAllByRole('button', { name: /^Reset/ })).toHaveLength(1);
-    await user.click(screen.getByRole('button', { name: 'Reset Detail to automatic' }));
+    expect(screen.getAllByRole('button', { name: /^Reset/ })).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Reset Noise reduction to automatic' }));
     expect(lastNoise(mocks)).toEqual({ luminance: 5, color: 10 });
+    expect(lastSharpen(mocks)).toEqual({ amount: 60, radius_px: 1.5 });
+    expect(lastCall(mocks)?.[1]).toEqual({ dragging: false });
+    await user.click(screen.getByRole('button', { name: 'Reset Output sharpening to automatic' }));
+    expect(lastNoise(mocks)).toEqual({ luminance: 40, color: 70 });
     expect(lastSharpen(mocks)).toEqual({ amount: 25, radius_px: 0.8 });
-    expect(mocks.onChange.mock.calls[0]?.[1]).toEqual({ dragging: false });
+    // Sharpening is not drawn in the preview, so none is asked for, as for its sliders.
+    expect(lastCall(mocks)?.[1]).toEqual({ dragging: false, preview: false });
   });
 
   it('puts the noise reduction to zero when the automatic recipe has none', async () => {
     const user = userEvent.setup();
     const { mocks } = setup({ recipe: noisy, auto: makeRecipe('auto') });
-    await user.click(screen.getByRole('button', { name: 'Reset Detail to automatic' }));
+    await user.click(screen.getByRole('button', { name: 'Reset Noise reduction to automatic' }));
     expect(lastNoise(mocks)).toEqual({ luminance: 0, color: 0 });
   });
 
@@ -205,7 +217,9 @@ describe('DetailPanel', () => {
       ['something being done', { working: true }],
     ])('disables every control for %s', (_name, over) => {
       setup(over);
-      expect(screen.getByRole('button', { name: 'Reset Detail to automatic' })).toBeDisabled();
+      for (const name of ['Noise reduction', 'Output sharpening']) {
+        expect(screen.getByRole('button', { name: `Reset ${name} to automatic` })).toBeDisabled();
+      }
       for (const s of screen.getAllByRole('slider')) expect(s).toHaveAttribute('data-disabled');
     });
   });

@@ -1497,7 +1497,7 @@ type: chore
 size: S
 estimate: 0.5d
 legacy: GTP-096
-deps: T-06, D-05, Q-04, Q-05, Q-06, P-50, P-51, P-52, U-41, U-42, U-43
+deps: T-06, D-05, Q-04, Q-05, Q-06, P-50, P-51, P-52, U-41, U-42, U-43, U-44, U-45
 needs: human
 adr: no
 spec: specification sections 15 and 16
@@ -4123,3 +4123,58 @@ ROUTES: none.
 MIGRATIONS: none.
 TESTS: as in ac.
 NOTES: approved by the owner on 2027-01-01. The slider fix changes packages/ui, so the plan asks for approval of that change. The reference kept in Slider.tsx is there because a key press reports its release before its move. Prefer a layout in which the grid does not move on a first click.
+
+## U-44
+title: Put the editing controls in five tabs
+milestone: M7
+type: feature
+size: M
+estimate: 1d
+deps:
+adr: no
+spec: specification section 7 (UI)
+desc: The side panel of Develop is one long column of 47 sliders, and exposure comes after split toning. Group the controls in five tabs that follow the work: Film, Crop, Basic, Colour and Detail.
+ac:
+- The tabs hold: Film (film base, levels, dust removal), Crop (crop, turn and straighten), Basic (Light: exposure, contrast, highlights, shadows, whites, blacks; then Colour balance: the neutral picker, temperature, tint, the three colour axes, saturation, vibrance; then Curves), Colour (colour mixer, split toning, black and white) and Detail (noise reduction, output sharpening, and Effects: dehaze and vignette)
+- Develop opens on Basic, and the chosen tab stays when another frame is opened
+- On a black-and-white frame Basic has the paper grade in place of Colour balance, and the Colour tab is called Toning and holds the toning and the split toning
+- The histogram and the status messages stay in view above the tabs while the controls scroll, except in a very low window, where they scroll along
+- A dot marks a tab with settings that differ from the automatic recipe; it is announced to assistive technology too
+- Every section has its own Reset, which puts back only that section
+- The four crop side sliders show only while the crop is edited; changing the tab ends the crop editing and any picking
+- Slider rows are closer together with sliders as long as before, and long explanations are one short line; on a 1920 x 1080 screen all sliders of Basic above Curves fit without scrolling
+- The tabs work by keyboard (arrow keys, Home, End) and with assistive technology, and every shortcut works from every tab
+- Recipes, presets, the groups of Apply settings and the pictures do not change
+- Tests: the place of every control, the black-and-white frame, the dots, each Reset, the end of editing and picking on a change of tab, keyboard and axe on each tab; the layout is checked in the real window
+tech:
+FILES: apps/desktop/src/features/develop (DevelopView.tsx, panels/, recipe-reset.ts, develop.module.css), packages/ui (the spacing of Slider, a tab list if it is shared), en.json, docs/specification.md, docs/user-guide.md, docs/research/a11y.md.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: asked for and approved by the owner on 2027-01-01 after mock-ups (five tabs, not one folding list). It comes before the release, so that the manual screen-reader checks of Q-04 test the final controls. The plan asks for approval of the changes to packages/ui. A dropped control or a new dependency is not part of it. The colours of the sliders are U-45.
+
+## U-45
+title: Show on each slider what it changes
+milestone: M7
+type: feature
+size: S
+estimate: 0.5d
+deps: U-44
+adr: no
+spec: specification section 7 (UI)
+desc: The colour axes, the mixer's Hue and the split toning hues show on their track where they lead. Give the other editing sliders such a track where a colour or a tone explains them.
+ac:
+- Exposure and vignette run from dark to light; highlights, shadows, whites and blacks from darker to lighter within their own part of the tonal range
+- Temperature runs from blue to amber, tint from green to magenta, saturation from grey to vivid, vibrance from muted to vivid, and daylight correction from grey to amber
+- The black and white points run from the channel's colour to its opposite, because a higher point takes that colour away
+- The mixer's Saturation runs from grey to the band's colour and its Lightness from dark to light; the split toning strengths from grey to the chosen hue, and the balance from the shadows' hue to the highlights'
+- The channel mix of a black-and-white conversion runs from dark to light in the channel's colour
+- Plain tracks stay for contrast, dehaze, vignette midpoint, straighten, the crop sides, dust removal, noise reduction and output sharpening
+- A test compares the direction of each track with what the slider does to a picture
+- Every track and thumb stays visible in the three styles and in Windows contrast themes; the colours are decoration, and names and values stay as they are
+tech:
+FILES: apps/desktop/src/features/develop/hue-colour.ts and panels/, packages/ui/src/Slider.module.css (an edge around a coloured track), docs/specification.md.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: asked for and approved by the owner on 2027-01-01 after a mock-up. The colours are a guide for the screen, not a proof of the result. The plan asks for approval of the change to packages/ui. Out of scope: the light sliders of the guided capture.

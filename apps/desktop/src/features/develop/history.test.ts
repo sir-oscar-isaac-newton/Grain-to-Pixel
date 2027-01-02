@@ -74,6 +74,18 @@ describe('EditHistory', () => {
     expect(h.canUndo).toBe(false);
   });
 
+  it('does not take a difference in the last digit for a change, so redo is kept', () => {
+    const h = new EditHistory<{ w: number }>();
+    h.record({ w: 0.8 }, { w: 0.6 }, false);
+    expect(h.undo({ w: 0.6 })).toEqual({ w: 0.8 });
+    // A crop side dragged from 10 % to 20 % and back.
+    h.record({ w: 0.8 }, { w: 0.9 - 0.2 }, true);
+    expect(h.record({ w: 0.9 - 0.2 }, { w: 0.7999999999999999 }, false)).toBe(false);
+    expect(h.canUndo).toBe(false);
+    expect(h.canRedo).toBe(true);
+    expect(h.record({ w: 0.8 }, { w: 0.8001 }, false)).toBe(true);
+  });
+
   it('keeps at least 50 steps and drops the oldest beyond the limit', () => {
     expect(HISTORY_LIMIT).toBeGreaterThanOrEqual(50);
     const h = new EditHistory<number>();

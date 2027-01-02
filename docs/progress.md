@@ -1496,6 +1496,15 @@
       "number": 482,
       "title": "Keep memory down after scrolling a large library",
       "branch": "docs/issue-482-memory-limit",
+      "status": "completed",
+      "pr": 489,
+      "commit": "3be6003"
+    },
+    {
+      "id": "U-43",
+      "number": 483,
+      "title": "Fix double-click in the Library and slider values that stick",
+      "branch": "fix/issue-483-double-click-slider",
       "status": "in_progress",
       "pr": null,
       "commit": null

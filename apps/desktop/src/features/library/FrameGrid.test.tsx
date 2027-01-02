@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectNoA11yViolations, mockLayout } from '../../test-support';
@@ -61,6 +61,62 @@ describe('FrameGrid', () => {
     await user.keyboard('{ArrowRight}{Enter}');
     expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ id: frameId(4) }), 3);
     expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the frame the first click of a double-click hit (U-43)', async () => {
+    const onOpen = vi.fn();
+    render(
+      <FrameGrid
+        fetchPage={fetchPage}
+        queryKey="all"
+        showRoll={false}
+        emptyText="Nothing here"
+        onOpen={onOpen}
+      />,
+    );
+    await screen.findAllByRole('gridcell');
+
+    // The grid moved between the clicks: the second one lands on the frame above.
+    // `detail` counts the clicks of a series, as a browser does.
+    fireEvent.click(cells()[5] as HTMLElement, { detail: 1 });
+    fireEvent.click(cells()[1] as HTMLElement, { detail: 2 });
+    fireEvent.doubleClick(cells()[1] as HTMLElement, { detail: 2 });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ id: frameId(6) }), 5);
+    expect(selectedIds()).toEqual([frameId(6)]);
+
+    // A series that starts beside the frames forgets the last one.
+    fireEvent.click(screen.getByRole('grid'), { detail: 1 });
+    fireEvent.click(cells()[2] as HTMLElement, { detail: 2 });
+    fireEvent.doubleClick(cells()[2] as HTMLElement, { detail: 2 });
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ id: frameId(3) }), 2);
+    expect(selectedIds()).toEqual([frameId(3)]);
+  });
+
+  it.each([
+    ['a click outside the grid', () => fireEvent.click(document.body, { detail: 1 })],
+    ['a key press', () => fireEvent.keyDown(screen.getByRole('grid'), { key: 'x' })],
+    ['a scroll', () => fireEvent.wheel(screen.getByRole('grid'))],
+    ['a change of window', () => fireEvent.blur(window)],
+  ])('takes the frame under the pointer after %s between two clicks', async (_, between) => {
+    const onOpen = vi.fn();
+    render(
+      <FrameGrid
+        fetchPage={fetchPage}
+        queryKey="all"
+        showRoll={false}
+        emptyText="Nothing here"
+        onOpen={onOpen}
+      />,
+    );
+    await screen.findAllByRole('gridcell');
+
+    fireEvent.click(cells()[1] as HTMLElement, { detail: 1 });
+    between();
+    fireEvent.click(cells()[4] as HTMLElement, { detail: 2 });
+    fireEvent.doubleClick(cells()[4] as HTMLElement, { detail: 2 });
+    expect(selectedIds()).toEqual([frameId(5)]);
+    expect(onOpen.mock.calls).toEqual([[expect.objectContaining({ id: frameId(5) }), 4]]);
   });
 
   it('does nothing on Enter or a double-click when it was not told what to open', async () => {

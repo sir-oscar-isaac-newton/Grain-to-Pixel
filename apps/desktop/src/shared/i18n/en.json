@@ -108,6 +108,9 @@
       "removeTag": "Stop matching {{name}}",
       "noSuchTag": "There is no tag called “{{name}}” in this library."
     },
+    "selectionBar": {
+      "hint": "Select a frame to see its tags and note."
+    },
     "selectionTags": {
       "title_one": "Tags for {{count}} selected frame",
       "title_other": "Tags for {{count}} selected frames",

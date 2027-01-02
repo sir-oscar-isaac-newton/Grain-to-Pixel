@@ -2198,12 +2198,7 @@ describe('DevelopView', () => {
       });
     });
 
-    it('can be looked at but not used in a library from a newer version', async () => {
-      openLibrary({ read_only: true });
-      open(1);
-      render(<DevelopView />);
-      await canvas();
-      expect(await screen.findByText(/This library cannot be changed/)).toBeInTheDocument();
+    describe('in a library from a newer version', () => {
       const off = (name: string, role = 'button') =>
         expect(screen.getByRole(role, { name })).toBeDisabled();
       const checks: Array<[Parameters<typeof showTab>[0], () => void]> = [
@@ -2232,8 +2227,15 @@ describe('DevelopView', () => {
         ['colour', () => off('Black and white', 'checkbox')],
         ['detail', () => undefined],
       ];
-      for (const [tab, check] of checks) {
+
+      // One test per tab: together they take too long for one test on a slow machine.
+      it.each(checks)('can be looked at but not used on the %s tab', async (tab, check) => {
         showTab(tab);
+        openLibrary({ read_only: true });
+        open(1);
+        render(<DevelopView />);
+        await canvas();
+        expect(await screen.findByText(/This library cannot be changed/)).toBeInTheDocument();
         for (const slider of screen.getAllByRole('slider')) {
           // A slider of the panels, or a point of a curve.
           const disabled =
@@ -2242,7 +2244,7 @@ describe('DevelopView', () => {
         }
         check();
         await expectNoA11yViolations(document.body);
-      }
+      });
     });
   });
 

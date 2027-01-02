@@ -1497,7 +1497,7 @@ type: chore
 size: S
 estimate: 0.5d
 legacy: GTP-096
-deps: T-06, D-05, Q-04, Q-05, Q-06, P-50, P-51, P-52, U-41, U-42, U-43, U-44, U-45
+deps: T-06, D-05, Q-04, Q-05, Q-06, P-50, P-51, P-52, U-41, U-42, U-43, U-44, U-45, U-46, U-47
 needs: human
 adr: no
 spec: specification sections 15 and 16
@@ -4178,3 +4178,59 @@ ROUTES: none.
 MIGRATIONS: none.
 TESTS: as in ac.
 NOTES: asked for and approved by the owner on 2027-01-01 after a mock-up. The colours are a guide for the screen, not a proof of the result. The plan asks for approval of the change to packages/ui. Out of scope: the light sliders of the guided capture.
+
+## U-46
+title: Fix the faults of the Library page
+milestone: M7
+type: feature
+size: M
+estimate: 1d
+deps:
+adr: no
+spec: specification section 7 (UI)
+desc: A review of the Library page in the real window found faults that mislead or put frames at risk. The worst: a frame picked in the Unflagged view goes out of sight but stays selected, so Delete then offers to delete it.
+ac:
+- A frame that leaves the view after a pick, reject or clear leaves the selection too; when it was the only one selected, the frame that takes its place is selected, so that choosing can go on
+- Delete, Export, Apply and the flag keys never act on a frame that the current view does not hold
+- Coming back from Develop shows and focuses the frame that was open last
+- When the flag filter or Needs export hides every frame, the text says so and does not suggest an import; Clear search undoes these two filters as well, and the number of frames found is shown for them
+- A date filter applies only once it is a whole year, month or day; until then the frames stay and the field says what is missing after it is left; the example dates stand in the hint, not in the fields
+- The roll name under a picture is readable in All frames and in search results, also at a larger text size
+- Apply settings starts with the selected frame that was clicked last as the one to copy from, not with the first of the selection
+- A click on the empty part of the grid clears the selection
+- Tests: each fault, failing without its fix; the hidden selection, the return from Develop and the roll names are checked in the real window too
+tech:
+FILES: apps/desktop/src/features/library (LibraryView.tsx, FrameGrid.tsx, SearchBar.tsx, library-store.ts, grid-navigation.ts, search-query.ts, ApplySettingsDialog.tsx), en.json, docs/specification.md, docs/user-guide.md.
+ROUTES: none.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: asked for and approved by the owner on 2027-01-02. Before the release. The new layout is U-47.
+
+## U-47
+title: Give the Library page a clearer layout
+milestone: M7
+type: feature
+size: M
+estimate: 1d
+deps: U-46
+adr: no
+spec: specification sections 6 and 7
+desc: The buttons of the Library page stand in one row whatever they act on, flags can only be set with keys nobody is told about, and the roll's buttons lie under the whole list of rolls. Group the controls by what they act on, and show the frames like a contact sheet.
+ac:
+- One box under the grid, always of one height, holds what acts on the selected frames: Pick, Reject and Clear with their keys, Open, Apply settings, Apply preset, Export, the tags and the note; Delete stands apart with a red edge, and Select rejected beside it
+- Above the grid stand the name of the roll and its number of frames, then the filters All, Picked, Rejected and Unflagged as buttons with their counts, Needs export, the search, Filters and Clear all
+- A search within one roll that finds nothing offers to search all rolls
+- The list of rolls scrolls on its own and shows the number of frames of each roll; a box "This roll" below it stays in view with the film type, film base and flat field and the buttons Edit, Import TIFF files, Flat field (which opens its two to four actions) and Delete roll
+- The pictures have the neutral grey surround in every style, with the frame number, the flag and the export state below them; a selected frame is clearly told apart from a picked one and from the focused one
+- The thumbnails come in three sizes, and the choice is kept after a restart
+- A status bar at the bottom shows the library name, the free space and the running job with its progress; the details of the jobs open from it, and neither a job nor a message moves the grid
+- The opened filters lie over the grid and do not push it down; at 960 x 600 at least one full row of medium thumbnails stays in view
+- Every control of today is still there and works by keyboard and with assistive technology; picking and rejecting is announced
+- Scrolling 5,000 frames keeps its limit at each size
+- Tests: the place and the work of every control, the counts after a flag, an import and a delete, keyboard and axe; the three styles, a contrast theme and the smallest window are checked in the real window
+tech:
+FILES: apps/desktop/src/features/library, apps/desktop/src/App.tsx (status bar), crates/gtp-catalog and crates/gtp-app (the number of frames per roll), packages/ipc-types, en.json, docs/specification.md, docs/user-guide.md, docs/research/a11y.md.
+ROUTES: roll_list also gives the number of frames of each roll; settings.json keeps the thumbnail size.
+MIGRATIONS: none.
+TESTS: as in ac.
+NOTES: asked for and approved by the owner on 2027-01-02 after a mock-up, with the frame count of each roll and the remembered thumbnail size. Before the release, so that the manual checks of Q-04 test the final page. No new dependency. The plan asks for approval of the changed command, the setting and any change to packages/ui. Out of scope: a right-click menu, and picking in Develop.

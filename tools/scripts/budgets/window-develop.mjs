@@ -247,6 +247,12 @@ export async function enterOneToOne(cdp) {
   return timed(cdp, () => cdp.click(button), detail('click'));
 }
 
+/** One step of the Exposure slider at 1:1; times to the changed region on screen. */
+export async function stepAtOneToOne(cdp) {
+  await cdp.run(locate, { slider: SLIDER, focus: true });
+  return timed(cdp, () => arrowRight(cdp), detail('keydown'), 60_000);
+}
+
 /**
  * From the Library: into the frame, into 1:1, two changes there and some pans. Each visit needs a
  * new app process, so that the full-size picture is not there yet.

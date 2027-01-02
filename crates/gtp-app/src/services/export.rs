@@ -2,7 +2,8 @@
 //! scaled down to a chosen long edge, before the output sharpening) as 16-bit TIFF or JPEG files
 //! with the ICC profile of the chosen colour space embedded.
 //!
-//! One job exports the frames one after the other, so memory holds a single full-size image. Per
+//! One job exports the frames one after the other, and jobs and the 1:1 view take turns frame by
+//! frame (`full_size_turn`, P-52), so memory holds a single full-size image. Per
 //! frame: decode the original (and its infrared plane, for dust removal), render it with the saved recipe (the automatic one when the frame
 //! was never edited, as for thumbnails), convert and write through a temporary file and a rename,
 //! and log the file in `export_log`. A frame that cannot be exported is reported in the result and
@@ -30,12 +31,12 @@ use gtp_io::{encode_jpeg, encode_jpeg_grey, encode_tiff16, encode_tiff16_grey, J
 use crate::jobs::JobCtx;
 use crate::paths::{canonical_dir, display_path};
 use crate::pipeline::{
-    analyze_for_film, build_proxy, render, render_from_color, resize_to_long_edge, PipelineInput,
-    RenderTarget, PROXY_EDGE,
+    analyze_for_film, build_proxy, render_from_color, render_up_to_noise, resize_to_long_edge,
+    PipelineInput, RenderTarget, PROXY_EDGE,
 };
 use crate::services::counters;
 use crate::services::develop::{
-    applied_light, check_ir, read_ir_plane, read_scan, skip_unusable_ir, together,
+    applied_light, check_ir, read_ir_plane, read_scan, skip_unusable_ir, together, DevelopService,
 };
 use crate::services::dust;
 use crate::services::export_metadata;
@@ -402,21 +403,21 @@ pub(crate) fn read_full_with(
 
 /// The picture an export writes, before it is encoded: `input` rendered at full size with `recipe`,
 /// scaled down (never up) to `long_edge` when given, and then sharpened for output. The input is
-/// consumed so the full-size scan is freed before the resize. The detail view calls this with no
-/// `long_edge`, so what it shows is what a full-size export writes.
+/// consumed: a scan and plane nothing else holds are rendered in place and freed when no longer
+/// needed (see [`render_up_to_noise`]). The detail view does the same with no `long_edge` (with a
+/// copy kept between its two halves), so what it shows is what a full-size export writes.
 pub(crate) fn render_full(
     input: PipelineInput,
     recipe: &Recipe,
     long_edge: Option<u32>,
 ) -> Result<ImageF32, AppError> {
-    let image = render(&input, recipe, RenderTarget::Full)?;
-    drop(input);
-    finish_full(image, recipe, long_edge)
+    let after_noise = render_up_to_noise(input, recipe, RenderTarget::Full, &mut |_| {})?;
+    render_full_from_noise(after_noise, recipe, long_edge)
 }
 
-/// [`render_full`] from a picture that [`crate::pipeline::render_up_to_noise`] made at full size
-/// with the same `recipe` from the same scan: the stages after noise reduction, then what
-/// `render_full` does after its render. The result is the one `render_full` gives for that scan.
+/// The second half of [`render_full`], on a picture that [`render_up_to_noise`] made at full size
+/// with the same `recipe`: the stages after noise reduction, the optional resize and the output
+/// sharpening. The detail view calls it on its kept copy of that picture.
 pub(crate) fn render_full_from_noise(
     after_noise: ImageF32,
     recipe: &Recipe,
@@ -603,8 +604,12 @@ fn log_converted(library: &Library, frame_id: FrameId, format: ExportFormat, pat
 
 /// Exports `frame_ids` as described in the module docs; `dust_removal` is the feature flag of that name. Ends with `Cancelled` when cancelled
 /// (files already written stay), or with the error of the options or the library.
+///
+/// Each frame waits for `develop`'s one full-size turn, which a render of the 1:1 view takes too,
+/// and releases that view's pictures before it reads the scan (P-52).
 pub fn export_frames(
     library: &Library,
+    develop: &DevelopService,
     frame_ids: &[FrameId],
     options: &ExportOptions,
     dust_removal: bool,
@@ -621,6 +626,12 @@ pub fn export_frames(
     let total = frame_ids.len() as f32;
     for (i, frame_id) in frame_ids.iter().enumerate() {
         ctx.check_cancelled()?;
+        // Held for the whole frame, the file written included, and given up before the next one,
+        // so a 1:1 render that waits is made in between.
+        let _turn = develop.full_size_turn();
+        // The wait can be a whole frame of another job: a cancel made meanwhile reads nothing.
+        ctx.check_cancelled()?;
+        develop.release_for_export();
         let started = Instant::now();
         let progress = |step: f32| ctx.progress(STAGE, (i as f32 + step / STEPS) / total);
         progress(0.0);
@@ -736,7 +747,7 @@ mod tests {
         options: &ExportOptions,
     ) -> Result<ExportResult, AppError> {
         let (ctx, _) = JobCtx::standalone();
-        export_frames(&t.library, ids, options, true, &ctx)
+        export_frames(&t.library, &t.service, ids, options, true, &ctx)
     }
 
     /// Cancels the job once its progress reaches `at`.
@@ -769,7 +780,7 @@ mod tests {
         });
         let (ctx, flag) = JobCtx::standalone_with(sink.clone());
         *sink.flag.lock().unwrap() = Some(flag);
-        export_frames(&t.library, ids, options, true, &ctx)
+        export_frames(&t.library, &t.service, ids, options, true, &ctx)
     }
 
     #[test]
@@ -1187,6 +1198,7 @@ mod tests {
         let (ctx, _) = JobCtx::standalone();
         export_frames(
             &t.library,
+            &t.service,
             &[id],
             &options(&out, ExportFormat::Tiff16, OutputSpace::Srgb),
             dust_removal,
@@ -1714,23 +1726,16 @@ mod tests {
         }
         assert!(t.service.kept_bytes() > 0);
         assert_eq!(t.service.detail_file_reads(), 1, "the second came from it");
-        let (kept, reads, renders) = (
-            t.service.kept_bytes(),
-            t.service.detail_file_reads(),
-            t.service.detail_renders(),
-        );
+        let (reads, renders) = (t.service.detail_file_reads(), t.service.detail_renders());
 
-        // The export decodes the scan itself, writes the same pixels as before, and leaves the
-        // kept picture (and the service) as it was.
+        // The export decodes the scan itself and writes the same pixels as before. It releases
+        // both pictures (P-52) and renders nothing through the view.
         let after = pixels(&export_to(&t, id, "after-detail"));
         assert!(before == after, "the file is the same");
+        assert_eq!((t.service.kept_bytes(), t.service.detail_bytes()), (0, 0));
         assert_eq!(
-            (
-                t.service.kept_bytes(),
-                t.service.detail_file_reads(),
-                t.service.detail_renders()
-            ),
-            (kept, reads, renders)
+            (t.service.detail_file_reads(), t.service.detail_renders()),
+            (reads, renders)
         );
 
         // `render_full` is still one render of the whole pipeline, and the render from a picture
@@ -1752,8 +1757,8 @@ mod tests {
         };
         for long_edge in [None, Some(200)] {
             let whole = render_full(input.clone(), &recipe, long_edge).unwrap();
-            let kept =
-                render_up_to_noise(&input, &recipe, RenderTarget::Full, &mut |_| {}).unwrap();
+            let kept = render_up_to_noise(input.clone(), &recipe, RenderTarget::Full, &mut |_| {})
+                .unwrap();
             let split = render_full_from_noise(kept, &recipe, long_edge).unwrap();
             assert!(split == whole, "{long_edge:?}");
         }
@@ -2121,6 +2126,7 @@ mod tests {
         let (ctx, _) = JobCtx::standalone_with(sink.clone());
         export_frames(
             &t.library,
+            &t.service,
             &ids,
             &options(&t.dir.join("out"), ExportFormat::Jpeg, OutputSpace::Srgb),
             true,

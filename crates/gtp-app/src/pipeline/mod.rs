@@ -109,7 +109,9 @@ pub(crate) fn render_unless(
     trace: &mut dyn FnMut(Stage),
     check: Check<'_>,
 ) -> Result<ImageF32, AppError> {
-    let image = stages_up_to_noise(input, recipe, target, trace, check)?;
+    // The clone shares the scan and the plane (they are `Arc`s), so a full render works on a copy
+    // of a scan its caller goes on holding.
+    let image = stages_up_to_noise(input.clone(), recipe, target, trace, check)?;
     stages_from_color(image, recipe, trace, check)
 }
 
@@ -118,8 +120,12 @@ pub(crate) fn render_unless(
 /// from the scan is in the picture it returns, so [`render_from_color`] finishes the render from
 /// that picture alone. The scale of the render (see [`render_scale`]) is measured here, on the
 /// image the stages start with, and only the noise reduction uses it.
+///
+/// It takes `input` for its own: a full render of a scan nothing else holds works on the scan
+/// itself, with no second copy, and the infrared plane is freed once the Dust stage is done
+/// (P-52). A scan that is still shared is copied, and the result is the same.
 pub(crate) fn render_up_to_noise(
-    input: &PipelineInput,
+    input: PipelineInput,
     recipe: &Recipe,
     target: RenderTarget,
     trace: &mut dyn FnMut(Stage),
@@ -128,7 +134,7 @@ pub(crate) fn render_up_to_noise(
 }
 
 fn stages_up_to_noise(
-    input: &PipelineInput,
+    input: PipelineInput,
     recipe: &Recipe,
     target: RenderTarget,
     trace: &mut dyn FnMut(Stage),
@@ -141,16 +147,28 @@ fn stages_up_to_noise(
         );
     }
     let recipe = recipe.clone().clamped();
-    let mut image = match target {
-        RenderTarget::Preview { max_edge } => build_proxy(&input.rgb, max_edge)?,
-        RenderTarget::Full => (*input.rgb).clone(),
+    let proxy = match target {
+        RenderTarget::Preview { max_edge } => Some(build_proxy(&input.rgb, max_edge)?),
+        RenderTarget::Full => None,
     };
     // Measured before the crop, which comes first: the crop does not change the scale.
-    let scale = render_scale(image.width.max(image.height), input);
+    let start = proxy.as_ref().unwrap_or(&input.rgb);
+    let scale = render_scale(start.width.max(start.height), &input);
+    let PipelineInput {
+        rgb,
+        mut ir,
+        film_base,
+        ..
+    } = input;
+    let mut image = proxy.unwrap_or_else(|| Arc::unwrap_or_clone(rgb));
     for stage in &STAGE_ORDER[..stages::STAGES_UP_TO_NOISE] {
         check()?;
         trace(*stage);
-        image = stages::run_stage(*stage, image, input, &recipe, scale)?;
+        image = stages::run_stage(*stage, image, ir.as_deref(), film_base, &recipe, scale)?;
+        // Only Dust reads the plane: freed here, not when the whole render ends.
+        if *stage == Stage::Dust {
+            ir = None;
+        }
     }
     Ok(image)
 }
@@ -207,7 +225,8 @@ pub(crate) fn normalized_frame(
     let recipe = recipe.clone().clamped();
     let mut image = (*input.rgb).clone();
     for stage in [Stage::Dust, Stage::Crop, Stage::Normalize] {
-        image = stages::run_stage(stage, image, input, &recipe, 1.0)?;
+        let ir = input.ir.as_deref();
+        image = stages::run_stage(stage, image, ir, input.film_base, &recipe, 1.0)?;
     }
     Ok(image)
 }
@@ -217,7 +236,7 @@ pub(crate) fn normalized_frame(
 pub(crate) fn inverted_frame(input: &PipelineInput, recipe: &Recipe) -> Result<ImageF32, AppError> {
     let recipe = recipe.clone().clamped();
     let image = normalized_frame(input, &recipe)?;
-    stages::run_stage(Stage::Invert, image, input, &recipe, 1.0)
+    stages::run_stage(Stage::Invert, image, None, input.film_base, &recipe, 1.0)
 }
 
 #[cfg(test)]
@@ -417,19 +436,15 @@ mod tests {
 
     #[test]
     fn the_film_base_comes_from_the_recipe_or_the_roll() {
-        let s = scan(&Params::default());
         let roll = [0.7, 0.5, 0.3];
         let mut recipe = Recipe::default();
         recipe.base.rgb = [0.9, 0.6, 0.4];
 
         recipe.base.source = BaseSource::Manual;
-        assert_eq!(
-            resolve_base(&input_of(&s, Some(roll)), &recipe),
-            [0.9, 0.6, 0.4]
-        );
+        assert_eq!(resolve_base(Some(roll), &recipe), [0.9, 0.6, 0.4]);
         recipe.base.source = BaseSource::Roll;
-        assert_eq!(resolve_base(&input_of(&s, Some(roll)), &recipe), roll);
-        assert_eq!(resolve_base(&input_of(&s, None), &recipe), [0.9, 0.6, 0.4]);
+        assert_eq!(resolve_base(Some(roll), &recipe), roll);
+        assert_eq!(resolve_base(None, &recipe), [0.9, 0.6, 0.4]);
     }
 
     #[test]
@@ -851,7 +866,15 @@ mod tests {
         let mut image = (*input.rgb).clone();
         for stage in STAGE_ORDER {
             if stage != Stage::Mixer {
-                image = stages::run_stage(stage, image, &input, &recipe, 1.0).unwrap();
+                image = stages::run_stage(
+                    stage,
+                    image,
+                    input.ir.as_deref(),
+                    input.film_base,
+                    &recipe,
+                    1.0,
+                )
+                .unwrap();
             }
         }
         image
@@ -894,7 +917,15 @@ mod tests {
             if stage == Stage::Mixer {
                 gtp_edit::apply_mixer(&mut image, &clamped.color.mixer).unwrap();
             } else {
-                image = stages::run_stage(stage, image, &input, &clamped, 1.0).unwrap();
+                image = stages::run_stage(
+                    stage,
+                    image,
+                    input.ir.as_deref(),
+                    input.film_base,
+                    &clamped,
+                    1.0,
+                )
+                .unwrap();
             }
         }
         assert_eq!(mixed, image);
@@ -990,7 +1021,15 @@ mod tests {
         let mut image = (*input.rgb).clone();
         for stage in STAGE_ORDER {
             if stage != skipped {
-                image = stages::run_stage(stage, image, &input, &recipe, 1.0).unwrap();
+                image = stages::run_stage(
+                    stage,
+                    image,
+                    input.ir.as_deref(),
+                    input.film_base,
+                    &recipe,
+                    1.0,
+                )
+                .unwrap();
             }
         }
         image
@@ -1022,7 +1061,15 @@ mod tests {
             if stage == Stage::Noise {
                 gtp_edit::apply_noise_reduction(&mut image, &clamped.noise, 1.0).unwrap();
             } else {
-                image = stages::run_stage(stage, image, &input, &clamped, 1.0).unwrap();
+                image = stages::run_stage(
+                    stage,
+                    image,
+                    input.ir.as_deref(),
+                    input.film_base,
+                    &clamped,
+                    1.0,
+                )
+                .unwrap();
             }
         }
         assert_eq!(reduced, image);
@@ -1161,7 +1208,15 @@ mod tests {
             if stage == Stage::Noise {
                 gtp_edit::apply_noise_reduction(&mut want, &clamped.noise, 0.5).unwrap();
             } else {
-                want = stages::run_stage(stage, want, &proxy, &clamped, 0.5).unwrap();
+                want = stages::run_stage(
+                    stage,
+                    want,
+                    proxy.ir.as_deref(),
+                    proxy.film_base,
+                    &clamped,
+                    0.5,
+                )
+                .unwrap();
             }
         }
         assert_eq!(got, want);
@@ -1286,7 +1341,8 @@ mod tests {
         };
         let scale = render_scale(image.width.max(image.height), input);
         for stage in STAGE_ORDER {
-            image = stages::run_stage(stage, image, input, &recipe, scale).unwrap();
+            let ir = input.ir.as_deref();
+            image = stages::run_stage(stage, image, ir, input.film_base, &recipe, scale).unwrap();
         }
         image
     }
@@ -1324,8 +1380,10 @@ mod tests {
                 for target in targets {
                     let whole = render(input, &recipe, target).unwrap();
                     let (mut first, mut second) = (Vec::new(), Vec::new());
-                    let kept = render_up_to_noise(input, &recipe, target, &mut |st| first.push(st))
-                        .unwrap();
+                    let kept = render_up_to_noise(input.clone(), &recipe, target, &mut |st| {
+                        first.push(st)
+                    })
+                    .unwrap();
                     let split =
                         render_from_color(kept, &recipe, &mut |st| second.push(st)).unwrap();
                     assert_eq!(split, whole, "round {round}, {target:?}");
@@ -1350,7 +1408,8 @@ mod tests {
         let input = input_of(&s, None);
         let mut base = true_recipe(&s);
         base.noise = loud_noise();
-        let kept = render_up_to_noise(&input, &base, RenderTarget::Full, &mut |_| {}).unwrap();
+        let kept =
+            render_up_to_noise(input.clone(), &base, RenderTarget::Full, &mut |_| {}).unwrap();
         for _ in 0..4 {
             // The same first five stages' parts, every later part changed.
             let mut recipe = random_recipe(&mut rng, &s);

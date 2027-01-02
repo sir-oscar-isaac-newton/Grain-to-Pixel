@@ -16,6 +16,9 @@ mod film_recipe;
 pub mod flat_field;
 pub mod flat_field_capture;
 pub mod focus;
+mod full_size_turn;
+#[cfg(test)]
+mod full_size_turn_tests;
 pub mod import;
 pub mod import_triplets;
 pub mod library;

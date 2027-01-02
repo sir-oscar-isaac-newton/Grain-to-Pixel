@@ -70,6 +70,11 @@ impl AppContext {
         &self.develop
     }
 
+    /// [`Self::develop`] for a background job to hold: an export takes turns with the 1:1 view.
+    pub fn develop_shared(&self) -> Arc<DevelopService> {
+        Arc::clone(&self.develop)
+    }
+
     /// Queues the thumbnails of these frames for regeneration from their saved recipes and returns
     /// at once (after a recipe was saved or applied). `events` hears of the changed frames when
     /// they are done.

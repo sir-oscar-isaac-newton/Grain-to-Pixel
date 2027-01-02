@@ -49,7 +49,7 @@ pub(crate) fn adapt(
     let frame = normalized_frame(&input, recipe)?;
     let mut next = recipe.clone();
     // The new points are fitted to the base the frame was just normalized with (ADR 0024).
-    next.base.rgb = resolve_base(&input, recipe);
+    next.base.rgb = resolve_base(input.film_base, recipe);
     // The whole picture is where a carrier's side is looked for when the crop has cut it off.
     let mut whole = (*input.rgb).clone();
     normalize(&mut whole, next.base.rgb)?;

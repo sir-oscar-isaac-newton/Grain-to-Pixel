@@ -155,7 +155,7 @@ mod tests {
 
     fn run(t: &Fixture, ids: &[FrameId], options: &ExportOptions) -> ExportResult {
         let (ctx, _) = JobCtx::standalone();
-        export_frames(&t.library, ids, options, true, &ctx).unwrap()
+        export_frames(&t.library, &t.service, ids, options, true, &ctx).unwrap()
     }
 
     fn names(dir: &Path) -> Vec<String> {
@@ -588,7 +588,14 @@ mod tests {
         });
         let (ctx, flag) = JobCtx::standalone_with(sink.clone());
         *sink.flag.lock().unwrap() = Some(flag);
-        let result = export_frames(&t.library, &ids, &with_ir(&t.dir.join("out")), true, &ctx);
+        let result = export_frames(
+            &t.library,
+            &t.service,
+            &ids,
+            &with_ir(&t.dir.join("out")),
+            true,
+            &ctx,
+        );
         let seen = sink.seen.lock().unwrap().clone();
         (result, seen, t)
     }

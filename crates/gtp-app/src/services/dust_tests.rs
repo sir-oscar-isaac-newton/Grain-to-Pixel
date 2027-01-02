@@ -307,7 +307,15 @@ fn options(t: &Fixture, name: &str) -> ExportOptions {
 /// The samples an export of the frame writes, with its saved recipe.
 fn export(t: &Fixture, id: FrameId, name: &str, dust_removal: bool) -> Vec<u16> {
     let (ctx, _) = JobCtx::standalone();
-    let result = export_frames(&t.library, &[id], &options(t, name), dust_removal, &ctx).unwrap();
+    let result = export_frames(
+        &t.library,
+        &t.service,
+        &[id],
+        &options(t, name),
+        dust_removal,
+        &ctx,
+    )
+    .unwrap();
     assert!(result.failed.is_empty(), "{:?}", result.failed);
     read_tiff16(
         std::path::Path::new(&result.files[0].path),

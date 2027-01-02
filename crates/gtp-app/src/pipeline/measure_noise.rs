@@ -101,7 +101,7 @@ fn measure_noise_crops_of_real_scans() {
         };
         let auto = analyze(&input).unwrap().auto_recipe;
         // The automatic recipe has both noise amounts at 0, so this is the picture the stage gets.
-        let image = render_up_to_noise(&input, &auto, RenderTarget::Full, &mut |_| {}).unwrap();
+        let image = render_up_to_noise(input, &auto, RenderTarget::Full, &mut |_| {}).unwrap();
         let (width, height) = (image.width as usize, image.height as usize);
         let size = CROP.min(width).min(height);
         eprintln!("{stock}: {file}, rendered {width} x {height}, crops of {size}");

@@ -227,7 +227,7 @@ describe('DevelopView', () => {
       expect(screen.queryByText('Before', { selector: 'span' })).not.toBeInTheDocument();
 
       await user.click(toggle);
-      expect(await screen.findByText(/Showing the automatic conversion/)).toBeInTheDocument();
+      expect(await screen.findByText(/^Before\. Press/)).toBeInTheDocument();
       expect(toggle).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByText('Before', { selector: 'span' })).toBeInTheDocument();
       // The histogram follows what is shown.
@@ -236,7 +236,7 @@ describe('DevelopView', () => {
 
       await user.keyboard('\\');
       expect(toggle).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.queryByText(/Showing the automatic conversion/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Before\. Press/)).not.toBeInTheDocument();
       await user.keyboard('\\');
       expect(toggle).toHaveAttribute('aria-pressed', 'true');
     });
@@ -2261,7 +2261,7 @@ describe('DevelopView', () => {
       await expectNoA11yViolations(container);
       await waitFor(() => expect(ipc.developAnalyze).toHaveBeenCalled());
       await user.click(screen.getByRole('button', { name: 'Before' }));
-      await screen.findByText(/Showing the automatic conversion/);
+      await screen.findByText(/^Before\. Press/);
       await expectNoA11yViolations(container);
     });
 

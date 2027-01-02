@@ -407,7 +407,7 @@ describe('the Crop and Turn and straighten sections', () => {
         makeRecipe('turned', { geometry: { ...geometryOf(whole), rot90 } });
       const { props, mocks, rerender } = setup({
         recipe: turned(1),
-        auto: makeRecipe('auto'),
+        auto: turned(0),
         ratio: locked('3:2'),
       });
       await user.click(button('Reset Turn and straighten to automatic'));

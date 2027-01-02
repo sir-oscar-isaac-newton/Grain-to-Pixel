@@ -731,7 +731,7 @@ describe('Develop tabs', () => {
       const line = saved().parentElement as HTMLElement;
       expect(line.className).toContain('statusLine');
       await user.click(button('Before'));
-      expect(line).toContainElement(screen.getByText(/Showing the automatic conversion/));
+      expect(line).toContainElement(screen.getByText(/^Before\. Press/));
     });
   });
 

@@ -3,6 +3,7 @@ import type { Recipe } from '../../shared/ipc';
 import { makeRecipe } from '../library/fake-ipc';
 import {
   baseOf,
+  geometryOf,
   levelsOf,
   withColour,
   withCurve,
@@ -17,7 +18,13 @@ import {
   withSplitTone,
   withTone,
 } from './recipe-parts';
-import { SAME_WITHIN, changedTabs, type TabFacts } from './tab-changes';
+import {
+  SAME_CROP_WITHIN,
+  SAME_LEVEL_WITHIN,
+  SAME_WITHIN,
+  changedTabs,
+  type TabFacts,
+} from './tab-changes';
 import type { DevelopTab } from './tab-store';
 
 const auto = makeRecipe('auto');
@@ -65,7 +72,7 @@ describe('which tabs are marked as changed', () => {
   });
 
   it.each<[string, DevelopTab, Recipe]>([
-    ['a level', 'film', blackRed(auto, levels.black[0] + 0.01)],
+    ['a level', 'film', blackRed(auto, levels.black[0] + 0.02)],
     ['the daylight correction', 'film', withDaylight(auto, 50)],
     ['the crop', 'crop', withGeometry(auto, { crop: { x: 0, y: 0, w: 1, h: 1 } })],
     ['the angle', 'crop', withGeometry(auto, { angle_deg: 3 })],
@@ -98,8 +105,25 @@ describe('which tabs are marked as changed', () => {
   it('counts numbers that differ by less than the tolerance as equal', () => {
     expect(marked(withTone(auto, { exposure_ev: SAME_WITHIN / 2 }))).toEqual([]);
     expect(marked(withTone(auto, { exposure_ev: SAME_WITHIN * 2 }))).toEqual(['basic']);
-    expect(marked(blackRed(auto, levels.black[0] + SAME_WITHIN / 2))).toEqual([]);
-    expect(marked(blackRed(auto, levels.black[0] + SAME_WITHIN * 2))).toEqual(['film']);
+  });
+
+  it('does not mark what an import of an unedited scan leaves: levels and crop a little off', () => {
+    const narrower = (by: number) => {
+      const { crop } = geometryOf(auto);
+      return withGeometry(auto, { crop: { ...crop, h: crop.h - by } });
+    };
+    // The largest differences measured on real scans.
+    expect(marked(blackRed(auto, levels.black[0] + 0.0056))).toEqual([]);
+    expect(marked(narrower(0.0038))).toEqual([]);
+    expect(marked(blackRed(auto, levels.black[0] + SAME_LEVEL_WITHIN * 1.5))).toEqual(['film']);
+    expect(marked(narrower(SAME_CROP_WITHIN * 1.5))).toEqual(['crop']);
+    // Only these two: an angle of a tenth of a degree is an edit.
+    expect(marked(withGeometry(auto, { angle_deg: geometryOf(auto).angle_deg + 0.1 }))).toEqual([
+      'crop',
+    ]);
+    expect(
+      marked(withGeometry(auto, { angle_deg: geometryOf(auto).angle_deg + SAME_WITHIN * 2 })),
+    ).toEqual(['crop']);
   });
 
   it('marks Film for a base picked on the frame', () => {

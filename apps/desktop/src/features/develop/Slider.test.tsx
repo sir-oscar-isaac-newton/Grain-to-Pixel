@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Slider } from '@gtp/ui';
 import { expectNoA11yViolations } from '../../test-support';
 
@@ -59,6 +60,231 @@ describe('Slider', () => {
     slider.focus();
     await user.keyboard('{ArrowRight}');
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  describe('pointer drag', () => {
+    // jsdom has no pointer capture and no layout: the track is 400 px for 0 to 4.
+    const CAPTURE = ['setPointerCapture', 'hasPointerCapture', 'releasePointerCapture'] as const;
+    const original = CAPTURE.map((name) =>
+      Object.getOwnPropertyDescriptor(Element.prototype, name),
+    );
+
+    beforeEach(() => {
+      for (const name of CAPTURE) {
+        Object.defineProperty(Element.prototype, name, {
+          configurable: true,
+          value: () => true,
+        });
+      }
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        width: 400,
+      } as DOMRect);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      CAPTURE.forEach((name, i) => {
+        const descriptor = original[i];
+        if (descriptor) Object.defineProperty(Element.prototype, name, descriptor);
+        else Reflect.deleteProperty(Element.prototype, name);
+      });
+    });
+
+    const press = () => fireEvent.pointerDown(screen.getByRole('slider'), { pointerId: 1 });
+    const moveTo = (value: number) =>
+      fireEvent.pointerMove(screen.getByRole('slider'), { pointerId: 1, clientX: value * 100 });
+    // A browser takes the capture away after the release, and after a cancel.
+    const loseCapture = () =>
+      fireEvent.lostPointerCapture(screen.getByRole('slider'), { pointerId: 1 });
+    const letGo = () => {
+      fireEvent.pointerUp(screen.getByRole('slider'), { pointerId: 1 });
+      loseCapture();
+    };
+
+    function Held({ onChange }: { onChange: (value: number, dragging: boolean) => void }) {
+      const [value, setValue] = useState(0.5);
+      return (
+        <Slider
+          label="Black point, red"
+          value={value}
+          min={0}
+          max={4}
+          step={0.1}
+          onChange={(next, dragging) => {
+            setValue(next);
+            onChange(next, dragging);
+          }}
+          onReset={() => setValue(0.5)}
+        />
+      );
+    }
+
+    const held = () => {
+      const onChange = vi.fn();
+      render(<Held onChange={onChange} />);
+      return onChange;
+    };
+
+    it('ends with one release, as the last call', () => {
+      const onChange = held();
+      press();
+      moveTo(1);
+      moveTo(2);
+      letGo();
+      expect(onChange.mock.calls).toEqual([
+        [1, true],
+        [2, true],
+        [2, false],
+      ]);
+    });
+
+    it('reports a move to the value that was last released', () => {
+      const onChange = held();
+      press();
+      moveTo(2);
+      letGo();
+      fireEvent.doubleClick(screen.getByRole('slider'));
+      onChange.mockClear();
+
+      press();
+      moveTo(2);
+      letGo();
+      expect(onChange.mock.calls).toEqual([
+        [2, true],
+        [2, false],
+      ]);
+    });
+
+    it('is released when it ends where it began', () => {
+      const onChange = held();
+      press();
+      moveTo(2);
+      moveTo(0.5);
+      letGo();
+      expect(onChange.mock.calls).toEqual([
+        [2, true],
+        [0.5, true],
+        [0.5, false],
+      ]);
+    });
+
+    it('is released when it is cancelled', () => {
+      const onChange = held();
+      press();
+      moveTo(2);
+      fireEvent.pointerCancel(screen.getByRole('slider'), { pointerId: 1 });
+      loseCapture();
+      expect(onChange.mock.calls).toEqual([
+        [2, true],
+        [2, false],
+      ]);
+    });
+
+    it('keeps a last move that is not drawn before the release', () => {
+      const onChange = held();
+      press();
+      act(() => {
+        moveTo(2);
+        letGo();
+      });
+      expect(onChange.mock.calls.at(-1)).toEqual([2, false]);
+      expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '2');
+    });
+
+    it('reports nothing for a press without a move', () => {
+      const onChange = held();
+      press();
+      letGo();
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('is not ended by another pointer', () => {
+      const onChange = held();
+      press();
+      moveTo(2);
+      fireEvent.lostPointerCapture(screen.getByRole('slider'), { pointerId: 2 });
+      expect(onChange.mock.calls).toEqual([[2, true]]);
+    });
+
+    it.each([
+      ['a new value', 1],
+      ['the value it began at', 0.5],
+    ])('keeps %s that the owner sets during it', (_, set) => {
+      const onChange = vi.fn();
+      const slider = (value: number) => (
+        <Slider
+          label="Black point, red"
+          value={value}
+          min={0}
+          max={4}
+          step={0.1}
+          {...{ onChange }}
+        />
+      );
+      const { rerender } = render(slider(0.5));
+      press();
+      moveTo(2);
+      rerender(slider(2));
+      rerender(slider(set));
+      fireEvent.pointerCancel(screen.getByRole('slider'), { pointerId: 1 });
+      loseCapture();
+      expect(onChange.mock.calls).toEqual([
+        [2, true],
+        [set, false],
+      ]);
+    });
+
+    it('is released when the slider is disabled during it', () => {
+      const onChange = vi.fn();
+      const slider = (value: number, disabled: boolean) => (
+        <Slider
+          label="Black point, red"
+          value={value}
+          min={0}
+          max={4}
+          step={0.1}
+          {...{ onChange, disabled }}
+        />
+      );
+      const { rerender } = render(slider(0.5, false));
+      press();
+      moveTo(2);
+      rerender(slider(2, true));
+      letGo();
+      expect(onChange.mock.calls).toEqual([
+        [2, true],
+        [2, false],
+      ]);
+    });
+
+    it('is not released again after a reset during it', () => {
+      const onChange = held();
+      press();
+      moveTo(2);
+      fireEvent.keyDown(screen.getByRole('slider'), { key: 'Delete' });
+      letGo();
+      expect(onChange.mock.calls).toEqual([[2, true]]);
+    });
+
+    it('is not left open by a key pressed during it', () => {
+      const onChange = held();
+      press();
+      moveTo(2);
+      fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowRight' });
+      expect(onChange.mock.calls).toEqual([
+        [2, true],
+        [2.1, false],
+      ]);
+
+      onChange.mockClear();
+      moveTo(0.5);
+      letGo();
+      expect(onChange.mock.calls).toEqual([
+        [0.5, true],
+        [0.5, false],
+      ]);
+    });
   });
 
   describe('onReset', () => {

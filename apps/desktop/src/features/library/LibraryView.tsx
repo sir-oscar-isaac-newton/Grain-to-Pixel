@@ -16,13 +16,12 @@ import { DevelopPresetsDialog } from './DevelopPresetsDialog';
 import { ExportDialog } from './ExportDialog';
 import { FirstRunDialog } from './FirstRunDialog';
 import { FrameGrid } from './FrameGrid';
-import { FrameNote } from './FrameNote';
 import { JobsPanel } from './JobsPanel';
 import styles from './library.module.css';
 import { messageOf, useLibraryStore } from './library-store';
 import { RollSidebar } from './RollSidebar';
 import { SearchBar } from './SearchBar';
-import { SelectionTags } from './SelectionTags';
+import { SelectionBar } from './SelectionBar';
 import { useLibraryEvents } from './use-library-events';
 import { useLibraryQuery } from './use-library-query';
 
@@ -38,7 +37,6 @@ export function LibraryView() {
   const rolls = useLibraryStore((s) => s.rolls);
   const selected = useLibraryStore((s) => s.selected);
   const selectedCount = selected.size;
-  const onlySelected = selectedCount === 1 ? [...selected][0] : undefined;
   const notice = useLibraryStore((s) => s.notice);
   const setNotice = useLibraryStore((s) => s.setNotice);
 
@@ -110,9 +108,6 @@ export function LibraryView() {
                   })}
                 </span>
               )}
-              <span className={styles.muted} aria-live="polite">
-                {selectedCount > 0 && t('library.grid.selected', { count: selectedCount })}
-              </span>
               <HeldButton disabled={selectedCount === 0} onClick={() => setExporting(true)}>
                 {t('export.open')}
               </HeldButton>
@@ -181,8 +176,6 @@ export function LibraryView() {
             )}
             <JobsPanel />
             <SearchBar total={found} />
-            {selectedCount > 0 && <SelectionTags />}
-            {onlySelected && <FrameNote key={onlySelected} frameId={onlySelected} />}
             <FrameGrid
               fetchPage={fetchPage}
               queryKey={queryKey}
@@ -193,6 +186,8 @@ export function LibraryView() {
               onDelete={library.read_only ? undefined : () => setDeleting(true)}
               onFlag={library.read_only ? undefined : setFlag}
             />
+            {/* Under the grid: above it, it would move the frames as you click them. */}
+            <SelectionBar />
           </div>
         </div>
       )}

@@ -1,5 +1,5 @@
 import * as RadixSlider from '@radix-ui/react-slider';
-import { useId, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import styles from './Slider.module.css';
 
 interface SliderProps {
@@ -12,7 +12,8 @@ interface SliderProps {
   /**
    * Called with the new value. `dragging` is true while the thumb is being moved and false when it
    * is let go (a key press is a release at once, with no move before it), so a screen can show a
-   * rough result while dragging and the sharp one on release.
+   * rough result while dragging and the sharp one on release. A drag that moved is always let go,
+   * with the current `value`, also when it ends where it began or is cancelled.
    */
   onChange: (value: number, dragging: boolean) => void;
   /** How a value is written, for the number beside the slider and for assistive technology. */
@@ -78,20 +79,26 @@ export function Slider({
       {label}
     </label>
   );
-  // For a key press Radix reports the release before the move, with the same value. Taking the
-  // move after it as "still dragging" would leave a rough result on screen, so it is ignored.
-  const released = useRef<number | null>(null);
+  // For a key press Radix reports the release before the move, with the same value. Taking that
+  // move as "still dragging" would leave a rough result on screen, so it is ignored.
+  const committed = useRef<number | null>(null);
+  // Radix reports no release for a drag that ends where it began or is cancelled, so we track it.
+  const pointer = useRef<number | null>(null);
+  const unreleased = useRef(false);
+  // What the release reports: the owner's value, or a last move that is not drawn yet.
+  const latest = useRef(value);
+  useLayoutEffect(() => {
+    latest.current = value;
+  });
+  const reset =
+    onReset && !disabled
+      ? () => {
+          unreleased.current = false;
+          onReset();
+        }
+      : undefined;
   return (
-    <div
-      className={styles.slider}
-      onDoubleClick={
-        onReset && !disabled
-          ? () => {
-              onReset();
-            }
-          : undefined
-      }
-    >
+    <div className={styles.slider} onDoubleClick={reset}>
       {swatch === undefined ? (
         labelElement
       ) : (
@@ -116,17 +123,33 @@ export function Slider({
         value={[value]}
         disabled={disabled}
         onKeyDown={(event) => {
-          if (!onReset || disabled || (event.key !== 'Delete' && event.key !== 'Backspace')) return;
+          if (!reset || (event.key !== 'Delete' && event.key !== 'Backspace')) return;
           event.preventDefault();
-          onReset();
+          reset();
+        }}
+        onPointerDown={(event) => {
+          committed.current = null;
+          if (!disabled) pointer.current = event.pointerId;
+        }}
+        onLostPointerCapture={(event) => {
+          if (event.pointerId !== pointer.current) return;
+          pointer.current = null;
+          if (!unreleased.current) return;
+          unreleased.current = false;
+          onChange(latest.current, false);
         }}
         onValueChange={([next]) => {
-          if (next === undefined || next === released.current) return;
+          const fromKey = next === committed.current;
+          committed.current = null;
+          if (next === undefined || fromKey) return;
+          unreleased.current = true;
+          latest.current = next;
           onChange(next, true);
         }}
         onValueCommit={([next]) => {
           if (next === undefined) return;
-          released.current = next;
+          committed.current = next;
+          unreleased.current = false;
           onChange(next, false);
         }}
       >

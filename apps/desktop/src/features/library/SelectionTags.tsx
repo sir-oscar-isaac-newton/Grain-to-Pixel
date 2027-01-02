@@ -48,7 +48,9 @@ export function SelectionTags() {
 
   return (
     <div className={styles.selectionTags}>
-      <span>{t('library.selectionTags.title', { count: selected.size })}</span>
+      <span className={styles.selectionTagsTitle}>
+        {t('library.selectionTags.title', { count: selected.size })}
+      </span>
       <TagChips
         label={t('library.selectionTags.label')}
         tags={own}

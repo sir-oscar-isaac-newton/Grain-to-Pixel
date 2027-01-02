@@ -137,9 +137,18 @@ export class EditHistory<T> {
   }
 }
 
-/** Recipes are plain JSON, so the same text is the same recipe. */
+/**
+ * Recipes are plain JSON, so the same text is the same recipe. Numbers are compared to 12 digits:
+ * a crop side dragged away and back can differ in the last one, which is no edit.
+ */
 function same(a: unknown, b: unknown): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
+  return a === b || text(a) === text(b);
+}
+
+function text(value: unknown): string | undefined {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    typeof v === 'number' ? Number(v.toPrecision(12)) : v,
+  );
 }
 
 /** The paths of the values that differ between two plain JSON values ("tone.contrast"). */

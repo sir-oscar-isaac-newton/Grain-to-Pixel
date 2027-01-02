@@ -28,8 +28,7 @@ const SLIDER = 'Exposure';
 const NOISE_SLIDER = 'Luminance';
 const RECIPES = { auto: 'automatic recipe', every_tool: 'every tool on' };
 
-// The app's slider ignores a move to the value it was last released at (`released` in
-// packages/ui/src/Slider.tsx is never cleared), so no two drags in a row end on the same pixel.
+// No two drags in a row end on the same pixel, so that each one has a new picture to wait for.
 let ends = 0;
 const nextEnd = (dx) => dx + 2 * (ends++ % 2);
 
@@ -88,13 +87,10 @@ export async function onLibrary(app) {
 
 /**
  * Double-clicks the frame in the grid; times to the first picture of the Develop view, which may be
- * smaller than the sharp one that follows, and `sharp`, the time to that one. A click
- * selects the frame first: selecting it adds rows above the grid, which moves the frame from under
- * the pointer between the two clicks of a double click.
+ * smaller than the sharp one that follows, and `sharp`, the time to that one. The frame is not
+ * selected before, as when a user opens it.
  */
 export async function openFrame(cdp) {
-  await cdp.click(await cdp.run(locate, {}));
-  await sleep(500);
   const cell = await cdp.run(locate, {});
   const from = await cdp.run(mark);
   await cdp.click(cell, 2);

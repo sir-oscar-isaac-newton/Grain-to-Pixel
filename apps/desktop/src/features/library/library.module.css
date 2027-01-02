@@ -441,14 +441,80 @@
   gap: var(--space-2);
 }
 
+/* Under the grid, at one height whatever it holds, so that the grid never moves on a click. */
+.selectionBar {
+  display: flex;
+  flex: none;
+  gap: var(--space-3);
+  height: 4.75rem;
+}
+
+.selectionSummary {
+  align-self: center;
+  min-width: 0;
+}
+
+.selectionCount {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
 .selectionTags {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-1) var(--space-3);
+  flex: 3 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 2px var(--space-2);
   background: var(--surface-raised);
   border: 1px solid var(--border);
+}
+
+.selectionTagsTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The group of TagChips stays one row, so that the add field is always in view. */
+.selectionTags [role='group'] {
+  flex: 1;
+  flex-wrap: nowrap;
+  min-height: 0;
+}
+
+/* Only the chips scroll. The padding keeps their focus rings from being cut off. */
+.selectionTags ul {
+  flex: 1 1 0;
+  align-content: flex-start;
+  align-self: center;
+  min-width: 6rem;
+  max-height: 100%;
+  padding: 4px;
+  overflow: auto;
+}
+
+/* The text shown when there are no tags. */
+.selectionTags [role='group'] > span {
+  flex: 1 1 0;
+  min-width: 6rem;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+/* The add field and its button give way a little in a narrow bar or with large text. */
+.selectionTags [role='group'] > div {
+  min-width: 0;
+}
+
+.selectionTags input {
+  width: 9rem;
+  min-width: 0;
+}
+
+.selectionTags button {
+  white-space: nowrap;
 }
 
 .hint {
@@ -465,12 +531,24 @@
 
 .frameNote {
   display: flex;
+  flex: 2 1 0;
   flex-direction: column;
   gap: var(--space-1);
+  min-width: 0;
+  min-height: 0;
+}
+
+.frameNote span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .frameNote textarea {
-  resize: vertical;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  resize: none;
 }
 
 .presetList {

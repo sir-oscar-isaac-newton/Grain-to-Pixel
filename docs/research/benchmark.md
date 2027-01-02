@@ -660,7 +660,7 @@ The quality limits, with the four runs of "After P-48", give exactly the figures
 
 ### Proposed issues
 
-The first one was done in P-50 ([results](#previews-that-follow-the-slider-p-50)), the second in P-51 ([results](#importing-on-all-cores-p-51)), the third in P-52 ([results](#exports-within-15-gb-of-memory-p-52)) and the fifth in U-41. For the fourth the cause was found in U-42 and the owner raised the limit ([cause](#memory-after-scrolling-a-large-library-u-42)). Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
+The first one was done in P-50 ([results](#previews-that-follow-the-slider-p-50)), the second in P-51 ([results](#importing-on-all-cores-p-51)), the third in P-52 ([results](#exports-within-15-gb-of-memory-p-52)), the fifth in U-41 and the sixth in U-43. For the fourth the cause was found in U-42 and the owner raised the limit ([cause](#memory-after-scrolling-a-large-library-u-42)). Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
 
 1. **Slider previews while dragging, and regions at 1:1:** draw during the drag instead of after it, and cut the transfer and window time. Covers the slider, the 1:1 region and opening with every tool on.
 2. **Faster import of LS-50 scans:** compress the original on several cores.

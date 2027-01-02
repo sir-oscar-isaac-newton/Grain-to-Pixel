@@ -60,6 +60,7 @@ describe('a focus ring at the edge of a scroller is not cut off', () => {
     ['the roll list', library, '.sidebar'],
     ['the Develop side panel', develop, '.side'],
     ['the Import steps', imports, '.view'],
+    ['the chips of the selected frames', library, '.selectionTags ul'],
   ])('%s leaves room', (_name, css, selector) => {
     expect(rule(css, selector)).toContain('padding: 4px;');
   });

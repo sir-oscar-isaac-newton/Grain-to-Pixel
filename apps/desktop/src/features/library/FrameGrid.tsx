@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type MouseEvent,
+  type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -190,6 +190,25 @@ export function FrameGrid({
   const rowCount = Math.ceil(total / columns);
   const [focus, setFocus] = useState(0);
   const anchor = useRef(0);
+  /** What the first click of a series hit. */
+  const firstClick = useRef<{ frame: FrameSummary; index: number } | null>(null);
+  // A series that starts outside the grid (on a banner that then goes) hit no frame, and after a
+  // key, a scroll or a change of window the user means what is under the pointer now.
+  useEffect(() => {
+    const forget = (event: Event) => {
+      if (event instanceof MouseEvent && event.type === 'click' && event.detail > 1) return;
+      firstClick.current = null;
+    };
+    const types = ['click', 'keydown', 'wheel'];
+    for (const type of types)
+      window.addEventListener(type, forget, { capture: true, passive: true });
+    // Without `capture`, so that only the window's own blur counts.
+    window.addEventListener('blur', forget);
+    return () => {
+      for (const type of types) window.removeEventListener(type, forget, { capture: true });
+      window.removeEventListener('blur', forget);
+    };
+  }, []);
   const focusRow = Math.floor(focus / columns);
   // The row of the focused frame stays in the page, however far the grid is scrolled.
   const rowHeight = rowHeightFor(rootFontSize());
@@ -253,10 +272,14 @@ export function FrameGrid({
     [selected, setSelected],
   );
 
-  const onClick = (event: MouseEvent<HTMLDivElement>) => {
+  const onClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const cell = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
     const index = Number(cell?.dataset.index);
     const frame = cell ? frameAt(index) : undefined;
+    // `detail` counts the clicks of a series: 2 is the second half of a double-click.
+    if (event.detail <= 1) firstClick.current = frame ? { frame, index } : null;
+    // Another frame in the same series means the grid moved under the pointer: not meant.
+    else if (firstClick.current && frame?.id !== firstClick.current.frame.id) return;
     if (!frame) return;
     setFocus(index);
     if (event.shiftKey) {
@@ -270,11 +293,12 @@ export function FrameGrid({
     }
   };
 
-  const onDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+  const onDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const cell = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
     const index = Number(cell?.dataset.index);
     const frame = cell ? frameAt(index) : undefined;
-    if (frame) onOpen?.(frame, index);
+    const meant = firstClick.current ?? (frame ? { frame, index } : null);
+    if (meant) onOpen?.(meant.frame, meant.index);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

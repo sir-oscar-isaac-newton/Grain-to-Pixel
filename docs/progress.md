@@ -1487,6 +1487,15 @@
       "number": 481,
       "title": "Keep exports within 1.5 GB of memory",
       "branch": "feat/issue-481-export-memory",
+      "status": "completed",
+      "pr": 488,
+      "commit": "eccac8a"
+    },
+    {
+      "id": "U-42",
+      "number": 482,
+      "title": "Keep memory down after scrolling a large library",
+      "branch": "docs/issue-482-memory-limit",
       "status": "in_progress",
       "pr": null,
       "commit": null

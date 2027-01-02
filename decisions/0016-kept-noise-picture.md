@@ -86,7 +86,7 @@ budget miss and an ADR. This is a caching layer.
 detail view is in use: 384 MB, against 96 MB before. The peak during a render is not higher than
 before: the scan is dropped once the first five stages are done (it used to be kept to the end of the
 render), so the kept picture takes its place beside the working image. The memory budget row
-"Idle memory <= 300 MB" is for the app with nothing open at 1:1; the pictures are released after five
+"Idle memory" (<= 400 MB since U-42, 300 MB before) is for the app with nothing open at 1:1; the pictures are released after five
 minutes idle and when Develop is left.
 
 ## Rejected

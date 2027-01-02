@@ -660,7 +660,7 @@ The quality limits, with the four runs of "After P-48", give exactly the figures
 
 ### Proposed issues
 
-The first one was done in P-50 ([results](#previews-that-follow-the-slider-p-50)), the second in P-51 ([results](#importing-on-all-cores-p-51)), the third in P-52 ([results](#exports-within-15-gb-of-memory-p-52)) and the fifth in U-41. Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
+The first one was done in P-50 ([results](#previews-that-follow-the-slider-p-50)), the second in P-51 ([results](#importing-on-all-cores-p-51)), the third in P-52 ([results](#exports-within-15-gb-of-memory-p-52)) and the fifth in U-41. For the fourth the cause was found in U-42 and the owner raised the limit ([cause](#memory-after-scrolling-a-large-library-u-42)). Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
 
 1. **Slider previews while dragging, and regions at 1:1:** draw during the drag instead of after it, and cut the transfer and window time. Covers the slider, the 1:1 region and opening with every tool on.
 2. **Faster import of LS-50 scans:** compress the original on several cores.
@@ -765,3 +765,31 @@ Measured on 2027-01-01 in the real window with `measure-window.mjs --only export
 - **With its WebView2 processes** the peak is 901 to 1205 MB with the automatic recipe and 1411 to 1748 MB with every tool on (medians). Those processes hold 200 to 400 MB, before the change and after it.
 - **Where the peak is.** Noise reduction, about 900 MB on top of the picture it works on.
 - **Not covered:** opening another frame, making thumbnails or importing while an export runs. Each reads a full-size scan and does not wait for the export, so the limit can be passed then. This was not measured.
+
+## Memory after scrolling a large library (U-42)
+
+Looked into on 2027-01-01 in the real window, on the machine of Q-06 and with the same artificial library of 5,000 frames, at commit eccac8a (after P-52). Counted as in Q-06: private working set of the app and its WebView2 processes. **The owner raised the limit from 300 to 400 MB; the app was not changed.**
+
+Ten seconds after scrolling, six runs of the full scroll test gave 302 to 307 MB. Right after it they were at 397 to 406 MB. One run of a shorter test (a single pass through the grid) was still at 369 MB after ten seconds, and the highest figure of Q-06 was 386 MB.
+
+Three things add up. The app's page leaks nothing: the number of elements in it stays the same, and a forced clean-up after WebView2's own frees nothing more.
+
+| What | Process | After the start | Ten seconds after scrolling |
+|---|---|---|---|
+| About 2,000 thumbnails uploaded for drawing. WebView2 keeps that many, though at most about 60 are in the page | graphics | 25 to 30 MB | 100 to 107 MB |
+| The last 600 thumbnails as files, which the app keeps on purpose (34 MB) | browser | 26 to 30 MB | 67 to 71 MB |
+| What laying out the cells leaves behind, until WebView2 cleans up | page | 35 to 40 MB | 104 to 107 MB cleaned up, about 160 MB before |
+
+- **Why some runs were much higher.** WebView2 decides itself when to clean up, usually within ten seconds. The runs of 369 to 386 MB were read before that.
+- **Graphics memory.** The graphics process holds about 840 MB of private bytes after scrolling, 130 MB after the start. WebView2 reports 263 MB of uploaded pictures in it. On a computer without a graphics card of its own, these pictures are in normal memory. This was not measured.
+
+What was tried, on a test copy (one to three runs each, ten seconds after scrolling):
+
+| Change | Result | Why not |
+|---|---|---|
+| Two start options of WebView2: at most 64 MB of uploaded pictures (`--force-gpu-mem-discardable-limit-mb`), and a clean-up asked for by the page (`--js-flags=--expose-gc`) | 248 to 259 MB, scrolling and Develop as fast as before | works, but Microsoft advises against such options in finished apps; the owner chose the higher limit |
+| Thumbnails drawn on canvases at the size they are shown, 120 to 600 files kept | 196 to 346 MB | not reliable, and after a jump the thumbnails come 20 to 30 ms later |
+| WebView2's low memory target for a moment | 275 to 299 MB | moves the page's memory out and frees almost none of it |
+| Rows used again, a simpler cell layout | no less left behind | no use |
+
+Not measured: a Mac, and a window much larger than 1280 x 800.

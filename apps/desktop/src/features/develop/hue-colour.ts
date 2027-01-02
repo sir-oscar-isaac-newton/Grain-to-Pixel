@@ -35,8 +35,8 @@ const REC2020_TO_SRGB = [
 export const MIXER_BAND_HUES: readonly number[] = [20, 58, 110, 143, 195, 264, 296, 328];
 
 /** Lightness and chroma of a band swatch, the same for all bands. */
-const BAND_LIGHTNESS = 0.72;
-const BAND_CHROMA = 0.15;
+export const BAND_LIGHTNESS = 0.72;
+export const BAND_CHROMA = 0.15;
 
 /** The fully saturated colour of a hue (HSV, value and saturation 1): the ramp of `hue_rgb`. */
 function hueRgb(hueDeg: number): [number, number, number] {
@@ -58,16 +58,35 @@ function clippedSrgb(rgb2020: readonly [number, number, number]): number[] {
   );
 }
 
+/** Linear sRGB values, 0 to 1, as CSS `rgb()`. */
+function srgbCss(linear: readonly number[]): string {
+  const [r, g, b] = linear.map((c) => Math.round(encode(c) * CHANNEL_MAX));
+  return `rgb(${r} ${g} ${b})`;
+}
+
+/** The linear sRGB of a hue's fully saturated colour, clipped, at full brightness. */
+function tintLinear(hueDeg: number): number[] {
+  const linear = clippedSrgb(hueRgb(hueDeg));
+  const peak = Math.max(...linear, Number.EPSILON);
+  return linear.map((c) => c / peak);
+}
+
 /**
  * The screen colour of a split toning hue: the hue's fully saturated colour (read as linear
  * Rec.2020, as the pipeline does) in sRGB, clipped to the gamut and shown at full brightness.
  * The hue wraps at 360 degrees.
  */
 export function tintCss(hueDeg: number): string {
-  const linear = clippedSrgb(hueRgb(hueDeg));
-  const peak = Math.max(...linear, Number.EPSILON);
-  const [r, g, b] = linear.map((c) => Math.round(encode(c / peak) * CHANNEL_MAX));
-  return `rgb(${r} ${g} ${b})`;
+  return srgbCss(tintLinear(hueDeg));
+}
+
+/** The weights of the luminance of linear sRGB (Rec.709). */
+const SRGB_LUMA = [0.2126, 0.7152, 0.0722] as const;
+
+/** The grey that is as bright as `tintCss` of a hue: split toning keeps the brightness. */
+export function tintGreyCss(hueDeg: number): string {
+  const luma = tintLinear(hueDeg).reduce((sum, c, i) => sum + c * (SRGB_LUMA[i] ?? 0), 0);
+  return srgbCss([luma, luma, luma]);
 }
 
 /** A left to right gradient over the whole hue range, a stop every 30 degrees (13 stops). */
@@ -75,7 +94,7 @@ export function hueGradientCss(): string {
   const stops = Array.from({ length: FULL_TURN_DEG / GRADIENT_STEP_DEG + 1 }, (_, i) =>
     tintCss(i * GRADIENT_STEP_DEG),
   );
-  return `linear-gradient(to right, ${stops.join(', ')})`;
+  return gradientCss(stops);
 }
 
 /**
@@ -84,11 +103,14 @@ export function hueGradientCss(): string {
  */
 export const MIXER_HUE_MAX_DEG = 30;
 
-/** A colour of the band swatches and gradients, as CSS `oklch()`; the hue wraps into [0, 360). */
-function bandColourCss(hueDeg: number): string {
+/** A colour as CSS `oklch()`; the hue wraps into [0, 360). */
+export function oklchCss(lightness: number, chroma: number, hueDeg: number): string {
   const hue = ((hueDeg % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG;
-  return `oklch(${BAND_LIGHTNESS} ${BAND_CHROMA} ${hue}deg)`;
+  return `oklch(${lightness} ${chroma} ${hue}deg)`;
 }
+
+/** A colour of the band swatches and gradients. */
+const bandColourCss = (hueDeg: number) => oklchCss(BAND_LIGHTNESS, BAND_CHROMA, hueDeg);
 
 /** The colour of a mixer band (its index in the recipe), as CSS `oklch()`. */
 export function bandCss(index: number): string {
@@ -102,7 +124,7 @@ export function bandCss(index: number): string {
 export function bandHueGradientCss(index: number): string {
   const hue = MIXER_BAND_HUES[index] ?? 0;
   const stops = [hue - MIXER_HUE_MAX_DEG, hue, hue + MIXER_HUE_MAX_DEG].map(bandColourCss);
-  return `linear-gradient(to right, ${stops.join(', ')})`;
+  return gradientCss(stops);
 }
 
 /**
@@ -119,17 +141,24 @@ export type BalanceAxis = Extract<ColourKey, 'red_cyan' | 'green_magenta' | 'blu
 const BALANCE_AXES: readonly BalanceAxis[] = ['red_cyan', 'green_magenta', 'blue_yellow'];
 
 /** A linear Rec.2020 triple as CSS `rgb()` in sRGB, clipped to the gamut, brightness kept. */
-function linearRec2020Css(rgb2020: readonly [number, number, number]): string {
-  const [r, g, b] = clippedSrgb(rgb2020).map((c) => Math.round(encode(c) * CHANNEL_MAX));
-  return `rgb(${r} ${g} ${b})`;
+export function linearRec2020Css(rgb2020: readonly [number, number, number]): string {
+  return srgbCss(clippedSrgb(rgb2020));
 }
 
-/** Mid grey with the pipeline's gains of a colour balance axis at `a` (-1 to 1) applied. */
-function balanceStopCss(axisIndex: number, a: number): string {
-  const rgb = [0, 1, 2].map(
-    (c) => MID_GREY * 2 ** (c === axisIndex ? a * AXIS_STOPS : (-a * AXIS_STOPS) / 2),
-  );
-  return linearRec2020Css([rgb[0] ?? 0, rgb[1] ?? 0, rgb[2] ?? 0]);
+/** A linear Rec.2020 grey with a gain per channel, in stops. */
+export function castCss(grey: number, stops: readonly [number, number, number]): string {
+  return linearRec2020Css([grey * 2 ** stops[0], grey * 2 ** stops[1], grey * 2 ** stops[2]]);
+}
+
+/** A grey with `stops` on one channel and half of it against it on the two others. */
+export function channelCastCss(grey: number, channel: number, stops: number): string {
+  const of = (c: number) => (c === channel ? stops : -stops / 2);
+  return castCss(grey, [of(0), of(1), of(2)]);
+}
+
+/** A left to right gradient through the colours, evenly spaced. */
+export function gradientCss(colours: readonly string[]): string {
+  return `linear-gradient(to right, ${colours.join(', ')})`;
 }
 
 /**
@@ -138,6 +167,5 @@ function balanceStopCss(axisIndex: number, a: number): string {
  */
 export function axisGradientCss(axis: BalanceAxis): string {
   const index = BALANCE_AXES.indexOf(axis);
-  const stops = [-1, 0, 1].map((a) => balanceStopCss(index, a));
-  return `linear-gradient(to right, ${stops.join(', ')})`;
+  return gradientCss([-1, 0, 1].map((a) => channelCastCss(MID_GREY, index, a * AXIS_STOPS)));
 }

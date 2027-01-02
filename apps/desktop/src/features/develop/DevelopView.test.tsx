@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../app/store';
@@ -1915,8 +1915,9 @@ describe('DevelopView', () => {
         expect(level('Black point, red')).toBeCloseTo(0.7 + Math.log10(0.8 / 0.4), 6);
       });
 
-      it('drops the answer to a pick once another frame is open', async () => {
-        for (const late of ['the sample', 'the moved recipe']) {
+      it.each(['the sample', 'the moved recipe'])(
+        'drops the answer to a pick once another frame is open: %s',
+        async (late) => {
           const answer = deferred<never>();
           const command = late === 'the sample' ? ipc.developSampleBase : ipc.recipeChangeBase;
           command.mockImplementationOnce(() => answer.promise);
@@ -1939,10 +1940,8 @@ describe('DevelopView', () => {
           expect(screen.queryByText('Picked on this frame.')).not.toBeInTheDocument();
           expect(screen.queryByText(picked)).not.toBeInTheDocument();
           expect(pickButton()).toBeEnabled();
-          cleanup();
-          command.mockClear();
-        }
-      });
+        },
+      );
 
       it('drops a late “Use the roll’s base” once another frame is open', async () => {
         showTab('film');
@@ -2198,12 +2197,7 @@ describe('DevelopView', () => {
       });
     });
 
-    it('can be looked at but not used in a library from a newer version', async () => {
-      openLibrary({ read_only: true });
-      open(1);
-      render(<DevelopView />);
-      await canvas();
-      expect(await screen.findByText(/This library cannot be changed/)).toBeInTheDocument();
+    describe('in a library from a newer version', () => {
       const off = (name: string, role = 'button') =>
         expect(screen.getByRole(role, { name })).toBeDisabled();
       const checks: Array<[Parameters<typeof showTab>[0], () => void]> = [
@@ -2232,8 +2226,15 @@ describe('DevelopView', () => {
         ['colour', () => off('Black and white', 'checkbox')],
         ['detail', () => undefined],
       ];
-      for (const [tab, check] of checks) {
+
+      // One test per tab: together they take too long for one test on a slow machine.
+      it.each(checks)('can be looked at but not used on the %s tab', async (tab, check) => {
         showTab(tab);
+        openLibrary({ read_only: true });
+        open(1);
+        render(<DevelopView />);
+        await canvas();
+        expect(await screen.findByText(/This library cannot be changed/)).toBeInTheDocument();
         for (const slider of screen.getAllByRole('slider')) {
           // A slider of the panels, or a point of a curve.
           const disabled =
@@ -2242,7 +2243,7 @@ describe('DevelopView', () => {
         }
         check();
         await expectNoA11yViolations(document.body);
-      }
+      });
     });
   });
 

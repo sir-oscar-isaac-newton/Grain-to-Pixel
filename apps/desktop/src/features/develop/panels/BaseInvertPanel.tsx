@@ -19,6 +19,7 @@ import {
   type Triple,
 } from '../recipe-parts';
 import { resetLevels } from '../recipe-reset';
+import { sliderTrack } from '../slider-tracks';
 import { fixed } from './format';
 import { PanelSection } from './PanelSection';
 
@@ -171,6 +172,7 @@ export function LevelsPanel({
 }: LevelsPanelProps) {
   const { t, i18n } = useTranslation();
   const levels = levelsOf(recipe);
+  const blackAndWhite = isBlackAndWhite(recipe);
   const number = fixed(i18n.language, 3);
   const daylightText = (value: number) => {
     const text = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(value);
@@ -213,7 +215,7 @@ export function LevelsPanel({
             : t('develop.levels.preparingFrame')}
         </Status>
       )}
-      {!isBlackAndWhite(recipe) && (
+      {!blackAndWhite && (
         <div className={styles.sliders}>
           <Slider
             label={t('develop.levels.daylight')}
@@ -223,6 +225,7 @@ export function LevelsPanel({
             step={DAYLIGHT_STEP}
             format={daylightText}
             description={t('develop.levels.daylightHint')}
+            trackGradient={sliderTrack({ kind: 'daylight' })}
             disabled={locked}
             onReset={() => resetSlider(withDaylight(recipe, 0))}
             onChange={(next, dragging) => onChange(withDaylight(recipe, next), { dragging })}
@@ -251,6 +254,7 @@ export function LevelsPanel({
                 step={LEVEL_STEP}
                 format={number}
                 disabled={locked}
+                trackGradient={sliderTrack({ kind: 'point', end: kind, channel, blackAndWhite })}
                 onReset={
                   auto && autoLevels
                     ? () => {

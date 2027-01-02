@@ -4,6 +4,7 @@ import type { Recipe } from '../../../shared/ipc';
 import styles from '../develop.module.css';
 import { curvesOf, toneOf, withCurve, withTone, type ToneKey } from '../recipe-parts';
 import { resetCurves, resetLight } from '../recipe-reset';
+import { sliderTrack } from '../slider-tracks';
 import { fixed } from './format';
 import { PanelSection } from './PanelSection';
 
@@ -52,6 +53,7 @@ export function LightPanel({ recipe, readOnly, working, onChange, auto = null }:
           step={0.01}
           format={stops}
           disabled={locked}
+          trackGradient={sliderTrack({ kind: 'tone', key: 'exposure_ev' })}
           onReset={
             autoTone && (() => resetSlider(withTone(recipe, { exposure_ev: autoTone.exposure_ev })))
           }
@@ -69,6 +71,7 @@ export function LightPanel({ recipe, readOnly, working, onChange, auto = null }:
             step={1}
             format={whole}
             disabled={locked}
+            trackGradient={sliderTrack({ kind: 'tone', key })}
             onReset={autoTone && (() => resetSlider(withTone(recipe, { [key]: autoTone[key] })))}
             onChange={(next, dragging) => onChange(withTone(recipe, { [key]: next }), { dragging })}
           />

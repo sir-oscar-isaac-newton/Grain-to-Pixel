@@ -4,7 +4,7 @@ import { HeldButton, Slider } from '@gtp/ui';
 import type { Recipe } from '../../../shared/ipc';
 import { Status } from '../../../shared/announce/Status';
 import styles from '../develop.module.css';
-import { type BalanceAxis, axisGradientCss, bandCss, bandHueGradientCss } from '../hue-colour';
+import { bandCss } from '../hue-colour';
 import {
   colourOf,
   mixerOf,
@@ -19,6 +19,7 @@ import {
   type ColourKey,
 } from '../recipe-parts';
 import { resetColourBalance, resetMixer, resetMono, resetSplitTone } from '../recipe-reset';
+import { sliderTrack } from '../slider-tracks';
 import { fixed } from './format';
 import { PanelSection } from './PanelSection';
 import { SplitToneSliders } from './SplitToneSliders';
@@ -31,8 +32,6 @@ const BALANCE: readonly ColourKey[] = [
   'green_magenta',
   'blue_yellow',
 ];
-const isBalanceAxis = (key: ColourKey): key is BalanceAxis =>
-  key === 'red_cyan' || key === 'green_magenta' || key === 'blue_yellow';
 const SATURATION_MAX = 2;
 const MIX_MAX = 2;
 const MIX_STEP = 0.01;
@@ -125,7 +124,7 @@ export function ColourBalancePanel({
             step={1}
             format={whole}
             disabled={locked}
-            trackGradient={isBalanceAxis(key) ? axisGradientCss(key) : undefined}
+            trackGradient={sliderTrack({ kind: 'colour', key })}
             onReset={
               autoColour && (() => resetSlider(withColour(recipe, { [key]: autoColour[key] })))
             }
@@ -144,6 +143,7 @@ export function ColourBalancePanel({
               step={MIX_STEP}
               format={hundredths}
               disabled={locked}
+              trackGradient={sliderTrack({ kind: 'colour', key: 'saturation' })}
               onReset={
                 autoColour &&
                 (() => resetSlider(withColour(recipe, { saturation: autoColour.saturation })))
@@ -160,6 +160,7 @@ export function ColourBalancePanel({
               step={1}
               format={whole}
               disabled={locked}
+              trackGradient={sliderTrack({ kind: 'colour', key: 'vibrance' })}
               onReset={
                 autoColour &&
                 (() => resetSlider(withColour(recipe, { vibrance: autoColour.vibrance })))
@@ -221,6 +222,7 @@ export function MonoPanel({
               step={MIX_STEP}
               format={hundredths}
               disabled={locked}
+              trackGradient={sliderTrack({ kind: 'mix', channel })}
               onReset={
                 autoMix &&
                 (() => {
@@ -286,7 +288,7 @@ export function MixerPanel({
             key={`${mixerMode}-${band}`}
             label={t(`develop.mixer.band.${band}`)}
             swatch={bandCss(index)}
-            trackGradient={mixerMode === 'hue' ? bandHueGradientCss(index) : undefined}
+            trackGradient={sliderTrack({ kind: 'mixer', mode: mixerMode, band: index })}
             value={mixer[mixerMode][index] ?? 0}
             min={-100}
             max={100}

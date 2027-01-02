@@ -1505,6 +1505,15 @@
       "number": 483,
       "title": "Fix double-click in the Library and slider values that stick",
       "branch": "fix/issue-483-double-click-slider",
+      "status": "completed",
+      "pr": 490,
+      "commit": "5e904eb"
+    },
+    {
+      "id": "U-44",
+      "number": 491,
+      "title": "Put the editing controls in five tabs",
+      "branch": "feat/issue-491-develop-tabs",
       "status": "in_progress",
       "pr": null,
       "commit": null

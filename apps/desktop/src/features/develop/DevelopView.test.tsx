@@ -19,6 +19,7 @@ import { resetThumbnails } from '../library/thumbnails';
 import { DevelopView } from './DevelopView';
 import { regionToFrame } from './pick-geometry';
 import { baseOf, daylightOf, geometryOf, levelsOf } from './recipe-parts';
+import { showTab } from './tab-test-support';
 import { RELEASE_EDGE, SAVE_DELAY_MS, WHOLE_SCAN_GEOMETRY } from './use-develop';
 
 vi.mock('../../shared/ipc', async () => (await import('../library/fake-ipc')).ipc);
@@ -127,33 +128,33 @@ describe('DevelopView', () => {
           invert: { black: [0, 0, 0], white: [1, 1, 1], combine: [0.3, 0.5, 0.2] },
         });
 
-      it('shows the Black and white panel instead of the colour controls, no colour noise and a luma histogram', async () => {
+      it('shows Paper grade in place of Colour balance, no colour noise and a luma histogram', async () => {
         state.recipes['summer-f00001'] = blackAndWhite('bw');
         openLibrary();
         open(1);
         render(<DevelopView />);
         await canvas();
-        expect(await screen.findByRole('heading', { name: 'Black and white' })).toBeInTheDocument();
+        expect(await screen.findByRole('heading', { name: 'Paper grade' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Grade 2' })).toBeInTheDocument();
-        expect(screen.queryByRole('heading', { name: 'Colour' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'Colour balance' })).not.toBeInTheDocument();
         expect(screen.queryByRole('slider', { name: 'Temperature' })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Pick neutral grey' })).not.toBeInTheDocument();
-        expect(screen.getByRole('slider', { name: 'Luminance' })).toBeInTheDocument();
-        expect(screen.queryByRole('slider', { name: 'Colour' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Pick grey' })).not.toBeInTheDocument();
         const histogram = screen.getByRole('img', { name: 'Histogram of the picture shown' });
         expect(histogram.querySelectorAll('path')).toHaveLength(1);
         await expectNoA11yViolations(document.body);
+        showTab('detail');
+        expect(screen.getByRole('slider', { name: 'Luminance' })).toBeInTheDocument();
+        expect(screen.queryByRole('slider', { name: 'Colour' })).not.toBeInTheDocument();
       });
 
-      it('keeps the Colour panel, colour noise and four histogram paths for a colour frame', async () => {
+      it('keeps Colour balance, colour noise and four histogram paths for a colour frame', async () => {
         openLibrary();
         open(1);
         render(<DevelopView />);
         await canvas();
-        expect(
-          await screen.findByRole('button', { name: 'Pick neutral grey' }),
-        ).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'Pick grey' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Grade 2' })).not.toBeInTheDocument();
+        showTab('detail');
         expect(screen.getByRole('slider', { name: 'Colour' })).toBeInTheDocument();
         const histogram = screen.getByRole('img', { name: 'Histogram of the picture shown' });
         expect(histogram.querySelectorAll('path')).toHaveLength(4);
@@ -166,8 +167,8 @@ describe('DevelopView', () => {
         open(1);
         render(<DevelopView />);
         await canvas();
-        await user.click(await screen.findByRole('button', { name: 'Pick neutral grey' }));
-        expect(screen.getByRole('button', { name: 'Pick neutral grey' })).toHaveAttribute(
+        await user.click(await screen.findByRole('button', { name: 'Pick grey' }));
+        expect(screen.getByRole('button', { name: 'Pick grey' })).toHaveAttribute(
           'aria-pressed',
           'true',
         );
@@ -175,7 +176,7 @@ describe('DevelopView', () => {
         expect(await screen.findByRole('button', { name: 'Grade 2' })).toBeInTheDocument();
         expect(document.querySelector('[class*="picking"]')).toBeNull();
         await user.click(within(strip()).getAllByRole('option')[0] as HTMLElement);
-        expect(await screen.findByRole('button', { name: 'Pick neutral grey' })).toHaveAttribute(
+        expect(await screen.findByRole('button', { name: 'Pick grey' })).toHaveAttribute(
           'aria-pressed',
           'false',
         );
@@ -611,6 +612,7 @@ describe('DevelopView', () => {
 
     it('does nothing while something is being picked, or in a library that cannot be changed', async () => {
       const user = await openFrame();
+      showTab('film');
       await user.click(screen.getByRole('button', { name: 'Pick film base' }));
       await screen.findByText(/Click the clear film edge/);
       ipc.developRender.mockClear();
@@ -751,6 +753,7 @@ describe('DevelopView', () => {
     /** Opens frame 1 and turns picking on, with the whole scan on screen. */
     async function startPicking() {
       const user = userEvent.setup();
+      showTab('film');
       openLibrary();
       open(1);
       render(<DevelopView />);
@@ -768,6 +771,7 @@ describe('DevelopView', () => {
 
       async function openFrame() {
         const user = userEvent.setup();
+        showTab('crop');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -867,6 +871,8 @@ describe('DevelopView', () => {
 
         it('resizes it with the sliders for its sides', async () => {
           const user = await openFrame();
+          await user.click(screen.getByRole('button', { name: 'Edit crop' }));
+          await screen.findByText(/Drag the frame or its sides/);
           const bottom = screen.getByRole('slider', { name: 'Bottom side' });
           bottom.focus();
           await user.keyboard('{PageDown}');
@@ -913,6 +919,7 @@ describe('DevelopView', () => {
 
         async function openFrame() {
           const user = userEvent.setup();
+          showTab('crop');
           openLibrary();
           open(1);
           render(<DevelopView />);
@@ -1034,6 +1041,7 @@ describe('DevelopView', () => {
 
       async function openFrame() {
         const user = userEvent.setup();
+        showTab('detail');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -1060,16 +1068,23 @@ describe('DevelopView', () => {
         );
       });
 
-      it('puts the noise reduction and the sharpening back together', async () => {
+      it('puts the noise reduction and the sharpening back, each with its own reset', async () => {
         const user = await openFrame();
         screen.getByRole('slider', { name: 'Luminance' }).focus();
         await user.keyboard('{End}');
         screen.getByRole('slider', { name: 'Amount' }).focus();
         await user.keyboard('{End}');
-        const reset = screen.getByRole('button', { name: 'Reset Detail to automatic' });
+        const reset = screen.getByRole('button', { name: 'Reset Noise reduction to automatic' });
         await waitFor(() => expect(reset).toBeEnabled());
         await user.click(reset);
         await waitFor(() => expect(noiseOf(savedRecipe())).toEqual({ luminance: 0, color: 0 }), {
+          timeout: SAVE_DELAY_MS * 4,
+        });
+        expect(sharpenOf(savedRecipe())).toEqual({ amount: 150, radius_px: 1 });
+        await user.click(
+          screen.getByRole('button', { name: 'Reset Output sharpening to automatic' }),
+        );
+        await waitFor(() => expect(sharpenOf(savedRecipe()).amount).toBe(0), {
           timeout: SAVE_DELAY_MS * 4,
         });
         expect(sharpenOf(savedRecipe())).toEqual({ amount: 0, radius_px: 1 });
@@ -1106,7 +1121,9 @@ describe('DevelopView', () => {
         const user = await openFrame();
         screen.getByRole('slider', { name: 'Amount' }).focus();
         await user.keyboard('{End}');
-        const reset = screen.getByRole('button', { name: 'Reset Detail to automatic' });
+        const reset = screen.getByRole('button', {
+          name: 'Reset Output sharpening to automatic',
+        });
         await waitFor(() => expect(reset).toBeEnabled());
         await user.click(reset);
         await waitFor(() => expect(sharpenOf(savedRecipe())).toEqual({ amount: 0, radius_px: 1 }), {
@@ -1119,12 +1136,15 @@ describe('DevelopView', () => {
       });
 
       it('is out of reach in a library that cannot be changed', async () => {
+        showTab('detail');
         openLibrary({ read_only: true });
         open(1);
         render(<DevelopView />);
         await canvas();
         expect(screen.getByRole('slider', { name: 'Amount' })).toHaveAttribute('data-disabled');
-        expect(screen.getByRole('button', { name: 'Reset Detail to automatic' })).toBeDisabled();
+        for (const name of ['Noise reduction', 'Output sharpening', 'Effects']) {
+          expect(screen.getByRole('button', { name: `Reset ${name} to automatic` })).toBeDisabled();
+        }
       });
 
       it('has no accessibility violations', async () => {
@@ -1145,6 +1165,7 @@ describe('DevelopView', () => {
       async function openFrame(hasIr = true) {
         state.hasIr = hasIr;
         const user = userEvent.setup();
+        showTab('film');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -1219,6 +1240,7 @@ describe('DevelopView', () => {
       });
 
       it('is out of reach in a library that cannot be changed', async () => {
+        showTab('film');
         state.hasIr = true;
         openLibrary({ read_only: true });
         open(1);
@@ -1322,7 +1344,7 @@ describe('DevelopView', () => {
     });
 
     describe('the Colour panel', () => {
-      const neutralButton = () => screen.getByRole('button', { name: 'Pick neutral grey' });
+      const neutralButton = () => screen.getByRole('button', { name: 'Pick grey' });
       const slider = (name: string) => screen.getByRole('slider', { name });
 
       async function openFrame() {
@@ -1400,14 +1422,16 @@ describe('DevelopView', () => {
 
       it('is one pick at a time, and Escape cancels it', async () => {
         const user = await openFrame();
+        showTab('film');
         await user.click(screen.getByRole('button', { name: 'Pick white point' }));
         await screen.findByText(/brightest part/);
+        // The neutral picker is on another tab, and changing the tab ends the pick in progress.
+        await user.click(screen.getByRole('tab', { name: /^Basic/ }));
         await user.click(neutralButton());
         expect(neutralButton()).toHaveAttribute('aria-pressed', 'true');
-        expect(screen.getByRole('button', { name: 'Pick white point' })).toHaveAttribute(
-          'aria-pressed',
-          'false',
-        );
+        expect(
+          screen.getByRole('button', { name: 'Pick white point', hidden: true }),
+        ).toHaveAttribute('aria-pressed', 'false');
         await user.keyboard('{Escape}');
         expect(neutralButton()).toHaveAttribute('aria-pressed', 'false');
         expect(useUiStore.getState().view).toBe('develop');
@@ -1417,15 +1441,19 @@ describe('DevelopView', () => {
       it('switches to black and white, which hides saturation and vibrance and saves', async () => {
         const user = await openFrame();
         expect(slider('Saturation')).toBeInTheDocument();
+        showTab('colour');
         await user.click(screen.getByRole('checkbox', { name: 'Black and white' }));
         expect(await screen.findByRole('group', { name: 'Channel mix' })).toBeInTheDocument();
+        showTab('basic');
         expect(screen.queryByRole('slider', { name: 'Saturation' })).not.toBeInTheDocument();
         await waitFor(() => expect(ipc.recipeSave).toHaveBeenCalledTimes(1), {
           timeout: SAVE_DELAY_MS * 4,
         });
         expect(savedRecipe()).toMatchObject({ mono: { enabled: true } });
 
+        showTab('colour');
         await user.click(screen.getByRole('checkbox', { name: 'Black and white' }));
+        showTab('basic');
         expect(await screen.findByRole('slider', { name: 'Saturation' })).toBeInTheDocument();
       });
 
@@ -1449,6 +1477,7 @@ describe('DevelopView', () => {
       /** Opens frame 1 and turns picking of the white or black point on. */
       async function startLevelPicking(name: string, hint: RegExp) {
         const user = userEvent.setup();
+        showTab('film');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -1842,7 +1871,9 @@ describe('DevelopView', () => {
         await startPicking();
         click();
         await waitFor(() => expect(pickButton()).toBeDisabled());
-        expect(screen.getByRole('slider', { name: 'Contrast' })).toHaveAttribute('data-disabled');
+        expect(screen.getByRole('slider', { name: 'Contrast', hidden: true })).toHaveAttribute(
+          'data-disabled',
+        );
         // Nor does a second click pick again.
         click();
         expect(ipc.developSampleBase).toHaveBeenCalledTimes(1);
@@ -1914,6 +1945,7 @@ describe('DevelopView', () => {
       });
 
       it('drops a late “Use the roll’s base” once another frame is open', async () => {
+        showTab('film');
         state.recipes['summer-f00001'] = makeRecipe('saved', {
           base: { source: 'manual', rgb: [0.3, 0.3, 0.3] },
         });
@@ -1936,6 +1968,7 @@ describe('DevelopView', () => {
       });
 
       it('says when the roll’s base could not be used, and changes nothing', async () => {
+        showTab('film');
         state.recipes['summer-f00001'] = makeRecipe('saved', {
           base: { source: 'manual', rgb: [0.3, 0.3, 0.3] },
         });
@@ -2018,6 +2051,7 @@ describe('DevelopView', () => {
     describe('the levels', () => {
       it('re-runs the automatic levels and saves them', async () => {
         const user = userEvent.setup();
+        showTab('film');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -2050,6 +2084,7 @@ describe('DevelopView', () => {
       it('fits the levels to the roll’s base, or to the base picked on the frame', async () => {
         state.rollBase = [0.7, 0.5, 0.4];
         const user = userEvent.setup();
+        showTab('film');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -2082,6 +2117,7 @@ describe('DevelopView', () => {
 
       it('says when the automatic levels cannot be found, and changes nothing', async () => {
         const user = userEvent.setup();
+        showTab('film');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -2100,6 +2136,7 @@ describe('DevelopView', () => {
 
       it('overrides the levels with a slider, shows a sharp picture at once, and saves', async () => {
         const user = userEvent.setup();
+        showTab('film');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -2129,6 +2166,7 @@ describe('DevelopView', () => {
       it('says when an edit could not be saved', async () => {
         state.saveFails = 'The disk is full.';
         const user = userEvent.setup();
+        showTab('film');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -2143,6 +2181,7 @@ describe('DevelopView', () => {
 
       it('saves an edit that is waiting when another frame is opened', async () => {
         const user = userEvent.setup();
+        showTab('film');
         openLibrary();
         open(1);
         render(<DevelopView />);
@@ -2165,23 +2204,48 @@ describe('DevelopView', () => {
       render(<DevelopView />);
       await canvas();
       expect(await screen.findByText(/This library cannot be changed/)).toBeInTheDocument();
-      expect(pickButton()).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Re-run auto levels' })).toBeDisabled();
-      for (const slider of screen.getAllByRole('slider')) {
-        // A slider of the panels, or a point of a curve.
-        const disabled =
-          slider.hasAttribute('data-disabled') || slider.getAttribute('aria-disabled') === 'true';
-        expect(disabled).toBe(true);
+      const off = (name: string, role = 'button') =>
+        expect(screen.getByRole(role, { name })).toBeDisabled();
+      const checks: Array<[Parameters<typeof showTab>[0], () => void]> = [
+        [
+          'film',
+          () => {
+            expect(pickButton()).toBeDisabled();
+            off('Re-run auto levels');
+          },
+        ],
+        [
+          'crop',
+          () => {
+            off('Edit crop');
+            off('Rotate right');
+          },
+        ],
+        [
+          'basic',
+          () => {
+            off('Pick grey');
+            off('Add point');
+            off('Reset curve');
+          },
+        ],
+        ['colour', () => off('Black and white', 'checkbox')],
+        ['detail', () => undefined],
+      ];
+      for (const [tab, check] of checks) {
+        showTab(tab);
+        for (const slider of screen.getAllByRole('slider')) {
+          // A slider of the panels, or a point of a curve.
+          const disabled =
+            slider.hasAttribute('data-disabled') || slider.getAttribute('aria-disabled') === 'true';
+          expect(disabled).toBe(true);
+        }
+        check();
+        await expectNoA11yViolations(document.body);
       }
-      expect(screen.getByRole('button', { name: 'Pick neutral grey' })).toBeDisabled();
-      expect(screen.getByRole('checkbox', { name: 'Black and white' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Add point' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Edit crop' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Rotate right' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Reset curve' })).toBeDisabled();
-      await expectNoA11yViolations(document.body);
     });
   });
+
   describe('accessibility', () => {
     it('has no violations: empty, open, and showing "before"', async () => {
       const empty = render(<DevelopView />);
@@ -2203,6 +2267,7 @@ describe('DevelopView', () => {
 
     it('has no violations while the film base is being picked', async () => {
       const user = userEvent.setup();
+      showTab('film');
       openLibrary();
       open(2);
       const { container } = render(<DevelopView />);

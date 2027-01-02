@@ -34,7 +34,7 @@ const percent = (value: number) => `${Number((value * 100).toFixed(3))}%`;
  * The crop drawn over the whole scan: the rest of the picture is dimmed. The crop is dragged to
  * move it and by its sides and corners to resize it (pointer, pen or touch), and the arrow keys
  * move it when it has focus (0.5%, or 5% with Shift). The handles are for the pointer only: the
- * sides can also be set with the sliders of the Geometry panel.
+ * sides can also be set with the sliders of the Crop section.
  */
 export function CropOverlay({ crop, style, disabled, lock, label, onChange }: CropOverlayProps) {
   const layer = useRef<HTMLDivElement>(null);

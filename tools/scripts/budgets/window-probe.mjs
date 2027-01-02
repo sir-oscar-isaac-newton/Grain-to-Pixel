@@ -174,10 +174,10 @@ export function since(from) {
 
 /**
  * Where an element of the window is, scrolled into view: a `button` of the Develop view by its
- * text, a `slider`'s thumb by its label, the picture's `stage`, or else the first frame of the grid.
- * With `focus` it takes the keys.
+ * text, a `slider`'s thumb by its label, a `tab` of the side column by its name, the picture's
+ * `stage`, or else the first frame of the grid. With `focus` it takes the keys.
  */
-export function locate({ button, slider, stage, focus }) {
+export function locate({ button, slider, tab, stage, focus }) {
   const view = document.querySelector('section[aria-labelledby="develop-title"]');
   const named = (thumb) =>
     document.getElementById(thumb.getAttribute('aria-labelledby'))?.textContent === slider;
@@ -185,10 +185,13 @@ export function locate({ button, slider, stage, focus }) {
     ? [...view.querySelectorAll('button')].find((b) => b.textContent.trim() === button)
     : slider
       ? [...view.querySelectorAll('[role="slider"]')].find(named)
-      : stage
-        ? view.querySelector('[aria-busy][tabindex="0"]')
-        : document.querySelector('[role="gridcell"]');
-  if (!element) throw new Error(`not on screen: ${button ?? slider ?? 'stage or frame'}`);
+      : tab
+        ? // By its own words: a changed tab also has a hidden ", changed".
+          [...view.querySelectorAll('[role="tab"]')].find((t) => t.firstChild?.textContent === tab)
+        : stage
+          ? view.querySelector('[aria-busy][tabindex="0"]')
+          : document.querySelector('[role="gridcell"]');
+  if (!element) throw new Error(`not on screen: ${button ?? slider ?? tab ?? 'stage or frame'}`);
   element.scrollIntoView({ block: 'nearest' });
   if (focus) element.focus();
   const box = element.getBoundingClientRect();

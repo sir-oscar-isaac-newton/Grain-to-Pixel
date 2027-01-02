@@ -12,8 +12,8 @@ import {
   type SplitToneSetting,
   type ToningName,
 } from '../recipe-parts';
-import { resetBlackWhite } from '../recipe-reset';
-import { ResetPanelButton } from './ResetPanelButton';
+import { resetPaperGrade, resetSplitTone } from '../recipe-reset';
+import { PanelSection } from './PanelSection';
 import { SplitToneSliders } from './SplitToneSliders';
 
 const GRADES = [0, 1, 2, 3, 4, 5] as const;
@@ -22,7 +22,7 @@ const TONINGS = Object.keys(TONING_PRESETS) as ToningName[];
 const sameTone = (a: SplitToneSetting, b: SplitToneSetting) =>
   (Object.keys(b) as Array<keyof SplitToneSetting>).every((key) => a[key] === b[key]);
 
-interface BlackWhitePanelProps {
+interface BlackWhiteSectionProps {
   recipe: Recipe;
   /** The library cannot be changed: everything is shown but nothing can be edited. */
   readOnly: boolean;
@@ -35,86 +35,94 @@ interface BlackWhitePanelProps {
 }
 
 /**
- * The Black and white panel, shown instead of the Colour panel for a black-and-white frame: the
- * paper grade (a set of contrast steps, which are the Tone panel's contrast) and the toning (presets
- * that set the five split toning values, which stay editable below). The colour controls do
- * nothing for such a frame, so they are not shown.
+ * Paper grade, shown in place of Colour balance for a black-and-white frame: a set of contrast
+ * steps, which are the Light section's contrast.
  */
-export function BlackWhitePanel({
+export function PaperGradePanel({
   recipe,
   readOnly,
   working,
   auto = null,
   onChange,
-}: BlackWhitePanelProps) {
+}: BlackWhiteSectionProps) {
   const { t } = useTranslation();
   const locked = readOnly || working;
   const contrast = toneOf(recipe).contrast;
+
+  return (
+    <PanelSection
+      title={t('develop.blackWhite.gradeHeading')}
+      resetDisabled={locked || !auto}
+      onReset={() => auto && onChange(resetPaperGrade(recipe, auto), { dragging: false })}
+    >
+      <div
+        role="group"
+        aria-label={t('develop.blackWhite.gradeHeading')}
+        aria-describedby="bw-grade-hint"
+        className={styles.panelButtons}
+      >
+        {GRADES.map((grade) => (
+          <HeldButton
+            key={grade}
+            type="button"
+            aria-pressed={contrast === PAPER_GRADES[grade]}
+            disabled={locked}
+            onClick={() =>
+              onChange(withTone(recipe, { contrast: PAPER_GRADES[grade] }), { dragging: false })
+            }
+          >
+            {t('develop.blackWhite.grade', { n: grade })}
+          </HeldButton>
+        ))}
+      </div>
+      <p id="bw-grade-hint" className={styles.panelText}>
+        {t('develop.blackWhite.gradeHint')}
+      </p>
+    </PanelSection>
+  );
+}
+
+/**
+ * Toning of a black-and-white frame: presets that set the five split toning values, which stay
+ * editable below.
+ */
+export function ToningPanel({
+  recipe,
+  readOnly,
+  working,
+  auto = null,
+  onChange,
+}: BlackWhiteSectionProps) {
+  const { t } = useTranslation();
+  const locked = readOnly || working;
   const split = splitToneOf(recipe);
 
   return (
-    <div className={styles.panel}>
-      <section aria-labelledby="bw-heading" className={styles.panelSection}>
-        <div className={styles.panelHead}>
-          <h3 id="bw-heading" className={styles.panelTitle}>
-            {t('develop.blackWhite.heading')}
-          </h3>
-          <ResetPanelButton
-            panel={t('develop.blackWhite.heading')}
-            disabled={locked || !auto}
-            onClick={() => auto && onChange(resetBlackWhite(recipe, auto), { dragging: false })}
-          />
-        </div>
-      </section>
-      <section aria-labelledby="bw-grade-heading" className={styles.panelSection}>
-        <h4 id="bw-grade-heading" className={styles.panelTitle}>
-          {t('develop.blackWhite.gradeHeading')}
-        </h4>
-        <div
-          role="group"
-          aria-labelledby="bw-grade-heading"
-          aria-describedby="bw-grade-hint"
-          className={styles.panelButtons}
-        >
-          {GRADES.map((grade) => (
-            <HeldButton
-              key={grade}
-              type="button"
-              aria-pressed={contrast === PAPER_GRADES[grade]}
-              disabled={locked}
-              onClick={() =>
-                onChange(withTone(recipe, { contrast: PAPER_GRADES[grade] }), { dragging: false })
-              }
-            >
-              {t('develop.blackWhite.grade', { n: grade })}
-            </HeldButton>
-          ))}
-        </div>
-        <p id="bw-grade-hint" className={styles.panelText}>
-          {t('develop.blackWhite.gradeHint')}
-        </p>
-      </section>
-      <section aria-labelledby="bw-toning-heading" className={styles.panelSection}>
-        <h4 id="bw-toning-heading" className={styles.panelTitle}>
-          {t('develop.blackWhite.toningHeading')}
-        </h4>
-        <div role="group" aria-labelledby="bw-toning-heading" className={styles.panelButtons}>
-          {TONINGS.map((name) => (
-            <HeldButton
-              key={name}
-              type="button"
-              aria-pressed={sameTone(split, TONING_PRESETS[name])}
-              disabled={locked}
-              onClick={() =>
-                onChange(withSplitTone(recipe, TONING_PRESETS[name]), { dragging: false })
-              }
-            >
-              {t(`develop.blackWhite.toning.${name}`)}
-            </HeldButton>
-          ))}
-        </div>
-        <SplitToneSliders recipe={recipe} auto={auto} locked={locked} onChange={onChange} />
-      </section>
-    </div>
+    <PanelSection
+      title={t('develop.blackWhite.toningHeading')}
+      resetDisabled={locked || !auto}
+      onReset={() => auto && onChange(resetSplitTone(recipe, auto), { dragging: false })}
+    >
+      <div
+        role="group"
+        aria-label={t('develop.blackWhite.toningHeading')}
+        className={styles.panelButtons}
+      >
+        {TONINGS.map((name) => (
+          <HeldButton
+            key={name}
+            type="button"
+            aria-pressed={sameTone(split, TONING_PRESETS[name])}
+            disabled={locked}
+            onClick={() =>
+              onChange(withSplitTone(recipe, TONING_PRESETS[name]), { dragging: false })
+            }
+          >
+            {t(`develop.blackWhite.toning.${name}`)}
+          </HeldButton>
+        ))}
+      </div>
+      <SplitToneSliders recipe={recipe} auto={auto} locked={locked} onChange={onChange} />
+    </PanelSection>
   );
 }

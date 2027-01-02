@@ -11,9 +11,21 @@ import {
   tintCss,
 } from '../hue-colour';
 import { colourOf, mixerOf, monoOf, splitToneOf } from '../recipe-parts';
-import { ColourPanel } from './ColourPanel';
+import { ColourBalancePanel, MixerPanel, MonoPanel, SplitTonePanel } from './ColourPanel';
 
-type Props = Parameters<typeof ColourPanel>[0];
+type Props = Parameters<typeof ColourBalancePanel>[0];
+
+/** The four colour sections: Colour balance (Basic tab) and those of the Colour tab. */
+function ColourSections(props: Props) {
+  return (
+    <>
+      <ColourBalancePanel {...props} />
+      <MixerPanel {...props} />
+      <SplitTonePanel {...props} />
+      <MonoPanel {...props} />
+    </>
+  );
+}
 
 function setup(over: Partial<Props> = {}) {
   const mocks = { onPickingChange: vi.fn(), onChange: vi.fn() };
@@ -26,13 +38,13 @@ function setup(over: Partial<Props> = {}) {
     ...mocks,
     ...over,
   };
-  return { props, mocks, ...render(<ColourPanel {...props} />) };
+  return { props, mocks, ...render(<ColourSections {...props} />) };
 }
 
 const slider = (name: string) => screen.getByRole('slider', { name });
 const mono = makeRecipe('x', { mono: { enabled: true, mix: [0.25, 0.5, 0.25] } });
 
-describe('ColourPanel', () => {
+describe('the colour sections', () => {
   it('shows the colour sliders with the recipe’s values', () => {
     setup();
     expect(slider('Cyan / red')).toHaveAttribute('aria-valuenow', '12');
@@ -65,18 +77,18 @@ describe('ColourPanel', () => {
   it('turns picking on and off with its button, which shows whether it is on', async () => {
     const user = userEvent.setup();
     const { props, mocks, rerender } = setup();
-    expect(screen.getByRole('button', { name: 'Pick neutral grey' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Pick grey' })).toHaveAttribute(
       'aria-pressed',
       'false',
     );
-    await user.click(screen.getByRole('button', { name: 'Pick neutral grey' }));
+    await user.click(screen.getByRole('button', { name: 'Pick grey' }));
     expect(mocks.onPickingChange).toHaveBeenLastCalledWith(true);
 
-    rerender(<ColourPanel {...props} picking />);
+    rerender(<ColourSections {...props} picking />);
     expect(screen.getByText('Preparing the picture…')).toBeInTheDocument();
-    rerender(<ColourPanel {...props} picking pickReady />);
+    rerender(<ColourSections {...props} picking pickReady />);
     expect(screen.getByText(/part of the picture that should be grey/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Pick neutral grey' }));
+    await user.click(screen.getByRole('button', { name: 'Pick grey' }));
     expect(mocks.onPickingChange).toHaveBeenLastCalledWith(false);
   });
 
@@ -187,10 +199,10 @@ describe('ColourPanel', () => {
       expect(options).toEqual({ dragging: false, merge: true });
     });
 
-    it('is covered by the panel reset', async () => {
+    it('is covered by its own reset', async () => {
       const user = userEvent.setup();
       const { mocks } = setup({ recipe: toned, auto: makeRecipe('auto') });
-      await user.click(screen.getByRole('button', { name: /Reset Colour/ }));
+      await user.click(screen.getByRole('button', { name: 'Reset Split toning to automatic' }));
       const [recipe] = mocks.onChange.mock.calls.at(-1) ?? [];
       expect(splitToneOf(recipe)).toEqual(splitToneOf(makeRecipe('auto')));
     });
@@ -311,10 +323,10 @@ describe('ColourPanel', () => {
       expect(options).toEqual({ dragging: false, merge: true });
     });
 
-    it('is covered by the panel reset', async () => {
+    it('is covered by its own reset', async () => {
       const user = userEvent.setup();
       const { mocks } = setup({ recipe: mixed, auto: makeRecipe('auto') });
-      await user.click(screen.getByRole('button', { name: /Reset Colour/ }));
+      await user.click(screen.getByRole('button', { name: 'Reset Colour mixer to automatic' }));
       const [recipe] = mocks.onChange.mock.calls.at(-1) ?? [];
       expect(mixerOf(recipe)).toEqual(mixerOf(makeRecipe('auto')));
       expect(mixerOf(recipe).hue).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
@@ -374,7 +386,7 @@ describe('ColourPanel', () => {
       const swatch = (name: string) => decorationOf(name, '[data-swatch]')?.getAttribute('style');
       expect(swatch('Highlights hue')).toContain(tintCss(0));
       expect(swatch('Shadows hue')).toContain(tintCss(100));
-      rerender(<ColourPanel {...props} recipe={withHue(240)} />);
+      rerender(<ColourSections {...props} recipe={withHue(240)} />);
       expect(swatch('Highlights hue')).toContain(tintCss(240));
       expect(swatch('Highlights hue')).not.toContain(tintCss(0));
     });
@@ -451,7 +463,7 @@ describe('ColourPanel', () => {
   it('has no accessibility violations, also in black and white and while picking', async () => {
     const { container, props, rerender } = setup();
     await expectNoA11yViolations(container);
-    rerender(<ColourPanel {...props} recipe={mono} picking pickReady />);
+    rerender(<ColourSections {...props} recipe={mono} picking pickReady />);
     await expectNoA11yViolations(container);
   });
 

@@ -48,7 +48,7 @@ Your originals are never changed. Editing only changes the saved recipe in the c
 **Using the keyboard.** Everything can be done without a mouse: Tab moves between controls, Enter and Space press them, and Escape closes a dialog or goes back.
 
 - In the Library grid the arrows move between frames, Enter opens one, Delete removes the selected ones, and `P`, `X` and `U` pick, reject and clear.
-- In Develop the shortcuts are listed in **Settings** under **Keyboard**, where you can change them. When the picture is zoomed in, Tab to it and move it with the arrows. For the four pick buttons (film base, white point, black point, neutral grey), a marker appears on the picture: move it with the arrows (Shift for larger steps) and press Enter.
+- In Develop the shortcuts are listed in **Settings** under **Keyboard**, where you can change them. When the picture is zoomed in, Tab to it and move it with the arrows. For the four pick buttons (**Pick film base**, **Pick white point**, **Pick black point** and **Pick grey**), a marker appears on the picture: move it with the arrows (Shift for larger steps) and press Enter.
 - In the filmstrip the arrows open the frame before or after. While **Compare with** waits for a reference, the arrows only move the outline, and Enter chooses.
 - In camera capture, the calibration area moves with the arrows and changes size with Shift and the arrows.
 
@@ -171,9 +171,34 @@ Camera capture is **not part of version 0.1.0 on Windows**. The Scanlight did no
 
 What you can do on Windows: if you can take three pictures of a frame lit red, green and blue by some other means, you can import them. In **Import** choose **Files**, then **Camera files (RGB triplets)** and **Choose camera files…**. The app groups files by capture time into triplets. Check the order of each one (red, green, blue) with **Earlier** and **Later**, confirm the ones to import, and start the import on the **Import** page. The import of camera files was tried on macOS; it has not been tried on Windows, and the author has no working way yet to light the film on Windows.
 
+## The editing controls
+
+In Develop, the histogram and a status line sit above five tabs. Only the controls of the open tab scroll.
+
+| Tab | What is in it |
+|---|---|
+| **Film** | **Film base**, **Levels** (the black and white points and **Daylight correction**) and, for a scan with infrared, **Dust removal**. |
+| **Crop** | **Crop**, then **Turn and straighten**. |
+| **Basic** | **Light** (exposure, contrast, highlights, shadows, whites, blacks), **Colour balance** and **Curves**. |
+| **Colour** | **Colour mixer**, **Split toning** and **Black and white**. |
+| **Detail** | **Noise reduction**, **Output sharpening** and **Effects** (dehaze and vignette). |
+
+A black-and-white frame has **Paper grade** in place of **Colour balance**, and its **Colour** tab is called **Toning**. The app opens on **Basic** and then keeps the tab you chose, also when you open another frame, until you quit. With the keyboard, Tab to the tabs, then use Left, Right, Home and End.
+
+**The dot.** A tab has a dot when one of its settings differs from the automatic conversion.
+
+**Reset.** Every group has its own **Reset**. It puts that group back to automatic and leaves the others as they are, and one **Undo** takes it back. The **Reset** of **Film base** goes back to the roll's base. **Reset all** in the toolbar puts the whole frame back.
+
+**Notes on some controls**
+
+- **Noise reduction.** Fine grain only shows in the exported file, because the preview is smaller; the preview only approximates the result.
+- **Output sharpening.** It is applied when you export, not in the preview, so nothing on screen changes. The radius is in pixels of the exported image: a smaller export wants a smaller radius.
+- **1:1.** At full size the picture is sharpened as a full-size export is, and the status line says **Full size, sharpened**. An export that you resize is sharpened at its smaller size, so it can differ.
+- **Paper grade** (black-and-white). A grade sets **Contrast** under **Light**. Grade 2 is normal paper, no change. You can still adjust **Contrast** afterwards.
+
 ## The film base
 
-The app measures the film base, the colour of clear film, at the edge of the picture. When it finds no clear film it guesses, and the roll shows that its base is a guess. Frames are still imported. A later frame of the same roll with a better edge replaces the guess by itself, and the other frames keep their look. You can also pick the base yourself: open a frame, choose **Pick film base** in Develop, click clear film, then press **Use as the roll's default**. Picking a base does not change how the pictures look: the black and white points move with it, on this frame and, for the roll's default, on the other frames that follow the roll. The one exception is a frame with **Daylight correction** above 0, whose darkest tones can change slightly. To fit the levels to the new base, press **Re-run auto levels** on a frame.
+The app measures the film base, the colour of clear film, at the edge of the picture. When it finds no clear film it guesses, and the roll shows that its base is a guess. Frames are still imported. A later frame of the same roll with a better edge replaces the guess by itself, and the other frames keep their look. You can also pick the base yourself: open a frame, choose **Pick film base** on the **Film** tab in Develop, click clear film, then press **Use as the roll's default**. Picking a base does not change how the pictures look: the black and white points move with it, on this frame and, for the roll's default, on the other frames that follow the roll. The one exception is a frame with **Daylight correction** above 0, whose darkest tones can change slightly. To fit the levels to the new base, press **Re-run auto levels** (under **Levels**) on a frame.
 
 If a frame from an earlier version is black, open it in Develop and press **Re-run auto levels**.
 
@@ -181,13 +206,17 @@ Earlier versions also gave the scans of a roll one automatic colour balance. The
 
 ## Tungsten film in daylight
 
-Tungsten film such as Vision3 500T looks blue when it was shot in daylight without a filter. To correct it, take a frame of the same film that already looks neutral, and use **Apply settings** to copy its **Film base** and **Levels** to the blue frame. Then, in Develop, raise **Daylight correction** under **Levels**: 100 does what an 85C filter on the camera would have done. Copy the levels first, because automatic levels already hide part of the blue, and **Re-run auto levels** sets the slider back to 0.
+Tungsten film such as Vision3 500T looks blue when it was shot in daylight without a filter. To correct it, take a frame of the same film that already looks neutral, and use **Apply settings** to copy its **Film base** and **Levels** to the blue frame. Then, in Develop, raise **Daylight correction** on the **Film** tab, under **Levels**: 100 does what an 85C filter on the camera would have done. The slider is for tungsten film shot in daylight without a filter. Copy the levels first, because automatic levels already hide part of the blue, and **Re-run auto levels** sets the slider back to 0.
 
 The strength was measured on one film with a Coolscan LS-50, so camera captures may want another value. In a strongly underexposed frame the darker greys stay off.
 
 ## Dust removal
 
-A scan with an infrared plane has a **Dust removal** panel in Develop. **Cleaner** chooses how dust is removed: **nkscan**, the normal choice for colour negative film, or **Simple fill**, which has its own **Sensitivity** and **Widen spots by** sliders. The app uses Simple fill by itself on black-and-white rolls, on scans below 2000 dpi (nkscan has not been tested there) and where nkscan cannot work, and the panel says why. After a scan or an import the thumbnails first show the dust; cleaned ones replace them shortly after. Frames edited with an earlier version now use nkscan, so their dust looks a little different; choose Simple fill to get your earlier result back.
+A scan with an infrared plane has **Dust removal** on the **Film** tab in Develop. It removes the dust and scratches that the infrared plane of the scan shows. **Cleaner** chooses how: **nkscan**, the normal choice for colour negative film, or **Simple fill**, which has its own **Sensitivity** and **Widen spots by** sliders. The app uses Simple fill by itself on black-and-white rolls, on scans below 2000 dpi (nkscan has not been tested there) and where nkscan cannot work, and a line there says why: nkscan is made for colour negative film and can damage a black-and-white picture; it has only been tested on scans of 2000 dpi and more; it needs clear film to measure against; and it is not used when it would rewrite too much of the picture.
+
+With nkscan the scan is cleaned at full size before the preview is made smaller, so the preview shows what the export gives. With Simple fill the preview uses a smaller copy of the infrared plane, so very fine specks may only disappear in the exported file.
+
+After a scan or an import the thumbnails first show the dust; cleaned ones replace them shortly after. Frames edited with an earlier version now use nkscan, so their dust looks a little different; choose Simple fill to get your earlier result back.
 
 ## Exporting pictures
 

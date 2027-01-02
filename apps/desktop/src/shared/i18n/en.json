@@ -674,7 +674,7 @@
       "swapSaveFailed": "The edit of this frame could not be saved, so the frames were not swapped."
     },
     "beforeBadge": "Before",
-    "showingBefore": "Showing the automatic conversion (before). Press \\ to go back.",
+    "showingBefore": "Before. Press \\ to go back.",
     "beforeLoading": "Preparing the “before” picture…",
     "beforeUnavailable": "The automatic conversion could not be made, so there is no “before” picture.",
     "updating": "Updating the picture…",
@@ -694,7 +694,7 @@
     "detailLabel": "{{frame}} at full size",
     "detailRendering": "Rendering detail…",
     "detailFailed": "The full-size detail could not be drawn: {{message}}",
-    "detailNotice": "Full size, with output sharpening as in a full-size export.",
+    "detailNotice": "Full size, sharpened",
     "base": {
       "heading": "Film base",
       "fromRoll": "Following the roll’s film base.",
@@ -734,7 +734,7 @@
       "slider": "{{kind}}, {{channel}}",
       "daylight": "Daylight correction",
       "daylightFilter": "{{value}}, 85C filter",
-      "daylightHint": "For tungsten film shot in daylight without a filter. First copy Film base and Levels from a neutral frame with Apply settings, because automatic levels already hide part of the blue. Re-run auto levels sets this back to 0."
+      "daylightHint": "For tungsten film shot in daylight."
     },
     "cropLabel": "{{frame}}: the whole scan, for cropping",
     "pickFrameLabel": "{{frame}}: the picture, for picking on it",
@@ -743,8 +743,8 @@
     "pickerAt": "{{x}} % across, {{y}} % down",
     "canvasTagged": "{{frame}}, tags: {{tags}}",
     "colour": {
-      "heading": "Colour",
-      "pickNeutral": "Pick neutral grey",
+      "heading": "Colour balance",
+      "pickNeutral": "Pick grey",
       "picking": "Click a part of the picture that should be grey, or drag a box over it. {{key}} cancels.",
       "preparingFrame": "Preparing the picture…",
       "picked": "The colour balance was set from that area.",
@@ -775,10 +775,9 @@
       }
     },
     "blackWhite": {
-      "heading": "Black and white",
       "gradeHeading": "Paper grade",
       "grade": "Grade {{n}}",
-      "gradeHint": "Grade 2 is normal paper. The contrast in the Tone panel stays editable.",
+      "gradeHint": "Grades set Contrast. 2 is normal.",
       "toningHeading": "Toning",
       "toning": {
         "none": "None",
@@ -829,7 +828,6 @@
     },
     "geometry": {
       "heading": "Turn and straighten",
-      "panel": "Crop, turn and straighten",
       "rotateLeft": "Rotate left",
       "rotateRight": "Rotate right",
       "flipH": "Flip horizontally",
@@ -840,8 +838,8 @@
     "dust": {
       "heading": "Dust removal",
       "note": {
-        "nkscan": "Removes the dust and scratches that the infrared plane of the scan shows. The scan is cleaned at full size before the preview is made smaller, so the preview shows what the export gives.",
-        "fill": "Removes the dust and scratches that the infrared plane of the scan shows. The preview uses a smaller copy of the plane, so very fine specks may only disappear in the exported file."
+        "nkscan": "The preview shows what the export gives.",
+        "fill": "The preview may miss very fine specks."
       },
       "flagOff": "Dust removal is switched off in Settings, so these controls have no effect until it is switched on.",
       "enabled": "Remove dust",
@@ -851,37 +849,46 @@
         "fill": "Simple fill"
       },
       "instead": {
-        "black_and_white": "On black-and-white rolls only Simple fill is available, because nkscan is made for colour negative film and can damage the picture.",
+        "black_and_white": "On black-and-white rolls only Simple fill is available: nkscan can damage the picture.",
         "low_resolution": "Simple fill is used for this frame: nkscan has only been tested on scans of 2000 dpi and more, and this scan has fewer pixels.",
-        "no_clear_film": "Simple fill is used for this frame: nkscan found no clear film to measure against.",
-        "too_much_rewritten": "Simple fill is used for this frame: nkscan would have rewritten too much of the picture."
+        "no_clear_film": "Simple fill is used for this frame: nkscan found no clear film.",
+        "too_much_rewritten": "Simple fill is used for this frame: nkscan would have rewritten too much."
       },
       "sensitivity": "Sensitivity",
       "grow": "Widen spots by",
       "percent": "{{value}} %",
       "pixels": "{{value}} px"
     },
-    "detail": {
-      "heading": "Detail",
-      "resetName": "Detail"
+    "tabs": {
+      "list": "Editing controls",
+      "film": "Film",
+      "crop": "Crop",
+      "basic": "Basic",
+      "colour": "Colour",
+      "toning": "Toning",
+      "detail": "Detail",
+      "changed": ", changed"
+    },
+    "effects": {
+      "heading": "Effects"
     },
     "noise": {
       "heading": "Noise reduction",
-      "note": "Fine grain only shows in the exported file, because the preview is smaller; the preview approximates the result.",
+      "note": "Fine grain only shows in the export.",
       "luminance": "Luminance",
       "color": "Colour",
       "percent": "{{value}}"
     },
     "sharpen": {
       "heading": "Output sharpening",
-      "note": "Applied when you export, not in the preview, so nothing on screen changes. The radius is in pixels of the exported image: a smaller export wants a smaller radius.",
+      "note": "Applied at export, not in the preview.",
       "amount": "Amount",
       "radius": "Radius",
       "percent": "{{value}}%",
       "pixels": "{{value}} px"
     },
     "tone": {
-      "heading": "Tone",
+      "heading": "Light",
       "exposure_ev": "Exposure",
       "contrast": "Contrast",
       "highlights": "Highlights",

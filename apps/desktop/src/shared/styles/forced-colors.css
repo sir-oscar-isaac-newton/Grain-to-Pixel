@@ -35,6 +35,19 @@
     outline-color: CanvasText;
   }
 
+  /* The open tab: its shape is drawn with shadows, which are dropped. */
+  :root [role='tab'][aria-selected='true'] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+
+  :root [role='tab'][aria-selected='true']:focus-visible {
+    outline-color: CanvasText;
+  }
+
   /* The drawn arrow of a select is a gradient: the system's own comes back. */
   select:not([multiple]) {
     appearance: auto;

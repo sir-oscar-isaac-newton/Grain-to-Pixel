@@ -4,9 +4,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { expectNoA11yViolations } from '../../../test-support';
 import { makeRecipe } from '../../library/fake-ipc';
 import { daylightOf, levelsOf } from '../recipe-parts';
-import { BaseInvertPanel } from './BaseInvertPanel';
+import { FilmBasePanel, LevelsPanel } from './BaseInvertPanel';
 
-type Props = Parameters<typeof BaseInvertPanel>[0];
+type Props = Parameters<typeof FilmBasePanel>[0] & Parameters<typeof LevelsPanel>[0];
+
+/** The Film base and Levels sections, as the Film tab shows them. */
+function BaseSections(props: Props) {
+  return (
+    <>
+      <FilmBasePanel {...props} />
+      <LevelsPanel {...props} />
+    </>
+  );
+}
 
 function setup(over: Partial<Props> = {}) {
   const mocks = {
@@ -27,12 +37,12 @@ function setup(over: Partial<Props> = {}) {
     ...mocks,
     ...over,
   };
-  return { props, mocks, ...render(<BaseInvertPanel {...props} />) };
+  return { props, mocks, ...render(<BaseSections {...props} />) };
 }
 
 const manual = makeRecipe('x', { base: { source: 'manual', rgb: [0.8, 0.5, 0.3] } });
 
-describe('BaseInvertPanel', () => {
+describe('the Film base and Levels sections', () => {
   describe('the film base', () => {
     it('says it follows the roll, with the roll’s values', () => {
       setup({ rollBase: [0.9, 0.6, 0.4] });
@@ -49,13 +59,13 @@ describe('BaseInvertPanel', () => {
     it('says how the roll’s base was set: none, by hand, measured, or a guess to pick again', () => {
       const { rerender, props } = setup({ rollBase: null });
       expect(screen.getByText('The roll’s film base: not set yet.')).toBeInTheDocument();
-      rerender(<BaseInvertPanel {...props} rollBase={[0.9, 0.6, 0.4]} />);
+      rerender(<BaseSections {...props} rollBase={[0.9, 0.6, 0.4]} />);
       expect(screen.getByText('The roll’s film base: picked by hand.')).toBeInTheDocument();
-      rerender(<BaseInvertPanel {...props} rollBase={[0.9, 0.6, 0.4]} rollBaseConfidence={0.64} />);
+      rerender(<BaseSections {...props} rollBase={[0.9, 0.6, 0.4]} rollBaseConfidence={0.64} />);
       expect(
         screen.getByText('The roll’s film base: measured automatically (64 % sure).'),
       ).toBeInTheDocument();
-      rerender(<BaseInvertPanel {...props} rollBase={[0.9, 0.6, 0.4]} rollBaseConfidence={0.12} />);
+      rerender(<BaseSections {...props} rollBase={[0.9, 0.6, 0.4]} rollBaseConfidence={0.12} />);
       expect(
         screen.getByText('The roll’s film base: a guess (12 % sure). Pick it in Develop.'),
       ).toBeInTheDocument();
@@ -75,7 +85,7 @@ describe('BaseInvertPanel', () => {
       await user.click(pick);
       expect(mocks.onPickChange).toHaveBeenLastCalledWith('base');
 
-      rerender(<BaseInvertPanel {...props} pick="base" pickReady />);
+      rerender(<BaseSections {...props} pick="base" pickReady />);
       expect(screen.getByRole('button', { name: 'Pick film base' })).toHaveAttribute(
         'aria-pressed',
         'true',
@@ -87,7 +97,7 @@ describe('BaseInvertPanel', () => {
     it('tells what to do while picking, once the whole scan is shown', () => {
       const { props, rerender } = setup({ pick: 'base', pickReady: false });
       expect(screen.getByText('Preparing the whole scan…')).toBeInTheDocument();
-      rerender(<BaseInvertPanel {...props} pick="base" pickReady />);
+      rerender(<BaseSections {...props} pick="base" pickReady />);
       expect(screen.getByText(/Click the clear film edge/)).toBeInTheDocument();
       expect(screen.queryByText('Preparing the whole scan…')).not.toBeInTheDocument();
     });
@@ -98,7 +108,7 @@ describe('BaseInvertPanel', () => {
       expect(screen.getByRole('button', { name: 'Use the roll’s base' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Use as the roll’s default' })).toBeDisabled();
 
-      rerender(<BaseInvertPanel {...props} recipe={manual} />);
+      rerender(<BaseSections {...props} recipe={manual} />);
       await user.click(screen.getByRole('button', { name: 'Use the roll’s base' }));
       expect(mocks.onUseRollBase).toHaveBeenCalledTimes(1);
       // The points move with the base, which the view does: nothing is changed here.
@@ -175,7 +185,7 @@ describe('BaseInvertPanel', () => {
       await user.click(screen.getByRole('button', { name }));
       expect(mocks.onPickChange).toHaveBeenLastCalledWith(point);
 
-      rerender(<BaseInvertPanel {...props} pick={point as 'white' | 'black'} pickReady />);
+      rerender(<BaseSections {...props} pick={point as 'white' | 'black'} pickReady />);
       expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
       await user.click(screen.getByRole('button', { name }));
       expect(mocks.onPickChange).toHaveBeenLastCalledWith(null);
@@ -184,9 +194,9 @@ describe('BaseInvertPanel', () => {
     it('tells what to pick while picking a level, once the picture is ready', () => {
       const { props, rerender } = setup({ pick: 'white', pickReady: false });
       expect(screen.getByText('Preparing the picture…')).toBeInTheDocument();
-      rerender(<BaseInvertPanel {...props} pick="white" pickReady />);
+      rerender(<BaseSections {...props} pick="white" pickReady />);
       expect(screen.getByText(/brightest part of the picture/)).toBeInTheDocument();
-      rerender(<BaseInvertPanel {...props} pick="black" pickReady />);
+      rerender(<BaseSections {...props} pick="black" pickReady />);
       expect(screen.getByText(/darkest part of the picture/)).toBeInTheDocument();
       expect(screen.queryByText(/clear film edge/)).not.toBeInTheDocument();
     });
@@ -210,9 +220,7 @@ describe('BaseInvertPanel', () => {
       expect(daylight()).toHaveAttribute('aria-valuemax', '200');
       expect(daylight()).toHaveAttribute('aria-valuenow', '0');
       expect(daylight()).toHaveAttribute('aria-valuetext', '0');
-      expect(daylight()).toHaveAccessibleDescription(
-        /tungsten film shot in daylight without a filter.*Film base and Levels.*Re-run auto levels sets this back to 0/,
-      );
+      expect(daylight()).toHaveAccessibleDescription('For tungsten film shot in daylight.');
     });
 
     it.each([
@@ -291,6 +299,45 @@ describe('BaseInvertPanel', () => {
     });
   });
 
+  describe('the resets', () => {
+    const auto = makeRecipe('auto', {
+      base: { source: 'roll', rgb: [1, 1, 1] },
+      invert: { black: [0.05, 0, 0], white: [0.9, 1, 1] },
+    });
+
+    it('asks for the roll’s base from the Film base section, and changes nothing itself', async () => {
+      const user = userEvent.setup();
+      const { props, mocks, rerender } = setup({ auto });
+      const reset = () => screen.getByRole('button', { name: 'Reset Film base to automatic' });
+      // The frame follows the roll already.
+      expect(reset()).toBeDisabled();
+      rerender(<BaseSections {...props} recipe={manual} />);
+      await user.click(reset());
+      expect(mocks.onUseRollBase).toHaveBeenCalledTimes(1);
+      expect(mocks.onChange).not.toHaveBeenCalled();
+    });
+
+    it('puts the points and the daylight back from the Levels section, and keeps the base', async () => {
+      const user = userEvent.setup();
+      const recipe = makeRecipe('x', {
+        base: { source: 'manual', rgb: [0.8, 0.5, 0.3] },
+        invert: { black: [0.4, 0.4, 0.4], white: [0.6, 0.6, 0.6], daylight: 100 },
+      });
+      const { mocks } = setup({ recipe, auto });
+      await user.click(screen.getByRole('button', { name: 'Reset Levels to automatic' }));
+      const [next, options] = mocks.onChange.mock.calls[0] ?? [];
+      expect(levelsOf(next)).toEqual({ black: [0.05, 0, 0], white: [0.9, 1, 1] });
+      expect(daylightOf(next)).toBe(0);
+      expect(next.base).toEqual(recipe.base);
+      expect(options).toEqual({ dragging: false });
+    });
+
+    it('has the Levels reset off until the automatic levels of this base are known', () => {
+      setup({ recipe: manual, auto, levelAuto: null });
+      expect(screen.getByRole('button', { name: 'Reset Levels to automatic' })).toBeDisabled();
+    });
+  });
+
   describe('when nothing can be changed', () => {
     it.each([
       ['a read-only library', { readOnly: true }],
@@ -307,9 +354,9 @@ describe('BaseInvertPanel', () => {
   it('has no accessibility violations, also while picking', async () => {
     const { container, props, rerender } = setup({ recipe: manual, rollBase: [0.9, 0.6, 0.4] });
     await expectNoA11yViolations(container);
-    rerender(<BaseInvertPanel {...props} pick="base" pickReady />);
+    rerender(<BaseSections {...props} pick="base" pickReady />);
     await expectNoA11yViolations(container);
-    rerender(<BaseInvertPanel {...props} pick="white" pickReady />);
+    rerender(<BaseSections {...props} pick="white" pickReady />);
     await expectNoA11yViolations(container);
   });
 });

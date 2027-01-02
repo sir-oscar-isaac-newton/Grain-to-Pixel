@@ -59,6 +59,7 @@ describe('a focus ring at the edge of a scroller is not cut off', () => {
   it.each([
     ['the roll list', library, '.sidebar'],
     ['the Develop side panel', develop, '.side'],
+    ['the controls of the open Develop tab', develop, '.sideScroll'],
     ['the Import steps', imports, '.view'],
     ['the chips of the selected frames', library, '.selectionTags ul'],
   ])('%s leaves room', (_name, css, selector) => {
@@ -67,6 +68,16 @@ describe('a focus ring at the edge of a scroller is not cut off', () => {
 
   it('the frame grid leaves room for the ring of its outer cells', () => {
     expect(rule(library, '.grid')).toContain('width: calc(100% - 6px); margin: 3px;');
+  });
+});
+
+describe('the Develop tabs', () => {
+  it('a closed panel is not drawn, whatever its class says', () => {
+    expect(rule(develop, '.tabPanel[hidden]')).toBe('display: none;');
+  });
+
+  it('the dot of a changed tab is a border, which contrast themes keep', () => {
+    expect(rule(develop, '.tabDot')).toContain('border: 3px solid;');
   });
 });
 
@@ -116,6 +127,13 @@ describe('contrast themes (forced colours)', () => {
     expect(on).toContain('background: Highlight;');
     expect(on).toContain('color: HighlightText;');
     expect(on).toContain('forced-color-adjust: none;');
+  });
+
+  it('fill the open tab of Develop', () => {
+    const open = rule(forced, ":root [role='tab'][aria-selected='true']");
+    expect(open).toContain('background: Highlight;');
+    expect(open).toContain('color: HighlightText;');
+    expect(open).toContain('forced-color-adjust: none;');
   });
 
   it('give a select its own arrow back and keep the colours of the drawn marks', () => {

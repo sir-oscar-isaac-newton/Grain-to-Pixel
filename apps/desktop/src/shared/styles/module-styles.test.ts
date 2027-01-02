@@ -7,8 +7,11 @@ const modules = import.meta.glob<string>(
   { query: '?raw', import: 'default', eager: true },
 );
 
-/** Custom properties that code sets on an element at runtime. */
-const RUNTIME = ['--swatch', '--track-gradient', '--picture-ratio'];
+/**
+ * Custom properties that code sets on an element at runtime, or a stylesheet on an ancestor (with a
+ * fallback where they are read).
+ */
+const RUNTIME = ['--swatch', '--track-gradient', '--picture-ratio', '--histogram-height'];
 
 const NAMED_COLOURS = `aliceblue antiquewhite aqua aquamarine azure beige bisque black
   blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral

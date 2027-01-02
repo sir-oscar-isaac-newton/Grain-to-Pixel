@@ -13,9 +13,19 @@ import {
   withSplitTone,
   withTone,
 } from '../recipe-parts';
-import { BlackWhitePanel } from './BlackWhitePanel';
+import { PaperGradePanel, ToningPanel } from './BlackWhitePanel';
 
-type Props = Parameters<typeof BlackWhitePanel>[0];
+type Props = Parameters<typeof ToningPanel>[0];
+
+/** The two sections a black-and-white frame has of its own: Paper grade and Toning. */
+function BlackWhiteSections(props: Props) {
+  return (
+    <>
+      <PaperGradePanel {...props} />
+      <ToningPanel {...props} />
+    </>
+  );
+}
 
 const bw = (over: Record<string, unknown> = {}) =>
   makeRecipe('x', {
@@ -26,7 +36,7 @@ const bw = (over: Record<string, unknown> = {}) =>
 function setup(over: Partial<Props> = {}) {
   const mocks = { onChange: vi.fn() };
   const props: Props = { recipe: bw(), readOnly: false, working: false, ...mocks, ...over };
-  return { props, mocks, ...render(<BlackWhitePanel {...props} />) };
+  return { props, mocks, ...render(<BlackWhiteSections {...props} />) };
 }
 
 const slider = (name: string) => screen.getByRole('slider', { name });
@@ -34,14 +44,15 @@ const button = (name: string) => screen.getByRole('button', { name });
 const lastRecipe = (mocks: { onChange: ReturnType<typeof vi.fn> }) =>
   mocks.onChange.mock.calls.at(-1)?.[0];
 
-describe('BlackWhitePanel', () => {
-  it('is called Black and white and has no colour controls', () => {
+describe('the sections of a black-and-white frame', () => {
+  it('are called Paper grade and Toning and have no colour controls', () => {
     setup();
-    expect(screen.getByRole('heading', { name: 'Black and white' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Paper grade' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Toning' })).toBeInTheDocument();
     for (const name of ['Temperature', 'Tint', 'Saturation', 'Vibrance', 'Cyan / red']) {
       expect(screen.queryByRole('slider', { name })).not.toBeInTheDocument();
     }
-    expect(screen.queryByRole('button', { name: 'Pick neutral grey' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pick grey' })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Colour mixer' })).not.toBeInTheDocument();
   });
@@ -65,14 +76,14 @@ describe('BlackWhitePanel', () => {
           .filter((b) => b.getAttribute('aria-pressed') === 'true')
           .map((b) => b.textContent);
       expect(pressed()).toEqual(['Grade 4']);
-      rerender(<BlackWhitePanel {...props} recipe={withTone(bw(), { contrast: 30 })} />);
+      rerender(<BlackWhiteSections {...props} recipe={withTone(bw(), { contrast: 30 })} />);
       expect(pressed()).toEqual([]);
     });
 
-    it('says the contrast of the Tone panel stays editable', () => {
+    it('says in one line that a grade sets the contrast', () => {
       setup();
       expect(screen.getByRole('group', { name: 'Paper grade' })).toHaveAccessibleDescription(
-        /contrast in the Tone panel stays editable/,
+        'Grades set Contrast. 2 is normal.',
       );
     });
   });
@@ -105,7 +116,7 @@ describe('BlackWhitePanel', () => {
       expect(pressed('Sepia')).toBe('true');
       expect(pressed('None')).toBe('false');
       rerender(
-        <BlackWhitePanel
+        <BlackWhiteSections
           {...props}
           recipe={withSplitTone(bw(), { ...TONING_PRESETS.sepia, balance: 21 })}
         />,
@@ -137,19 +148,34 @@ describe('BlackWhitePanel', () => {
     });
   });
 
-  it('resets the split toning to the automatic recipe and leaves the grade', async () => {
+  it('resets the toning to the automatic recipe and leaves the grade', async () => {
     const user = userEvent.setup();
     const recipe = withTone(withSplitTone(bw(), TONING_PRESETS.cyanotype), { contrast: 50 });
     const { mocks } = setup({ recipe, auto: bw() });
-    await user.click(button('Reset Black and white to automatic'));
+    await user.click(button('Reset Toning to automatic'));
     const next = lastRecipe(mocks);
     expect(splitToneOf(next)).toEqual(splitToneOf(bw()));
     expect(toneOf(next).contrast).toBe(50);
   });
 
-  it('has the reset off without an automatic recipe', () => {
+  it('resets the grade to the automatic contrast and leaves the toning', async () => {
+    const user = userEvent.setup();
+    const recipe = withTone(withSplitTone(bw(), TONING_PRESETS.cyanotype), {
+      contrast: 50,
+      exposure_ev: 1,
+    });
+    const { mocks } = setup({ recipe, auto: bw({ tone: { contrast: 7 } }) });
+    await user.click(button('Reset Paper grade to automatic'));
+    const next = lastRecipe(mocks);
+    expect(toneOf(next)).toEqual({ ...toneOf(recipe), contrast: 7 });
+    expect(splitToneOf(next)).toEqual(TONING_PRESETS.cyanotype);
+    expect(mocks.onChange.mock.calls.at(-1)?.[1]).toEqual({ dragging: false });
+  });
+
+  it('has the resets off without an automatic recipe', () => {
     setup();
-    expect(button('Reset Black and white to automatic')).toBeDisabled();
+    expect(button('Reset Toning to automatic')).toBeDisabled();
+    expect(button('Reset Paper grade to automatic')).toBeDisabled();
   });
 
   it.each([

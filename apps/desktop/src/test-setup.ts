@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
+import { resetTabStore } from './features/develop/tab-store';
 import { resetAnnouncements } from './shared/announce/announce';
 import './shared/i18n';
 
@@ -38,4 +39,5 @@ if (typeof PointerEvent === 'undefined') {
 afterEach(() => {
   cleanup();
   resetAnnouncements();
+  resetTabStore();
 });

@@ -16,6 +16,7 @@ import { resetLibraryStore, useLibraryStore } from '../library/library-store';
 import { resetThumbnails } from '../library/thumbnails';
 import { CLIP_COLOURS } from './clip';
 import { DevelopView } from './DevelopView';
+import { showTab } from './tab-test-support';
 
 vi.mock('../../shared/ipc', async () => (await import('../library/fake-ipc')).ipc);
 
@@ -238,6 +239,7 @@ describe('Develop: clipping overlay', () => {
       const { user } = await openFrame();
       await user.click(button('Clipping'));
       expect(layers()).toHaveLength(1);
+      showTab('crop');
       await user.click(button('Edit crop'));
       await screen.findByRole('application', { name: /Crop area/ });
       expect(layers()).toHaveLength(0);

@@ -11,7 +11,7 @@ import {
   withDust,
 } from '../recipe-parts';
 import { resetDust } from '../recipe-reset';
-import { ResetPanelButton } from './ResetPanelButton';
+import { PanelSection } from './PanelSection';
 
 interface DustPanelProps {
   recipe: Recipe;
@@ -66,96 +66,88 @@ export function DustPanel({
   const number = (value: number) => new Intl.NumberFormat(i18n.language).format(value);
 
   return (
-    <div className={styles.panel}>
-      <section aria-labelledby="dust-heading" className={styles.panelSection}>
-        <div className={styles.panelHead}>
-          <h3 id="dust-heading" className={styles.panelTitle}>
-            {t('develop.dust.heading')}
-          </h3>
-          <ResetPanelButton
-            panel={t('develop.dust.heading')}
-            disabled={locked || !auto}
-            onClick={() => auto && resetTo(resetDust(recipe, auto))}
-          />
-        </div>
-        <p id="dust-note" className={styles.panelText}>
-          {t(`develop.dust.note.${runs}`)}
+    <PanelSection
+      title={t('develop.dust.heading')}
+      resetDisabled={locked || !auto}
+      onReset={() => auto && resetTo(resetDust(recipe, auto))}
+    >
+      <p id="dust-note" className={styles.panelText}>
+        {t(`develop.dust.note.${runs}`)}
+      </p>
+      {flagOn === false && (
+        <p role="status" className={styles.panelText}>
+          {t('develop.dust.flagOff')}
         </p>
-        {flagOn === false && (
-          <p role="status" className={styles.panelText}>
-            {t('develop.dust.flagOff')}
-          </p>
-        )}
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={dust.enabled}
-            disabled={locked}
-            onChange={(event) =>
-              onChange(withDust(recipe, { enabled: event.target.checked }), { dragging: false })
+      )}
+      <label className={styles.check}>
+        <input
+          type="checkbox"
+          checked={dust.enabled}
+          disabled={locked}
+          onChange={(event) =>
+            onChange(withDust(recipe, { enabled: event.target.checked }), { dragging: false })
+          }
+        />
+        {t('develop.dust.enabled')}
+      </label>
+      <fieldset
+        className={styles.choice}
+        aria-describedby={insteadShown ? 'dust-note dust-instead' : 'dust-note'}
+      >
+        <legend>{t('develop.dust.cleaner')}</legend>
+        {DUST_CLEANERS.map((cleaner) => (
+          <label key={cleaner} className={styles.check}>
+            <input
+              type="radio"
+              name="dust-cleaner"
+              value={cleaner}
+              checked={chosen === cleaner}
+              disabled={locked || !dust.enabled || (onlyFill && cleaner === 'nkscan')}
+              onChange={() => onChange(withDust(recipe, { cleaner }), { dragging: false })}
+            />
+            {t(`develop.dust.cleanerChoice.${cleaner}`)}
+          </label>
+        ))}
+      </fieldset>
+      {insteadShown && (
+        <p id="dust-instead" role="status" className={styles.panelText}>
+          {t(`develop.dust.instead.${fallback}`)}
+        </p>
+      )}
+      {runs === 'fill' && (
+        <div role="group" aria-label={t('develop.dust.heading')} className={styles.sliders}>
+          <Slider
+            label={t('develop.dust.sensitivity')}
+            value={sensitivity}
+            min={0}
+            max={100}
+            step={1}
+            format={(value) => t('develop.dust.percent', { value: number(value) })}
+            disabled={locked || !dust.enabled}
+            onReset={
+              autoDust && (() => resetSlider(withDust(recipe, { threshold: autoDust.threshold })))
+            }
+            onChange={(next, dragging) =>
+              onChange(withDust(recipe, { threshold: thresholdOf(next) }), { dragging })
             }
           />
-          {t('develop.dust.enabled')}
-        </label>
-        <fieldset
-          className={styles.choice}
-          aria-describedby={insteadShown ? 'dust-note dust-instead' : 'dust-note'}
-        >
-          <legend>{t('develop.dust.cleaner')}</legend>
-          {DUST_CLEANERS.map((cleaner) => (
-            <label key={cleaner} className={styles.check}>
-              <input
-                type="radio"
-                name="dust-cleaner"
-                value={cleaner}
-                checked={chosen === cleaner}
-                disabled={locked || !dust.enabled || (onlyFill && cleaner === 'nkscan')}
-                onChange={() => onChange(withDust(recipe, { cleaner }), { dragging: false })}
-              />
-              {t(`develop.dust.cleanerChoice.${cleaner}`)}
-            </label>
-          ))}
-        </fieldset>
-        {insteadShown && (
-          <p id="dust-instead" role="status" className={styles.panelText}>
-            {t(`develop.dust.instead.${fallback}`)}
-          </p>
-        )}
-        {runs === 'fill' && (
-          <div role="group" aria-labelledby="dust-heading" className={styles.sliders}>
-            <Slider
-              label={t('develop.dust.sensitivity')}
-              value={sensitivity}
-              min={0}
-              max={100}
-              step={1}
-              format={(value) => t('develop.dust.percent', { value: number(value) })}
-              disabled={locked || !dust.enabled}
-              onReset={
-                autoDust && (() => resetSlider(withDust(recipe, { threshold: autoDust.threshold })))
-              }
-              onChange={(next, dragging) =>
-                onChange(withDust(recipe, { threshold: thresholdOf(next) }), { dragging })
-              }
-            />
-            <Slider
-              label={t('develop.dust.grow')}
-              value={dust.grow_px}
-              min={0}
-              max={DUST_GROW_MAX}
-              step={1}
-              format={(value) => t('develop.dust.pixels', { value: number(value) })}
-              disabled={locked || !dust.enabled}
-              onReset={
-                autoDust && (() => resetSlider(withDust(recipe, { grow_px: autoDust.grow_px })))
-              }
-              onChange={(next, dragging) =>
-                onChange(withDust(recipe, { grow_px: Math.round(next) }), { dragging })
-              }
-            />
-          </div>
-        )}
-      </section>
-    </div>
+          <Slider
+            label={t('develop.dust.grow')}
+            value={dust.grow_px}
+            min={0}
+            max={DUST_GROW_MAX}
+            step={1}
+            format={(value) => t('develop.dust.pixels', { value: number(value) })}
+            disabled={locked || !dust.enabled}
+            onReset={
+              autoDust && (() => resetSlider(withDust(recipe, { grow_px: autoDust.grow_px })))
+            }
+            onChange={(next, dragging) =>
+              onChange(withDust(recipe, { grow_px: Math.round(next) }), { dragging })
+            }
+          />
+        </div>
+      )}
+    </PanelSection>
   );
 }

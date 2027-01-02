@@ -113,6 +113,11 @@ async function undo(cdp) {
 
 const arrowRight = (cdp) => cdp.key('ArrowRight', 'ArrowRight', 39);
 
+/** Opens a tab of the Develop view: a slider of a closed tab cannot take the focus. */
+async function openTab(cdp, name) {
+  await cdp.click(await cdp.run(locate, { tab: name }));
+}
+
 /** One step of a slider by key: the view takes it as released and asks for the sharp preview. */
 async function keyStep(cdp) {
   await cdp.run(locate, { slider: SLIDER, focus: true });
@@ -263,10 +268,12 @@ async function detailVisit(cdp, results) {
   results.entering.push(await enterOneToOne(cdp));
   await idle(cdp);
 
-  for (const [list, label] of [
-    [results.tone, SLIDER],
-    [results.noise, NOISE_SLIDER],
+  // The two sliders are on different tabs.
+  for (const [list, label, tab] of [
+    [results.tone, SLIDER, 'Basic'],
+    [results.noise, NOISE_SLIDER, 'Detail'],
   ]) {
+    await openTab(cdp, tab);
     await cdp.run(locate, { slider: label, focus: true });
     list.push(await timed(cdp, () => arrowRight(cdp), detail('keydown')));
     await idle(cdp);

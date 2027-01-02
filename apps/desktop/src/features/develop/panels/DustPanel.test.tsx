@@ -105,7 +105,7 @@ describe('DustPanel', () => {
     expect(radio('nkscan')).toBeChecked();
     expect(radio('nkscan')).toBeEnabled();
     expect(slider('Sensitivity')).toBeInTheDocument();
-    expect(screen.getByText(/smaller copy of the plane/)).toBeInTheDocument();
+    expect(screen.getByText(/preview may miss very fine specks/)).toBeInTheDocument();
   });
 
   it('says nothing about nkscan when the simple fill was chosen, or nothing is removed', () => {
@@ -193,9 +193,9 @@ describe('DustPanel', () => {
     }
   });
 
-  it('explains that the preview shows a smaller copy of the plane', () => {
+  it('says that the preview may miss the finest specks with the simple fill', () => {
     setup();
-    const note = screen.getByText(/smaller copy of the plane/);
+    const note = screen.getByText(/preview may miss very fine specks/);
     expect(screen.getByRole('group', { name: 'Cleaner' })).toHaveAccessibleDescription(
       note.textContent ?? '',
     );

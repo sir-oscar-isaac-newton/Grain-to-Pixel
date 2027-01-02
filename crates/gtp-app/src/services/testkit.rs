@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gtp_core::recipe::Invert;
 use gtp_core::testing::synthetic::{self, Params, Pattern};
@@ -13,6 +14,16 @@ use crate::library_fs::{originals_rel, thumb_rel};
 use crate::services::develop::DevelopService;
 use crate::services::library::Library;
 use crate::services::roll_frame::{roll_create, RollInput};
+
+/// Yields until `done` is true, for a test that waits for another thread to get somewhere. Gives
+/// up with a panic after a minute, so a broken service fails the test instead of hanging it.
+pub(crate) fn wait_until(mut done: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(Instant::now() < until, "the other thread never got there");
+        std::thread::yield_now();
+    }
+}
 
 pub(crate) struct Fixture {
     pub(crate) dir: PathBuf,

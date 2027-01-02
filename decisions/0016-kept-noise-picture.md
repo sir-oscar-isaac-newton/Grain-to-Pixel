@@ -1,6 +1,6 @@
 # 0016. The detail view keeps the picture after noise reduction, so an edit to a later stage skips the decode and the first five stages
 
-- Status: Accepted (the owner approved the plan and the memory on 2026-11-14, issue P-33 / GitHub #355)
+- Status: Accepted; release rules amended by P-52 (point 4: an export releases it too; the owner approved this on 2027-01-01) (the owner approved the plan and the memory on 2026-11-14, issue P-33 / GitHub #355)
 - Date: 2026-11-14
 
 ## Context
@@ -74,8 +74,11 @@ budget miss and an ADR. This is a caching layer.
    did before this ADR, and nothing is kept. A later edit then reads the file again. When the copy a
    later edit would start from fails, the kept picture is dropped and that edit reads the file.
 6. **The export does not use it.** `export_one` still calls `read_full` and `render_full` and has no
-   access to the detail view's state; `read_full_with` (the same function with the flat field given)
-   is what the detail view calls so its key and its decode use one value.
+   access to the detail view's pictures; `read_full_with` (the same function with the flat field given)
+   is what the detail view calls so its key and its decode use one value. Since P-52 every exported
+   frame releases both pictures before it reads its scan, and a render of the detail view waits for
+   the frame being exported, so the 384 MB below are never held beside an export. The first edit
+   after an exported frame therefore reads the file again.
 
 ## Memory
 

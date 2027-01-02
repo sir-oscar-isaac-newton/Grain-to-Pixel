@@ -625,7 +625,15 @@ mod tests {
             negative_ir: false,
         };
         let (ctx, _) = JobCtx::standalone();
-        let result = export_frames(s.lib(), &[id], &options, true, &ctx).unwrap();
+        let result = export_frames(
+            s.lib(),
+            &DevelopService::default(),
+            &[id],
+            &options,
+            true,
+            &ctx,
+        )
+        .unwrap();
         assert!(result.failed.is_empty(), "{:?}", result.failed);
         read_tiff16(Path::new(&result.files[0].path), &Limits::default())
             .unwrap()

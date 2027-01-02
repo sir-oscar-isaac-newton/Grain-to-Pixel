@@ -19,6 +19,9 @@
 //! view asks for out of it; see [`DevelopService::render_detail`]. Beside it the service keeps the
 //! same frame's picture as it is after noise reduction (see [`KeptPicture`], ADR 0016), so an edit
 //! to a stage after noise reduction does not decode or denoise the scan again.
+//!
+//! An export and a full-size render of the detail view take turns (P-52, `full_size_turn`), and an
+//! exported frame releases both pictures first, so memory holds one full-size render at a time.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -47,6 +50,7 @@ use crate::services::dust::{self, DustFallback};
 use crate::services::export::{read_full_with, render_full_from_noise};
 use crate::services::film_recipe;
 use crate::services::flat_field::{apply_flat_field, flat_field_light};
+use crate::services::full_size_turn::{FullSizeTurn, Turn};
 use crate::services::library::Library;
 use crate::services::roll_frame::{hint_for_frame, record_frame_measurement};
 
@@ -500,9 +504,14 @@ pub struct DevelopService {
     dust_off: AtomicBool,
     /// The one full-size picture of the detail view, and the state of its requests.
     detail: DetailState,
+    /// Held by whoever renders at full size: an exported frame, or a render of the detail view.
+    full_size: FullSizeTurn,
     /// Run once when a thumbnail's proxy is at hand, so a test can let an import in there.
     #[cfg(test)]
     pub(crate) after_decode: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Run once when a detail render begins, so a test can do something while it is under way.
+    #[cfg(test)]
+    pub(crate) during_detail_render: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// A frame at full size as the detail view shows it.
@@ -530,7 +539,8 @@ struct DetailContext {
 
 /// A frame's picture at full size after noise reduction (the stages Dust, Crop, Normalize, Invert,
 /// Noise), kept so that an edit to a later stage starts from it (ADR 0016). Linear f32, 3 channels:
-/// 12 bytes a pixel, 288 MB for 24 megapixels. At most one is held.
+/// 12 bytes a pixel, 288 MB for 24 megapixels. At most one is held, and an export releases it
+/// before each of its frames (P-52).
 struct KeptPicture {
     /// Everything those stages depended on when it was made.
     key: KeptKey,
@@ -621,8 +631,6 @@ struct DetailState {
     picture: Mutex<Option<DetailPicture>>,
     /// The newest request per frame: its sequence number and its clamped recipe.
     latest: Mutex<HashMap<FrameId, (u64, Recipe)>>,
-    /// One detail render at a time, so two requests for the same recipe render once.
-    turn: Mutex<()>,
     /// Bumped by every release: a render that began before one does not keep its picture.
     generation: AtomicU64,
     /// How many full-size renders were made (for tests).
@@ -1279,12 +1287,16 @@ impl DevelopService {
     /// come back as `Cancelled`; a render that was already running finishes, and its picture is kept
     /// unless a newer request brought another recipe.
     ///
+    /// A render waits for its turn behind an export's frame (P-52); a region of the held picture
+    /// does not. A request that is superseded, or whose view is left, while it waits is not
+    /// rendered.
+    ///
     /// Beside that picture one more is kept: the frame's picture after noise reduction, at 12 bytes
     /// a pixel (ADR 0016). A request for another recipe whose key (see [`KeptKey`]: the scan, the
     /// roll's flat field and film base, the dust flag and the recipe's dust, crop, base, invert and
     /// noise) is unchanged starts from a copy of it and does not decode the scan or run the first
     /// five stages; any other request makes it afresh. It is released with the detail picture, by
-    /// the same rules, and the export never uses it.
+    /// the same rules, and the export never uses it: it releases both before each frame.
     pub fn render_detail(
         &self,
         library: &Library,
@@ -1332,59 +1344,113 @@ impl DevelopService {
                 .get(&id)
                 .cloned()
         };
-        let _turn = detail.turn.lock().unwrap_or_else(PoisonError::into_inner);
-        if newest().is_some_and(|(n, _)| n > seq) {
+        let overtaken = || newest().is_some_and(|(n, _)| n > seq);
+        let context = || DetailContext {
+            film_base,
+            film_type,
+            dust_removal: self.dust_removal(),
+        };
+        if overtaken() {
             return Err(superseded());
+        }
+        if let Some(answer) = self.cut_held(id, &recipe, context(), region, seq, now) {
+            return answer;
+        }
+        // A render needs the full-size turn, which an export holds for a whole frame. It is waited
+        // for with neither picture locked: `release_idle_detail`, which opening a frame calls,
+        // would block behind this request. A newer request takes over its place and ends it.
+        let Some(_turn) = self.full_size.take_for_view(seq) else {
+            return Err(superseded());
+        };
+        if overtaken() {
+            return Err(superseded());
+        }
+        // Another request may have made this very picture while this one waited.
+        if let Some(answer) = self.cut_held(id, &recipe, context(), region, seq, now) {
+            return answer;
         }
         let mut slot = detail
             .picture
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let mut kept = detail.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        Self::release_if_idle(&mut slot, now);
-        Self::release_kept_if_idle(&mut kept, now);
-        let context = DetailContext {
-            film_base,
-            film_type,
-            dust_removal: self.dust_removal(),
-        };
-        let held = slot
-            .as_ref()
-            .is_some_and(|p| p.frame_id == id && p.recipe == recipe && p.context == context);
-        if !held {
-            // The old picture goes before the new one is made, so two never coexist.
+        // The view was left while this waited: nothing is rendered. The pictures are emptied here
+        // too, in case `release_detail` found them locked and could not.
+        if detail.generation.load(Ordering::SeqCst) != generation {
             *slot = None;
-            // A request for another frame releases the kept picture; one for this frame keeps it
-            // for the edits that leave it valid (`render_detail_picture` decides).
-            if kept.as_ref().is_some_and(|k| k.key.frame != id) {
-                *kept = None;
-            }
-            let rendered =
-                self.render_detail_picture(library, id, &recipe, context, now, &mut kept);
-            // The view was left meanwhile: nothing of this render is kept, the picture after
-            // noise reduction included (`release_detail` could not take it from a render in
-            // flight).
-            if detail.generation.load(Ordering::SeqCst) != generation {
-                *kept = None;
-            }
-            let picture = rendered?;
-            detail.renders.fetch_add(1, Ordering::SeqCst);
-            let (newest_seq, newest_recipe) = newest().unwrap_or((seq, recipe.clone()));
-            // Kept unless another recipe was asked for meanwhile, or the view released it.
-            let released = detail.generation.load(Ordering::SeqCst) != generation;
-            if released {
-                return Err(superseded());
-            }
-            if newest_recipe == recipe {
-                *slot = Some(picture);
-            }
-            if newest_seq > seq || newest_recipe != recipe {
-                return Err(superseded());
-            }
+            *kept = None;
+            return Err(superseded());
+        }
+        Self::release_kept_if_idle(&mut kept, now);
+        // The old picture goes before the new one is made, so two never coexist.
+        *slot = None;
+        // A request for another frame releases the kept picture; one for this frame keeps it for
+        // the edits that leave it valid (`render_detail_picture` decides).
+        if kept.as_ref().is_some_and(|k| k.key.frame != id) {
+            *kept = None;
+        }
+        let rendered = self.render_detail_picture(library, id, &recipe, context(), now, &mut kept);
+        // The view was left meanwhile: nothing of this render is kept, the picture after noise
+        // reduction included (`release_detail` could not take it from a render in flight).
+        if detail.generation.load(Ordering::SeqCst) != generation {
+            *kept = None;
+        }
+        let picture = rendered?;
+        detail.renders.fetch_add(1, Ordering::SeqCst);
+        let (newest_seq, newest_recipe) = newest().unwrap_or((seq, recipe.clone()));
+        // Kept unless another recipe was asked for meanwhile, or the view released it.
+        if detail.generation.load(Ordering::SeqCst) != generation {
+            return Err(superseded());
+        }
+        if newest_recipe == recipe {
+            *slot = Some(picture);
+        }
+        if newest_seq > seq || newest_recipe != recipe {
+            return Err(superseded());
         }
         let Some(picture) = slot.as_mut() else {
             return Err(superseded());
         };
+        Self::cut_from(picture, &mut kept, region, seq, now)
+    }
+
+    /// The region cut from the held picture when that one is what the request is for; `None` when
+    /// it has to be rendered. The locks it takes are free again when it returns.
+    fn cut_held(
+        &self,
+        id: FrameId,
+        recipe: &Recipe,
+        context: DetailContext,
+        region: Crop,
+        seq: u64,
+        now: Instant,
+    ) -> Option<Result<Vec<u8>, AppError>> {
+        let mut slot = self
+            .detail
+            .picture
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self
+            .detail
+            .kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Self::release_if_idle(&mut slot, now);
+        Self::release_kept_if_idle(&mut kept, now);
+        let picture = slot
+            .as_mut()
+            .filter(|p| p.frame_id == id && p.recipe == *recipe && p.context == context)?;
+        Some(Self::cut_from(picture, &mut kept, region, seq, now))
+    }
+
+    /// The answer to a request from `picture`, which marks both pictures as used.
+    fn cut_from(
+        picture: &mut DetailPicture,
+        kept: &mut Option<KeptPicture>,
+        region: Crop,
+        seq: u64,
+        now: Instant,
+    ) -> Result<Vec<u8>, AppError> {
         picture.used = now;
         if let Some(kept) = kept.as_mut() {
             kept.used = now;
@@ -1409,6 +1475,10 @@ impl DevelopService {
         now: Instant,
         kept: &mut Option<KeptPicture>,
     ) -> Result<DetailPicture, AppError> {
+        #[cfg(test)]
+        if let Some(hook) = self.during_detail_render.lock().unwrap().take() {
+            hook();
+        }
         let (frame, sources, flat) = library.read(|c| {
             let frame = c.get_frame(id)?;
             let flat = c.get_flat_field(frame.roll_id)?;
@@ -1446,9 +1516,9 @@ impl DevelopService {
                     full_long_edge: None,
                     kind: frame.kind,
                 };
+                // `input` is handed over, so the scan is not held twice (P-52).
                 let after_noise =
-                    render_up_to_noise(&input, recipe, RenderTarget::Full, &mut |_| {})?;
-                drop(input);
+                    render_up_to_noise(input, recipe, RenderTarget::Full, &mut |_| {})?;
                 if let Some(image) = self.copy(&after_noise) {
                     *kept = Some(KeptPicture {
                         key,
@@ -1522,6 +1592,35 @@ impl DevelopService {
         Self::release_kept_if_idle(&mut kept, now);
     }
 
+    /// Waits for the one full-size turn (P-52). The holder renders at full size; nobody who holds
+    /// one of the detail pictures' locks may ask for it.
+    pub(crate) fn full_size_turn(&self) -> Turn<'_> {
+        self.full_size.take()
+    }
+
+    /// The queue for the full-size turn, which tests watch.
+    #[cfg(test)]
+    pub(crate) fn full_size_queue(&self) -> &FullSizeTurn {
+        &self.full_size
+    }
+
+    /// Drops the detail picture and the picture kept after noise reduction, so an exported frame
+    /// does not hold them beside its own. Called with the full-size turn, so no detail render is
+    /// working on them. Unlike [`Self::release_detail`] it leaves the requests alone: one that
+    /// waits behind the export is still wanted, and is rendered after the frame.
+    pub(crate) fn release_for_export(&self) {
+        *self
+            .detail
+            .picture
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        *self
+            .detail
+            .kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     /// Memory held by the detail picture (0 when there is none).
     pub fn detail_bytes(&self) -> usize {
         self.detail
@@ -1567,7 +1666,7 @@ impl DevelopService {
     /// requests' sequence numbers (the Develop view was left); the proxy cache stays. Safe with nothing cached. It does not wait for a render in
     /// flight: it bumps the release generation first, so a render that began before it discards its
     /// picture when it ends (and answers `Cancelled`), and then drops the picture if no render is
-    /// holding it.
+    /// holding it. A request still waiting for its turn behind an export is not rendered at all.
     pub fn release_detail(&self) {
         self.detail.generation.fetch_add(1, Ordering::SeqCst);
         self.detail
@@ -1616,7 +1715,7 @@ mod tests {
     use crate::services::export::render_full;
     use crate::services::roll_frame::{ensure_roll_base, roll_set_film_base};
     use crate::services::testkit::{
-        axes_of, balance_of, sprocket_scan, store_balance, Fixture, SPROCKET_BASE,
+        axes_of, balance_of, sprocket_scan, store_balance, wait_until, Fixture, SPROCKET_BASE,
         SPROCKET_PICTURE, STORED_BALANCE,
     };
     use gtp_io::{from_f32_linear, write_tiff16, Compression};
@@ -2757,24 +2856,22 @@ mod tests {
         assert_eq!(t.service.detail_renders(), 2);
     }
 
+    /// Lets the view be left while the next detail render is under way.
+    fn release_during_the_next_render(t: &Fixture) {
+        let service = Arc::clone(&t.service);
+        *t.service.during_detail_render.lock().unwrap() =
+            Some(Box::new(move || service.release_detail()));
+    }
+
     #[test]
     fn a_detail_render_that_began_before_a_release_does_not_keep_its_picture() {
         let t = Fixture::new("detail-release-flight");
         let id = t.frame(1, 300, 200);
         let recipe = Recipe::default();
-        // Holding the turn stands in for a render that is running: the request has read the
-        // generation and registered itself, and waits.
-        let turn = t.service.detail.turn.lock().unwrap();
-        let result = std::thread::scope(|scope| {
-            let a = scope.spawn(|| t.service.render_detail(&t.library, id, &recipe, WHOLE, 1));
-            while t.service.detail.latest.lock().unwrap().get(&id).is_none() {
-                std::thread::yield_now();
-            }
-            t.service.release_detail();
-            drop(turn);
-            a.join().unwrap()
-        });
+        release_during_the_next_render(&t);
+        let result = t.service.render_detail(&t.library, id, &recipe, WHOLE, 1);
         assert_eq!(result.unwrap_err().code, ErrorCode::Cancelled);
+        assert_eq!(t.service.detail_renders(), 1, "it was under way");
         assert_eq!(t.service.detail_bytes(), 0);
         // A request made after the release is a new one and keeps its picture.
         t.service
@@ -2874,7 +2971,7 @@ mod tests {
             }
         };
         // Holding the turn stands in for a render that is running.
-        let turn = t.service.detail.turn.lock().unwrap();
+        let turn = t.service.full_size_turn();
         std::thread::scope(|scope| {
             let a = scope.spawn(|| t.service.render_detail(&t.library, id, older, half, 1));
             newest(1);
@@ -2908,6 +3005,138 @@ mod tests {
             1,
             "the dropped one never rendered"
         );
+    }
+
+    /// Starts a detail request while the test holds the full-size turn, as an export's frame
+    /// does, calls `meanwhile` once the request is in the queue, then gives the turn up.
+    fn while_an_export_works(
+        t: &Fixture,
+        id: FrameId,
+        recipe: &Recipe,
+        meanwhile: impl FnOnce(),
+    ) -> Result<Vec<u8>, AppError> {
+        let turn = t.service.full_size_turn();
+        let asked = t.service.full_size_queue().asked();
+        std::thread::scope(|scope| {
+            let request = scope.spawn(|| t.service.render_detail(&t.library, id, recipe, WHOLE, 1));
+            wait_until(|| t.service.full_size_queue().asked() > asked);
+            meanwhile();
+            drop(turn);
+            request.join().unwrap()
+        })
+    }
+
+    #[test]
+    fn a_region_of_the_held_picture_does_not_wait_for_an_export() {
+        let t = Fixture::new("turn-held");
+        let id = t.frame(1, 300, 200);
+        let recipe = Recipe::default();
+        let first = t
+            .service
+            .render_detail(&t.library, id, &recipe, WHOLE, 1)
+            .unwrap();
+        let turn = t.service.full_size_turn();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let again = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let cut = t
+                    .service
+                    .render_detail(&t.library, id, &recipe, WHOLE, 2)
+                    .unwrap();
+                tx.send(cut).unwrap();
+            });
+            // Given up after a while so that a request that waits fails the test, not hangs it.
+            let cut = rx.recv_timeout(Duration::from_secs(60));
+            drop(turn);
+            cut
+        });
+        assert_eq!(
+            detail_pixels_of(&again.unwrap()),
+            detail_pixels_of(&first),
+            "answered while the turn was held"
+        );
+    }
+
+    #[test]
+    fn opening_a_frame_does_not_wait_behind_a_detail_request_that_waits_for_an_export() {
+        let t = Fixture::new("turn-open");
+        let id = t.frame(1, 300, 200);
+        let recipe = Recipe::default();
+        t.service
+            .render_detail(&t.library, id, &recipe, WHOLE, 1)
+            .unwrap();
+        let mut brighter = recipe.clone();
+        brighter.tone.exposure_ev = 0.5;
+        let turn = t.service.full_size_turn();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (opened, answer) = std::thread::scope(|scope| {
+            let request =
+                scope.spawn(|| t.service.render_detail(&t.library, id, &brighter, WHOLE, 2));
+            wait_until(|| t.service.full_size_queue().asked() == 3);
+            // What `develop_open` does first; it blocks on both pictures' locks.
+            scope.spawn(|| {
+                t.service.release_idle_detail();
+                tx.send(()).unwrap();
+            });
+            let opened = rx.recv_timeout(Duration::from_secs(60));
+            drop(turn);
+            (opened, request.join().unwrap())
+        });
+        assert!(opened.is_ok(), "it waited for the export");
+        assert!(answer.is_ok());
+    }
+
+    #[test]
+    fn a_request_superseded_while_it_waits_for_an_export_is_not_rendered() {
+        let t = Fixture::new("turn-superseded");
+        let id = t.frame(1, 300, 200);
+        let recipe = Recipe::default();
+        let mut brighter = recipe.clone();
+        brighter.tone.exposure_ev = 0.5;
+        std::thread::scope(|scope| {
+            let mut newer = None;
+            let older = while_an_export_works(&t, id, &recipe, || {
+                newer = Some(
+                    scope.spawn(|| t.service.render_detail(&t.library, id, &brighter, WHOLE, 2)),
+                );
+                wait_until(|| {
+                    let latest = t.service.detail.latest.lock().unwrap();
+                    latest.get(&id).is_some_and(|(n, _)| *n == 2)
+                });
+            });
+            assert_eq!(older.unwrap_err().code, ErrorCode::Cancelled);
+            assert!(newer.unwrap().join().unwrap().is_ok());
+        });
+        assert_eq!(t.service.detail_renders(), 1, "the newer one only");
+        assert_eq!(t.service.detail_file_reads(), 1);
+    }
+
+    #[test]
+    fn a_view_left_while_a_request_waits_for_an_export_renders_nothing() {
+        let t = Fixture::new("turn-left");
+        let id = t.frame(1, 300, 200);
+        let recipe = Recipe::default();
+        let left = while_an_export_works(&t, id, &recipe, || t.service.release_detail());
+        assert_eq!(left.unwrap_err().code, ErrorCode::Cancelled);
+        assert_eq!(t.service.detail_renders(), 0);
+        assert_eq!(t.service.detail_file_reads(), 0);
+
+        // With a picture held whose lock the release finds taken: it is emptied all the same.
+        t.service
+            .render_detail(&t.library, id, &recipe, WHOLE, 1)
+            .unwrap();
+        let mut brighter = recipe.clone();
+        brighter.tone.exposure_ev = 0.5;
+        let left = while_an_export_works(&t, id, &brighter, || {
+            let picture = t.service.detail.picture.lock().unwrap();
+            let kept = t.service.detail.kept.lock().unwrap();
+            t.service.release_detail();
+            drop((kept, picture));
+        });
+        assert_eq!(left.unwrap_err().code, ErrorCode::Cancelled);
+        assert_eq!(t.service.detail_renders(), 1);
+        assert_eq!(t.service.detail_bytes(), 0);
+        assert_eq!(t.service.kept_bytes(), 0);
     }
 
     #[test]
@@ -3390,28 +3619,11 @@ mod tests {
         let id = kept_frame(&t, 1);
         let recipe = kept_recipe();
         let in_flight = |recipe: &Recipe| {
-            // Holding the turn stands in for a render that is running.
-            let turn = t.service.detail.turn.lock().unwrap();
-            let result = std::thread::scope(|scope| {
-                let a = scope.spawn(|| t.service.render_detail(&t.library, id, recipe, WHOLE, 1));
-                // The request has registered itself (and read the release generation).
-                let want = recipe.clone().clamped();
-                while t
-                    .service
-                    .detail
-                    .latest
-                    .lock()
-                    .unwrap()
-                    .get(&id)
-                    .is_none_or(|(_, r)| *r != want)
-                {
-                    std::thread::yield_now();
-                }
-                t.service.release_detail();
-                drop(turn);
-                a.join().unwrap()
-            });
+            let renders = t.service.detail_renders();
+            release_during_the_next_render(&t);
+            let result = t.service.render_detail(&t.library, id, recipe, WHOLE, 1);
             assert_eq!(result.unwrap_err().code, ErrorCode::Cancelled);
+            assert_eq!(t.service.detail_renders(), renders + 1, "it was under way");
             assert_eq!(t.service.kept_bytes(), 0);
             assert_eq!(t.service.detail_bytes(), 0);
         };
@@ -4540,7 +4752,7 @@ mod tests {
         let before = detail(1);
         b.t.service.release_detail();
         // Holding the turn stands in for a render that is running.
-        let turn = b.t.service.detail.turn.lock().unwrap();
+        let turn = b.t.service.full_size_turn();
         let waited = std::thread::scope(|scope| {
             let request = scope.spawn(|| detail(2));
             while !b

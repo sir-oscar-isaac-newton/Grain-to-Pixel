@@ -660,7 +660,7 @@ The quality limits, with the four runs of "After P-48", give exactly the figures
 
 ### Proposed issues
 
-The first one was done in P-50 ([results](#previews-that-follow-the-slider-p-50)), the second in P-51 ([results](#importing-on-all-cores-p-51)) and the fifth in U-41. Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
+The first one was done in P-50 ([results](#previews-that-follow-the-slider-p-50)), the second in P-51 ([results](#importing-on-all-cores-p-51)), the third in P-52 ([results](#exports-within-15-gb-of-memory-p-52)) and the fifth in U-41. Each miss blocks the release (Q-07) until it is fixed or the owner changes the limit.
 
 1. **Slider previews while dragging, and regions at 1:1:** draw during the drag instead of after it, and cut the transfer and window time. Covers the slider, the 1:1 region and opening with every tool on.
 2. **Faster import of LS-50 scans:** compress the original on several cores.
@@ -745,3 +745,23 @@ Measured on 2027-01-01 with `budgets.rs`, release build, on the machine of Q-06 
 - **Memory** did not change: at most 870 MB private bytes during the import of a scan before, and 885 MB after; 1.67 and 1.68 GB for the triplets with their exports.
 - **Another reader.** Windows' own TIFF decoder (WIC) opens a stored scan and its infrared plane, and every value is identical.
 - **Editing during an import** is a little slower, since both now want all cores. A 1024 px preview in the service, 6 cores, while three scans are imported (4.2 s instead of 41 s): median 35 ms instead of 27 with the automatic recipe, and 90 ms instead of 59 with every tool on, worst 167 ms.
+
+## Exports within 1.5 GB of memory (P-52)
+
+Measured on 2027-01-01 in the real window with `measure-window.mjs --only export`, on the machine of Q-06 (6 cores) and with the same scan; "before" is the version after P-51. Highest private bytes of the app's own process while it exports as 16-bit TIFF, median / worst of 3 runs. The limit is 1500 MB, and since P-52 it counts this process only.
+
+| Recipe and view | Before | After |
+|---|---|---|
+| Automatic, from the Library | 863 / 864 MB | 696 / 697 MB |
+| Automatic, 1:1 picture open | 1299 / 1299 MB | 783 / 786 MB |
+| Automatic, edited at 1:1 during the export | 1467 / 1614 MB | 849 / 872 MB |
+| Every tool, from the Library | 1489 / 1490 MB | 1205 / 1208 MB |
+| Every tool, 1:1 picture open | 1928 / 1928 MB | 1288 / 1289 MB |
+| Every tool, edited at 1:1 during the export | 2476 / 2515 MB | **1415 / 1418 MB** |
+
+- **What changed.** The render works on the scan itself instead of on a copy beside it (282 MB), and frees the infrared plane after the dust stage. Each exported frame releases the 1:1 view's two pictures (384 MB) first. Exported frames and 1:1 renders take turns.
+- **Editing during an export** is new in this table: one job exports the frame three times while the exposure is changed by one step after another at 1:1. The price of taking turns is the wait for the frame being exported. A step is on screen after 2.6 s instead of 0.5 s with the automatic recipe (worst 2.9 s), and after 5.3 s instead of 1.5 s with every tool on (worst 5.4 s). After the export it is as before, 0.3 s and 1.0 s.
+- **Time and files.** One export takes 1.6 s (automatic) and 2.9 s (every tool), not more than before, and the pixels are identical.
+- **With its WebView2 processes** the peak is 901 to 1205 MB with the automatic recipe and 1411 to 1748 MB with every tool on (medians). Those processes hold 200 to 400 MB, before the change and after it.
+- **Where the peak is.** Noise reduction, about 900 MB on top of the picture it works on.
+- **Not covered:** opening another frame, making thumbnails or importing while an export runs. Each reads a full-size scan and does not wait for the export, so the limit can be passed then. This was not measured.

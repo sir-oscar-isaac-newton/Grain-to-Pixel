@@ -4,7 +4,6 @@ use gtp_core::recipe::{BaseSource, Crop, Geometry};
 use gtp_core::{AppError, ErrorCode, ImageF32, Recipe};
 
 use super::proxy::resize_plane;
-use super::PipelineInput;
 
 /// One step of the render pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,31 +59,34 @@ pub(crate) const STAGES_UP_TO_NOISE: usize = 5;
 const _: () = assert!(matches!(STAGE_ORDER[STAGES_UP_TO_NOISE - 1], Stage::Noise));
 
 /// The film base to normalize with: the recipe's own value when it was sampled for this frame
-/// (`Manual`), otherwise the roll's measured base, or the recipe's value if the roll has none.
-pub(crate) fn resolve_base(input: &PipelineInput, recipe: &Recipe) -> [f32; 3] {
+/// (`Manual`), otherwise `film_base`, the roll's measured base, or the recipe's value if the roll
+/// has none.
+pub(crate) fn resolve_base(film_base: Option<[f32; 3]>, recipe: &Recipe) -> [f32; 3] {
     match recipe.base.source {
         BaseSource::Manual => recipe.base.rgb,
-        BaseSource::Roll => input.film_base.unwrap_or(recipe.base.rgb),
+        BaseSource::Roll => film_base.unwrap_or(recipe.base.rgb),
     }
 }
 
-/// Runs one stage. Stages that change nothing for this recipe are skipped. `scale` is the size of
-/// the image being rendered relative to the full scan (see [`super::render_scale`]); only the
-/// noise reduction uses it.
+/// Runs one stage. Stages that change nothing for this recipe are skipped. `ir` is the infrared
+/// plane, which only Dust reads, so a render can free it after that stage; `film_base` is the
+/// roll's, for Normalize. `scale` is the size of the image being rendered relative to the full scan
+/// (see [`super::render_scale`]); only the noise reduction uses it.
 pub(crate) fn run_stage(
     stage: Stage,
     mut image: ImageF32,
-    input: &PipelineInput,
+    ir: Option<&ImageF32>,
+    film_base: Option<[f32; 3]>,
     recipe: &Recipe,
     scale: f32,
 ) -> Result<ImageF32, AppError> {
     match stage {
         Stage::Dust => {
-            if let (true, Some(ir)) = (recipe.dust.enabled, &input.ir) {
+            if let (true, Some(ir)) = (recipe.dust.enabled, ir) {
                 // A preview is made from a smaller copy of the scan; the plane follows it.
                 let resized;
                 let plane = if (ir.width, ir.height) == (image.width, image.height) {
-                    ir.as_ref()
+                    ir
                 } else {
                     resized = resize_plane(ir, image.width, image.height)?;
                     &resized
@@ -106,7 +108,7 @@ pub(crate) fn run_stage(
                 image = gtp_edit::apply_geometry(&image, &crop_only)?;
             }
         }
-        Stage::Normalize => gtp_negative::normalize(&mut image, resolve_base(input, recipe))?,
+        Stage::Normalize => gtp_negative::normalize(&mut image, resolve_base(film_base, recipe))?,
         Stage::Invert => gtp_negative::invert(&mut image, &recipe.invert)?,
         Stage::Noise => gtp_edit::apply_noise_reduction(&mut image, &recipe.noise, scale)?,
         Stage::Color

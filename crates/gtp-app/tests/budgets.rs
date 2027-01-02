@@ -467,7 +467,9 @@ fn export_once(
     let options = options.clone();
     let (result, wall) = timed(|| {
         job(JobKind::Export, move |ctx| {
-            export_frames(&library, &[frame], &options, dust_removal, ctx).map(JobResult::Exported)
+            let develop = DevelopService::default();
+            export_frames(&library, &develop, &[frame], &options, dust_removal, ctx)
+                .map(JobResult::Exported)
         })
     });
     let JobResult::Exported(result) = result else {

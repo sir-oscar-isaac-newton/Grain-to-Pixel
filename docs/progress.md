@@ -1478,6 +1478,15 @@
       "number": 480,
       "title": "Import LS-50 scans within 8 seconds",
       "branch": "feat/issue-480-parallel-tiff",
+      "status": "completed",
+      "pr": 487,
+      "commit": "faa699e"
+    },
+    {
+      "id": "P-52",
+      "number": 481,
+      "title": "Keep exports within 1.5 GB of memory",
+      "branch": "feat/issue-481-export-memory",
       "status": "in_progress",
       "pr": null,
       "commit": null
